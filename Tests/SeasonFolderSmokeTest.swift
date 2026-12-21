@@ -18,8 +18,10 @@ struct SeasonFolderSmokeTest {
         guard
             result.movies.map(\.lastPathComponent) == [
                 "Episode 1.MP4", "Episode 2.mkv", "Episode 10.mkv", "Interview.mov",
-            ], result.unreadablePaths.isEmpty
-        else { throw Failure() }
+            ], result.issues.isEmpty, result.seasonByMovie.count == 3,
+            result.seasonByMovie.values.allSatisfy({ $0 == root.standardizedFileURL.path })
+        else { throw Failure("sorted movies or nested extras: \(result)") }
+        try groupingExamples(root)
         let cancelled = Task {
             try Task.checkCancellation()
             return try SeasonFolderImporter.scan(root)
@@ -35,13 +37,14 @@ struct SeasonFolderSmokeTest {
         try manager.setAttributes([.posixPermissions: 0], ofItemAtPath: inaccessible.path)
         defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: inaccessible.path) }
         let partial = try SeasonFolderImporter.scan(root)
-        let unreadablePaths = partial.unreadablePaths.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        let unreadablePaths = partial.issues.map { $0.url.standardizedFileURL.path }
         guard partial.movies.map(\.path) == result.movies.map(\.path),
+            partial.issues.first?.reason == .denied,
             unreadablePaths.contains(inaccessible.standardizedFileURL.path)
         else {
             FileHandle.standardError.write(
                 Data(
-                    "Partial failure fixture: actual=\(partial.movies.map(\.path)), expected=\(result.movies.map(\.path)), unreadable=\(partial.unreadablePaths), expectedUnavailable=\(inaccessible.path)\n"
+                    "Partial failure fixture: actual=\(partial.movies.map(\.path)), expected=\(result.movies.map(\.path)), unreadable=\(unreadablePaths), expectedUnavailable=\(inaccessible.path)\n"
                         .utf8))
             throw Failure()
         }
@@ -77,9 +80,51 @@ struct SeasonFolderSmokeTest {
             "Season folders: numeric order, recursion, extras, hidden files, symlink cycles, partial failures and in-flight cancellation: OK"
         )
     }
+
+    private static func groupingExamples(_ root: URL) throws {
+        let cases: [([String], [String])] = [
+            (["Harbour/Harbour (2005).mkv"], []),
+            (["Film 01.mp4", "Film 02.mp4", "1917.mkv", "Film.1920x1080.mkv"], []),
+            (["Show.S01E01.mkv", "Preview.mp4"], ["Show.S01E01.mkv"]),
+            (
+                ["Episode 1.mkv", "Episode 2.mp4", "Episode 3.mp4", "Episode import.mp4"],
+                ["Episode 1.mkv", "Episode 2.mp4", "Episode 3.mp4"]
+            ),
+            (["Tides/Season 1/01.mp4", "Tides/Season 1/Trailer.mov"], ["Tides/Season 1/01.mp4"]),
+            (["Tides/Temporada 2/Piloto.mkv"], ["Tides/Temporada 2/Piloto.mkv"]),
+            (["Mar.1x01.mkv", "Mar.1x02.mp4"], ["Mar.1x01.mkv", "Mar.1x02.mp4"]),
+            (["Mar - Capítulo 1.mkv"], ["Mar - Capítulo 1.mkv"]),
+            (["T2/T2 Trainspotting.mkv", "S1/Drama.mp4"], []),
+            (["Series/E01 - Pilot.mkv", "Series/E02.mkv"], ["Series/E01 - Pilot.mkv", "Series/E02.mkv"]),
+            (["Extra.S01E01.mkv", "Extra.S01E01.Trailer.mp4"], ["Extra.S01E01.mkv"]),
+            (["One.S01E01.mp4", "Other.S01E02.mp4"], []),
+            (["Show.S01E01.mkv", "Show.S02E01.mkv"], []),
+            (["S01/01.mkv", "S02/01.mkv", "Extras/Interview.mov"], ["S01/01.mkv", "S02/01.mkv"]),
+        ]
+        for (names, episodes) in cases {
+            let urls = names.map { root.appendingPathComponent($0) }
+            let membership = try SeasonGrouping.membership(of: urls)
+            for (url, name) in zip(urls, names) {
+                let expected = episodes.contains(name) ? url.deletingLastPathComponent().path : nil
+                guard membership[url.path] == expected else {
+                    throw Failure("Incorrect folder decision for \(name)")
+                }
+            }
+        }
+        let missing = CocoaError(.fileReadNoSuchFile)
+        guard LibraryImportIssue.failure(missing, at: root, directory: false).reason == .missingFile,
+            LibraryImportIssue.failure(missing, at: root, directory: true).reason == .missingFolder,
+            LibraryImportIssue.failure(
+                missing, at: URL(fileURLWithPath: "/Volumes/\(UUID())/film.mkv"), directory: false
+            ).reason == .missingVolume
+        else { throw Failure("missing location classification") }
+    }
     // Nonblocking poll; the scanner's pause itself remains on its detached worker.
     private static func hasStarted(_ semaphore: DispatchSemaphore) -> Bool {
         semaphore.wait(timeout: .now()) == .success
     }
-    private struct Failure: Error {}
+    private struct Failure: Error {
+        let reason: String
+        init(_ reason: String = "scan or cancellation") { self.reason = reason }
+    }
 }

@@ -1,5 +1,9 @@
 # Native macOS design for AirCiller
 
+For the current Playlist, track inspector and connection popover decisions,
+see the [0.20.0 interface review](INTERFACE_0.20.0.md). Earlier dimensions
+and observations below describe the original design brief.
+
 Design direction researched on 13 September 2026. The maintainer selected A. Mac essential; its integration against 0.13.0 is recorded in [native interface integration](NATIVE_UI_INTEGRATION.md). This guide defines acceptance, not a claim that every accessibility or platform check has passed. The [baseline audit](NATIVE_DESIGN_AUDIT.md) remains a dated source review.
 
 ## Product brief

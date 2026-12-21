@@ -1,5 +1,6 @@
-import AppKit
+import CoreGraphics
 import Foundation
+import ImageIO
 
 let isTestIcon = CommandLine.arguments.dropFirst().first == "--test"
 let outputArguments = Array(CommandLine.arguments.dropFirst(isTestIcon ? 2 : 1))
@@ -10,228 +11,129 @@ guard outputArguments.count == 2 else {
 
 let pngURL = URL(fileURLWithPath: outputArguments[0])
 let icnsURL = URL(fileURLWithPath: outputArguments[1])
+let masterSize = 1024
 
 func appendUInt32(_ value: UInt32, to data: inout Data) {
     var bigEndian = value.bigEndian
     withUnsafeBytes(of: &bigEndian) { data.append(contentsOf: $0) }
 }
 
-func superellipse(in rect: CGRect, exponent: CGFloat = 4.0) -> CGPath {
-    let path = CGMutablePath()
-    let center = CGPoint(x: rect.midX, y: rect.midY)
-    let halfWidth = rect.width / 2
-    let halfHeight = rect.height / 2
-    let steps = 512
-
-    for index in 0...steps {
-        let angle = CGFloat(index) / CGFloat(steps) * 2 * .pi
-        let cosine = cos(angle)
-        let sine = sin(angle)
-        let x = center.x + halfWidth * (cosine < 0 ? -1 : 1) * pow(abs(cosine), 2 / exponent)
-        let y = center.y + halfHeight * (sine < 0 ? -1 : 1) * pow(abs(sine), 2 / exponent)
-        if index == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
-    }
-    path.closeSubpath()
-    return path
+enum IconError: Error {
+    case invalidSource(URL)
+    case bitmap
+    case encoding
 }
 
-// Both test colors share this exact diagonal. Keeping it in the renderer's
-// coordinate system preserves the production silhouette and glyph geometry.
-func testHalf(in rect: CGRect) -> CGPath {
-    let path = CGMutablePath()
-    path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-    path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-    path.closeSubpath()
-    return path
+func bitmap(size: Int) throws -> CGContext {
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        let context = CGContext(
+            data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 4 * size,
+            space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { throw IconError.bitmap }
+    return context
 }
 
-func renderIcon(size: Int) throws -> Data {
-    guard
-        let bitmap = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: size,
-            pixelsHigh: size,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ), let graphics = NSGraphicsContext(bitmapImageRep: bitmap)
-    else {
-        throw NSError(
-            domain: "AirCillerIcon", code: 1, userInfo: [NSLocalizedDescriptionKey: "No se pudo crear el lienzo."])
-    }
+// The checked-in Icon Composer exports already include the mask and internal
+// lighting. Add the macOS margin and the outside shadow exactly once.
+func render(_ file: String) throws -> CGContext {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Resources/IconLayers").appendingPathComponent(file)
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+        image.width == masterSize, image.height == masterSize
+    else { throw IconError.invalidSource(url) }
 
-    bitmap.size = NSSize(width: size, height: size)
-    let scale = CGFloat(size) / 1024
-    let context = graphics.cgContext
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = graphics
-    context.clear(CGRect(x: 0, y: 0, width: size, height: size))
-    context.setAllowsAntialiasing(true)
-    context.setShouldAntialias(true)
-
-    // La silueta ocupa la misma zona útil que los iconos nativos de macOS:
-    // deja aire transparente alrededor y conserva una curva continua.
-    let iconRect = CGRect(x: 96 * scale, y: 104 * scale, width: 832 * scale, height: 832 * scale)
-    let mask = superellipse(in: iconRect)
-
-    context.saveGState()
+    let context = try bitmap(size: masterSize)
+    let side = CGFloat(masterSize)
+    context.interpolationQuality = .high
     context.setShadow(
-        offset: CGSize(width: 0, height: -14 * scale),
-        blur: 24 * scale,
-        color: NSColor(calibratedWhite: 0, alpha: 0.24).cgColor
-    )
-    context.addPath(mask)
-    context.setFillColor(NSColor(calibratedWhite: 0.1, alpha: 0.9).cgColor)
-    context.fillPath()
-    context.restoreGState()
+        offset: CGSize(width: 0, height: -side * 0.009), blur: side * 0.026,
+        color: CGColor(gray: 0.02, alpha: 0.23))
+    context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side).insetBy(dx: 100, dy: 100))
+    return context
+}
 
-    context.saveGState()
-    context.addPath(mask)
-    context.clip()
-
-    let background = NSGradient(
-        colorsAndLocations: (NSColor(calibratedRed: 1.000, green: 0.890, blue: 0.070, alpha: 1), 0.0),
-        (NSColor(calibratedRed: 1.000, green: 0.755, blue: 0.000, alpha: 1), 0.58),
-        (NSColor(calibratedRed: 1.000, green: 0.650, blue: 0.000, alpha: 1), 1.0)
-    )!
-    background.draw(in: iconRect, angle: -90)
-
-    if isTestIcon {
-        context.saveGState()
-        context.addPath(testHalf(in: iconRect))
-        context.clip()
-        let purple = NSGradient(
-            colorsAndLocations: (NSColor(calibratedRed: 0.53, green: 0.30, blue: 0.88, alpha: 1), 0.0),
-            (NSColor(calibratedRed: 0.43, green: 0.20, blue: 0.76, alpha: 1), 0.58),
-            (NSColor(calibratedRed: 0.34, green: 0.13, blue: 0.63, alpha: 1), 1.0)
-        )!
-        purple.draw(in: iconRect, angle: -90)
-        context.restoreGState()
+// One cut through both the screen and the background, in top-down pixel
+// coordinates. Preserve the production alpha, including the exterior shadow.
+func applyTestHalf(to canvas: CGContext, from purple: CGContext) throws {
+    guard let base = canvas.data?.assumingMemoryBound(to: UInt8.self),
+        let tint = purple.data?.assumingMemoryBound(to: UInt8.self)
+    else { throw IconError.bitmap }
+    for y in 0..<masterSize {
+        let seam = masterSize - 1 - y
+        for x in seam..<masterSize {
+            let offset = (y * masterSize + x) * 4
+            let alpha = base[offset + 3]
+            for channel in offset..<(offset + 3) {
+                let value = x == seam ? UInt8((Int(tint[channel]) + Int(base[channel]) + 1) / 2) : tint[channel]
+                base[channel] = min(alpha, value)
+            }
+        }
     }
+}
 
-    let sheen = NSGradient(colors: [
-        NSColor(calibratedWhite: 1, alpha: 0.38),
-        NSColor(calibratedWhite: 1, alpha: 0),
-    ])!
-    sheen.draw(
-        fromCenter: CGPoint(x: 300 * scale, y: 845 * scale),
-        radius: 12 * scale,
-        toCenter: CGPoint(x: 420 * scale, y: 690 * scale),
-        radius: 520 * scale,
-        options: [.drawsBeforeStartingLocation]
-    )
-
-    context.addPath(mask)
-    context.setStrokeColor(NSColor(calibratedWhite: 1, alpha: 0.27).cgColor)
-    context.setLineWidth(3 * scale)
-    context.strokePath()
-
-    // Marca propia: una pantalla y un haz abierto. Conserva la lectura de
-    // “enviar a la pantalla” sin reutilizar un SF Symbol como logotipo.
-    context.translateBy(x: 96 * scale, y: 104 * scale)
-    context.scaleBy(x: 0.8125 * scale, y: 0.8125 * scale)
-
-    let screen = CGMutablePath()
-    screen.addRoundedRect(
-        in: CGRect(x: 216, y: 410, width: 592, height: 350),
-        cornerWidth: 92,
-        cornerHeight: 92
-    )
-    screen.addRoundedRect(
-        in: CGRect(x: 292, y: 482, width: 440, height: 206),
-        cornerWidth: 34,
-        cornerHeight: 34
-    )
-
-    let beam = CGMutablePath()
-    beam.move(to: CGPoint(x: 376, y: 236))
-    beam.addLine(to: CGPoint(x: 512, y: 526))
-    beam.addLine(to: CGPoint(x: 648, y: 236))
-
-    context.saveGState()
-    context.setShadow(
-        offset: CGSize(width: 0, height: -9),
-        blur: 18,
-        color: NSColor(calibratedWhite: 0, alpha: 0.22).cgColor
-    )
-    context.addPath(screen)
-    context.setFillColor(NSColor.white.cgColor)
-    context.drawPath(using: .eoFill)
-    context.addPath(beam)
-    context.setStrokeColor(NSColor.white.cgColor)
-    context.setLineWidth(76)
-    context.setLineCap(.round)
-    context.setLineJoin(.round)
-    context.strokePath()
-    context.restoreGState()
-
-    context.saveGState()
-    context.addPath(screen)
-    context.clip(using: .evenOdd)
-    let glyphGradient = NSGradient(colors: [
-        NSColor(calibratedWhite: 1, alpha: 1),
-        NSColor(calibratedWhite: 0.94, alpha: 1),
-    ])!
-    glyphGradient.draw(in: CGRect(x: 190, y: 390, width: 644, height: 390), angle: -90)
-    context.restoreGState()
-
-    context.addPath(beam)
-    context.setStrokeColor(NSColor(calibratedWhite: 0.98, alpha: 1).cgColor)
-    context.setLineWidth(76)
-    context.setLineCap(.round)
-    context.setLineJoin(.round)
-    context.strokePath()
-    if isTestIcon {
-        context.saveGState()
-        context.addPath(testHalf(in: CGRect(x: 0, y: 0, width: 1024, height: 1024)))
-        context.clip()
-        context.saveGState()
-        context.addPath(screen)
-        context.clip(using: .evenOdd)
-        let testGlyph = NSGradient(colors: [
-            NSColor(calibratedRed: 1, green: 0.89, blue: 0.07, alpha: 1),
-            NSColor(calibratedRed: 1, green: 0.78, blue: 0, alpha: 1),
-        ])!
-        testGlyph.draw(in: CGRect(x: 190, y: 390, width: 644, height: 390), angle: -90)
-        context.restoreGState()
-        context.addPath(beam)
-        context.setStrokeColor(NSColor(calibratedRed: 1, green: 0.84, blue: 0.03, alpha: 1).cgColor)
-        context.setLineWidth(76)
-        context.setLineCap(.round)
-        context.setLineJoin(.round)
-        context.strokePath()
-        context.restoreGState()
+// All ICNS sizes divide 1024 exactly. Average premultiplied RGBA with the same
+// area weights for both variants, directly from the master at every resolution.
+func scaled(_ master: CGContext, to side: Int) throws -> CGContext {
+    let target = try bitmap(size: side)
+    guard let source = master.data?.assumingMemoryBound(to: UInt8.self),
+        let pixels = target.data?.assumingMemoryBound(to: UInt8.self)
+    else { throw IconError.bitmap }
+    let factor = master.width / side
+    let area = factor * factor
+    for row in 0..<side {
+        for column in 0..<side {
+            var r = 0
+            var g = 0
+            var b = 0
+            var a = 0
+            for y in (row * factor)..<((row + 1) * factor) {
+                var offset = (y * master.width + column * factor) * 4
+                for _ in 0..<factor {
+                    r += Int(source[offset])
+                    g += Int(source[offset + 1])
+                    b += Int(source[offset + 2])
+                    a += Int(source[offset + 3])
+                    offset += 4
+                }
+            }
+            let offset = (row * side + column) * 4
+            pixels[offset] = UInt8((r + area / 2) / area)
+            pixels[offset + 1] = UInt8((g + area / 2) / area)
+            pixels[offset + 2] = UInt8((b + area / 2) / area)
+            pixels[offset + 3] = UInt8((a + area / 2) / area)
+        }
     }
-    context.restoreGState()
+    return target
+}
 
-    graphics.flushGraphics()
-    NSGraphicsContext.restoreGraphicsState()
-    guard let png = bitmap.representation(using: .png, properties: [.compressionFactor: 0.92]) else {
-        throw NSError(
-            domain: "AirCillerIcon", code: 2, userInfo: [NSLocalizedDescriptionKey: "No se pudo codificar el PNG."])
-    }
-    return png
+func png(_ canvas: CGContext) throws -> Data {
+    let data = NSMutableData()
+    guard let image = canvas.makeImage(),
+        let output = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil)
+    else { throw IconError.encoding }
+    CGImageDestinationAddImage(
+        output, image, [kCGImagePropertyDPIWidth: 72, kCGImagePropertyDPIHeight: 72] as CFDictionary)
+    guard CGImageDestinationFinalize(output) else { throw IconError.encoding }
+    return data as Data
 }
 
 do {
-    let master = try renderIcon(size: 1024)
-    try master.write(to: pngURL, options: .atomic)
-
-    // ICNS admite una representación específica por escala. No dependemos de
-    // iconutil, que en macOS 27 no recompone ni siquiera iconos del sistema.
+    let canvas = try render("Yellow.png")
+    if isTestIcon {
+        try applyTestHalf(to: canvas, from: render("Purple.png"))
+    }
+    let master = try png(canvas)
+    var images = [masterSize: master]
     let representations: [(String, Int)] = [
         ("ic07", 128), ("ic08", 256), ("ic09", 512), ("ic10", 1024),
         ("ic11", 32), ("ic12", 64), ("ic13", 256), ("ic14", 512),
     ]
     var elements = Data()
     for (type, pixels) in representations {
-        let image = try renderIcon(size: pixels)
-        elements.append(type.data(using: .ascii)!)
+        let image = try images[pixels] ?? png(scaled(canvas, to: pixels))
+        images[pixels] = image
+        elements.append(contentsOf: type.utf8)
         appendUInt32(UInt32(image.count + 8), to: &elements)
         elements.append(image)
     }
@@ -239,8 +141,9 @@ do {
     var icns = Data("icns".utf8)
     appendUInt32(UInt32(elements.count + 8), to: &icns)
     icns.append(elements)
+    try master.write(to: pngURL, options: .atomic)
     try icns.write(to: icnsURL, options: .atomic)
 } catch {
-    fputs("No se pudo generar el icono: \(error.localizedDescription)\n", stderr)
+    fputs("No se pudo generar el icono: \(error)\n", stderr)
     exit(1)
 }

@@ -101,7 +101,8 @@ struct SupportSettingsView: View {
 
             Section {
                 if let device = coordinator.airPlay.selectedDevice {
-                    LabeledContent("Receptor", value: device.detail)
+                    LabeledContent("Receptor", value: device.name)
+                        .help(device.detail)
                 } else {
                     LabeledContent("Receptor", value: "No seleccionado")
                 }
@@ -117,17 +118,18 @@ struct SupportSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("Apple TV")
+                Text("AirPlay")
             } footer: {
                 Text(
-                    "Solo elimina del Llavero la autorización del Apple TV seleccionado. La próxima reproducción pedirá un código nuevo una única vez."
+                    "Solo se eliminará del Llavero la autorización del receptor seleccionado. Puede que tengas que introducir otro código."
                 )
             }
         }
         .formStyle(.grouped)
+        .disclosureGroupStyle(SectionDisclosureStyle())
         .padding(16)
         .confirmationDialog(
-            "¿Restablecer la autorización de este Apple TV?",
+            L10n.format("¿Restablecer la autorización de %@?", coordinator.airPlay.selectedDevice?.name ?? "AirPlay"),
             isPresented: $showingResetConfirmation,
             titleVisibility: .visible
         ) {
@@ -136,7 +138,7 @@ struct SupportSettingsView: View {
             }
             Button("Cancelar", role: .cancel) {}
         } message: {
-            Text("AirCiller volverá a pedir el código de cuatro cifras al intentar reproducir.")
+            Text("Puede que el receptor pida un código al volver a reproducir.")
         }
         .task {
             await components.refresh()
@@ -273,10 +275,10 @@ struct UpdateSettingsView: View {
         Form {
             Section {
                 LabeledContent("AirCiller", value: appVersion)
-                LabeledContent(
-                    "Motor de actualizaciones",
-                    value: "Sparkle \(UpdateController.sparkleVersion)"
-                )
+                    .help(
+                        Text(
+                            verbatim: ["Sparkle \(UpdateController.sparkleVersion)", updateController.feedHost]
+                                .compactMap { $0 }.joined(separator: " · ")))
                 LabeledContent("Estado") {
                     Label(
                         updateController.isConfigured ? "Listo" : "No configurado",
@@ -285,9 +287,6 @@ struct UpdateSettingsView: View {
                             : "exclamationmark.triangle.fill"
                     )
                     .foregroundStyle(updateController.isConfigured ? .green : .orange)
-                }
-                if let feedHost = updateController.feedHost {
-                    LabeledContent("Servidor", value: feedHost)
                 }
             }
 
@@ -310,8 +309,8 @@ struct UpdateSettingsView: View {
                     updateController.isPlaybackBusy
                         ? "Las actualizaciones se aplazan mientras AirCiller prepara o reproduce una película."
                         : updateController.isConfigured
-                            ? "Las comprobaciones usan HTTPS y firmas EdDSA. AirCiller siempre pide confirmación antes de instalar."
-                            : "Esta compilación local todavía necesita la URL HTTPS del appcast y la clave pública EdDSA."
+                            ? "AirCiller pide confirmación antes de instalar una actualización."
+                            : "Las actualizaciones no están disponibles en esta copia."
                 )
             }
         }
@@ -328,7 +327,7 @@ struct PlaybackSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Pistas predeterminadas") {
+            Section {
                 Picker(
                     "Idioma de audio",
                     selection: Binding(
@@ -342,11 +341,10 @@ struct PlaybackSettingsView: View {
                     }
                 }
 
-                Text(
-                    "Si el idioma no está disponible, AirCiller usa la pista marcada como predeterminada en el archivo."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                if !coordinator.preferredAudioLanguage.isEmpty {
+                    Text("Si falta ese idioma, se usa la pista predeterminada del archivo.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
 
                 Picker(
                     "Idioma de subtítulos",
@@ -361,47 +359,49 @@ struct PlaybackSettingsView: View {
                     }
                 }
 
-                Picker(
-                    "Idioma alternativo de subtítulos",
-                    selection: Binding(
-                        get: { coordinator.fallbackSubtitleLanguage },
-                        set: { coordinator.setFallbackSubtitleLanguage($0) }
-                    )
-                ) {
-                    Text("Sin idioma alternativo").tag("")
-                    ForEach(LanguageNames.subtitlePreferenceOptions) { option in
-                        Text(L10n.text(option.name)).tag(option.code)
+                if !coordinator.preferredSubtitleLanguage.isEmpty {
+                    Picker(
+                        "Idioma alternativo de subtítulos",
+                        selection: Binding(
+                            get: { coordinator.fallbackSubtitleLanguage },
+                            set: { coordinator.setFallbackSubtitleLanguage($0) }
+                        )
+                    ) {
+                        Text("Sin idioma alternativo").tag("")
+                        ForEach(LanguageNames.subtitlePreferenceOptions) { option in
+                            Text(L10n.text(option.name)).tag(option.code)
+                        }
                     }
-                }
-                .disabled(coordinator.preferredSubtitleLanguage.isEmpty)
 
-                Text(
-                    "Se usa si no hay una pista del idioma principal que cumpla el tipo elegido. Se aplica al abrir otra película; no cambia la pista actual."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-                Picker(
-                    "Tipo de subtítulo",
-                    selection: Binding(
-                        get: { coordinator.preferredSubtitleKind },
-                        set: { coordinator.setPreferredSubtitleKind($0) }
-                    )
-                ) {
-                    ForEach(SubtitleTrackPreference.allCases) { preference in
-                        Text(preference.title).tag(preference)
+                    if !coordinator.fallbackSubtitleLanguage.isEmpty {
+                        Text("Se usa si no hay subtítulos del tipo elegido en el idioma principal.")
+                            .font(.callout).foregroundStyle(.secondary)
                     }
-                }
-                .disabled(coordinator.preferredSubtitleLanguage.isEmpty)
 
-                Text(coordinator.preferredSubtitleKind.explanation)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    Picker(
+                        "Tipo de subtítulo",
+                        selection: Binding(
+                            get: { coordinator.preferredSubtitleKind },
+                            set: { coordinator.setPreferredSubtitleKind($0) }
+                        )
+                    ) {
+                        ForEach(SubtitleTrackPreference.allCases) { preference in
+                            Text(preference.title).tag(preference)
+                        }
+                    }
+                    Text(coordinator.preferredSubtitleKind.explanation)
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Pistas predeterminadas")
+            } footer: {
+
+                Text("Estas preferencias se aplican al abrir otro vídeo.")
             }
 
             Section("Conversión") {
                 Text(
-                    "Estas preferencias solo eligen pistas. AirCiller pide permiso antes de convertir audio. La autorización también cubre los siguientes episodios de la sesión que necesiten la misma conversión y termina al detener o elegir otra reproducción."
+                    "AirCiller pide permiso antes de convertir el audio. La misma conversión queda autorizada para los siguientes episodios hasta que detengas la sesión o elijas otra reproducción."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -460,12 +460,12 @@ struct StorageSettingsView: View {
                 .disabled(playbackIsBusy || changingPreparedCache)
 
                 Text(
-                    "Reutiliza las películas preparadas. HLS permite cambiar subtítulos; el MP4 HDR se reutiliza con las mismas pistas y ajustes. Ambos comparten este límite."
+                    "Guarda películas ya preparadas para que arranquen antes. Cambiar las pistas puede requerir una nueva preparación."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 Text(
-                    "Los paquetes que superen el límite no se guardan. Los menos recientes se eliminan al reducirlo o si hace falta espacio para otra película."
+                    "Si falta espacio, se retiran las copias menos recientes. Una película mayor que el límite no se guarda."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -523,7 +523,7 @@ struct StorageSettingsView: View {
                 }
 
                 Text(
-                    "Guarda los WebVTT creados por Apple Vision y los subtítulos que descargas expresamente. Las imágenes temporales se borran y la película original nunca se modifica."
+                    "Incluye los subtítulos reconocidos en el Mac y los que hayas descargado. Vaciar la caché no modifica los originales."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)

@@ -69,9 +69,9 @@ struct ContentView: View {
                         Button {
                             coordinator.chooseVideos()
                         } label: {
-                            Label("Abrir película", systemImage: "plus")
+                            Label("Abrir vídeo o carpeta", systemImage: "plus")
                         }
-                        .help("Abrir película")
+                        .help("Abrir vídeo o carpeta")
                         .disabled(coordinator.libraryNeedsRecovery)
                         Button {
                             showingStreamInfo.toggle()
@@ -204,23 +204,22 @@ struct ContentView: View {
     private var mainContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                if coordinator.selectedURL != nil || selectedSeason == nil {
-                    sessionHeader.padding(.bottom, 28)
+                let showSession = coordinator.selectedURL != nil || (selectedSeason == nil && selectedLibraryURL == nil)
+                if showSession {
+                    if coordinator.selectedURL != nil {
+                        sessionHeader.padding(.bottom, 20)
+                    }
+                    session.frame(maxWidth: .infinity, minHeight: 190)
                 }
                 if let season = selectedSeason {
+                    if showSession { Divider().padding(.vertical, 20) }
                     seasonContinuation(season)
-                        .padding(.bottom, 24)
-                    Divider().padding(.bottom, 24)
-                }
-                if coordinator.selectedURL != nil || selectedSeason == nil {
-                    session.frame(maxWidth: .infinity, minHeight: 220)
-                }
-                if let selectedLibraryURL {
-                    Divider().padding(.top, 30).padding(.bottom, 16)
+                } else if let selectedLibraryURL {
+                    if showSession { Divider().padding(.vertical, 20) }
                     selectionDetail(selectedLibraryURL)
                 }
             }
-            .padding(30)
+            .padding(24)
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
     }
@@ -242,18 +241,21 @@ struct ContentView: View {
                 .font(.subheadline)
                 .foregroundStyle(coordinator.hasError ? Color.orange : Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(
-                coordinator.selectedURL?.deletingPathExtension().lastPathComponent.softWrappedFilename
-                    ?? L10n.text("Elige tu próxima película")
-            )
-            .font(.system(size: 30, weight: .semibold))
-            .tracking(-0.6)
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
-            .accessibilityAddTraits(.isHeader)
-            Text(sessionMetadata)
-                .font(.subheadline).foregroundStyle(.secondary)
+            let filename = coordinator.selectedURL?.lastPathComponent ?? ""
+            Text(coordinator.selectedURL?.deletingPathExtension().lastPathComponent.softWrappedFilename ?? "")
+                .font(.title.weight(.semibold))
+                .lineLimit(3)
+                .truncationMode(.middle)
+                .help(filename)
+                .accessibilityLabel(filename)
                 .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .accessibilityAddTraits(.isHeader)
+            if coordinator.probeInfo != nil {
+                Text(sessionMetadata)
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if coordinator.selectedAudio != nil,
                 coordinator.audioOutputMode != .original || coordinator.selectedAudio?.canPassThrough == false
             {
@@ -266,28 +268,24 @@ struct ContentView: View {
 
     private var sessionEyebrow: String {
         if coordinator.discoveryStartTime != nil, coordinator.airPlay.isScanning {
-            return L10n.text("Buscando Apple TV…")
+            return L10n.text("Buscando destinos AirPlay…")
         }
         if coordinator.hasError { return L10n.text(coordinator.status) }
         switch presentation {
         case .empty:
-            return L10n.text("Tu biblioteca, en Apple TV")
+            return ""
         case .ready:
             return L10n.text("Lista para reproducir")
         case .playing:
-            return L10n.format("Reproduciendo en %@", coordinator.airPlay.selectedDevice?.name ?? "Apple TV")
+            return L10n.format("Reproduciendo en %@", coordinator.airPlay.destinationName)
         case .paused:
-            return L10n.format("En pausa en %@", coordinator.airPlay.selectedDevice?.name ?? "Apple TV")
+            return L10n.format("En pausa en %@", coordinator.airPlay.destinationName)
         case .unprepared, .analyzing, .waiting, .preparing, .error:
             return L10n.text(coordinator.status)
         }
     }
 
     private var sessionMetadata: String {
-        guard coordinator.selectedURL != nil else {
-            return L10n.text("Abre una película o arrástrala aquí.")
-        }
-        guard coordinator.probeInfo != nil else { return L10n.text(coordinator.detail) }
         var parts = coordinator.mediaBadges
             .filter { ["resolution", "dynamic-range"].contains($0.id) }
             .map { L10n.text($0.value) }
@@ -305,18 +303,24 @@ struct ContentView: View {
     @ViewBuilder
     private var session: some View {
         VStack(spacing: 20) {
+            let playTitle =
+                coordinator.airPlay.selectedDevice.map { L10n.format("Reproducir en %@", $0.name) }
+                ?? L10n.text("Reproducir por AirPlay")
             switch presentation {
             case .empty:
-                Image(systemName: "folder")
-                    .font(.system(size: 38)).foregroundStyle(.tertiary).accessibilityHidden(true)
-                Text("Tus películas se quedan en tus dispositivos.").foregroundStyle(.secondary)
-                Button("Abrir película…") { coordinator.chooseVideos() }
-                    .buttonStyle(.borderedProminent).focused($focusedControl, equals: .open)
-                    .disabled(coordinator.libraryNeedsRecovery)
+                ContentUnavailableView {
+                    Label("Elige tu próxima película", systemImage: "film")
+                } description: {
+                    Text("Arrastra un vídeo o una carpeta a esta ventana.")
+                } actions: {
+                    Button("Abrir…") { coordinator.chooseVideos() }
+                        .buttonStyle(.borderedProminent).focused($focusedControl, equals: .open)
+                        .disabled(coordinator.libraryNeedsRecovery)
+                }
             case .waiting where coordinator.discoveryStartTime != nil:
                 if coordinator.airPlay.isScanning {
-                    ProgressView().controlSize(.small)
-                        .accessibilityLabel(Text("Buscando Apple TV…"))
+                    ProgressView().progressViewStyle(.linear).frame(maxWidth: 360)
+                        .accessibilityLabel(Text("Buscando destinos AirPlay…"))
                 } else if coordinator.discoveryNeedsRetry {
                     if !coordinator.detail.isEmpty {
                         Text(L10n.text(coordinator.detail)).foregroundStyle(.secondary)
@@ -325,7 +329,7 @@ struct ContentView: View {
                         .buttonStyle(.borderedProminent)
                         .focused($focusedControl, equals: .play)
                 } else if coordinator.airPlay.selectedDevice == nil, coordinator.airPlay.devices.count > 1 {
-                    Menu("Elige un Apple TV") {
+                    Menu("Elige un destino AirPlay") {
                         ForEach(coordinator.airPlay.devices) { device in
                             Button(device.name) { Task { await coordinator.airPlay.selectDevice(device.id) } }
                         }
@@ -340,9 +344,9 @@ struct ContentView: View {
                         .frame(maxWidth: 360)
                         .accessibilityLabel(Text(L10n.text(coordinator.status)))
                 } else {
-                    ProgressView().controlSize(.small)
+                    ProgressView().progressViewStyle(.linear).frame(maxWidth: 360)
+                        .accessibilityLabel(Text(L10n.text(coordinator.status)))
                 }
-                Text(L10n.text(coordinator.status)).fontWeight(.medium)
                 Text(L10n.text(coordinator.detail))
                     .font(.subheadline).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center).frame(maxWidth: 360)
@@ -361,15 +365,13 @@ struct ContentView: View {
                         Button("Volver a analizar") { coordinator.loadVideo(url, autoStart: false) }
                             .buttonStyle(.borderedProminent).focused($focusedControl, equals: .play)
                     } else {
-                        Button("Reproducir en Apple TV") { coordinator.togglePlayback() }
+                        Button(playTitle) { coordinator.togglePlayback() }
                             .buttonStyle(.borderedProminent).focused($focusedControl, equals: .play)
                             .disabled(!coordinator.commandAvailability.canTogglePlayback)
                     }
                 }
             case .ready:
-                Label("Todo listo para preparar la reproducción", systemImage: "airplayvideo")
-                    .foregroundStyle(.secondary)
-                Button("Reproducir en Apple TV") { coordinator.togglePlayback() }
+                Button(playTitle) { coordinator.togglePlayback() }
                     .buttonStyle(.borderedProminent).focused($focusedControl, equals: .play)
                     .disabled(!coordinator.commandAvailability.canTogglePlayback)
                 if coordinator.currentTime > 0 {
@@ -401,11 +403,6 @@ struct ContentView: View {
 
     private var transport: some View {
         VStack(spacing: 20) {
-            Label(
-                coordinator.isPlaying ? "La película se reproduce en Apple TV" : "Continúa cuando quieras",
-                systemImage: coordinator.isPlaying ? "airplayvideo" : "pause"
-            )
-            .foregroundStyle(.secondary).font(.subheadline)
             timeline.frame(maxWidth: 440)
             if coordinator.chapters.isEmpty {
                 transportControls
@@ -551,10 +548,11 @@ struct ContentView: View {
     }
 
     private var selectedLibraryURL: URL? {
-        if libraryTab == .playlist {
-            return coordinator.queueItems.first { $0.id == coordinator.focusedQueueItemID }?.url
-        }
-        return coordinator.recentItems.first { $0.id == coordinator.focusedRecentItemID }?.url
+        let selected =
+            libraryTab == .playlist
+            ? coordinator.queueItems.first { $0.id == coordinator.focusedQueueItemID }?.url
+            : coordinator.recentItems.first { $0.id == coordinator.focusedRecentItemID }?.url
+        return selected == coordinator.selectedURL ? nil : selected
     }
 
     private var selectedSeason: SeasonFolder? {
@@ -620,19 +618,15 @@ struct ContentView: View {
     }
 
     private func selectionButton(_ url: URL) -> some View {
-        Button(url == coordinator.selectedURL ? "Volver a la sesión" : "Reproducir esta película") {
-            if url == coordinator.selectedURL {
-                focusedControl = .play
-            } else {
-                if libraryTab == .playlist,
-                    let item = coordinator.queueItems.first(where: { $0.url == url })
-                {
-                    coordinator.playQueueItem(item)
-                } else if let item = coordinator.recentItems.first(where: { $0.url == url }) {
-                    coordinator.playRecent(item)
-                }
-                focusedControl = .play
+        Button("Reproducir esta película") {
+            if libraryTab == .playlist,
+                let item = coordinator.queueItems.first(where: { $0.url == url })
+            {
+                coordinator.playQueueItem(item)
+            } else if let item = coordinator.recentItems.first(where: { $0.url == url }) {
+                coordinator.playRecent(item)
             }
+            focusedControl = .play
         }
         .disabled(presentation.isBusy)
         .focused($focusedControl, equals: .selection)

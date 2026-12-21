@@ -130,7 +130,7 @@ final class PlaybackCheckScenarioRunner {
                 result.completedSteps.append(step)
                 if profile == .playlistTransition, let seasonFixture, let next = clip.nextClip {
                     let extra = seasonFixture.appendingPathComponent(
-                        "Episode import." + URL(fileURLWithPath: next.path).pathExtension)
+                        "Episode 3." + URL(fileURLWithPath: next.path).pathExtension)
                     try FileManager.default.copyItem(at: URL(fileURLWithPath: next.path), to: extra)
                     let current = coordinator.selectedURL
                     coordinator.handleURLs([seasonFixture], analyzeFirst: false)

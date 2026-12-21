@@ -1,0 +1,63 @@
+# Interrupted seek and library downgrade (local evidence)
+
+Baseline: 0.19.6. The reproduction starts at 3,600 seconds, seeks to 4,800,
+receives a position observation, and loses control before the next periodic
+history write. Play in the same window kept the new position, but Recents had
+not saved it. This was a simulated coordinator failure, not a tvOS observation.
+
+The regression in `LibraryCoordinatorSmokeTest` distinguishes an observed
+receiver position from a seek requested only on the Mac. It uses synthetic
+discovery and intercepts preparation before any media or receiver connection.
+It does not establish how frequently a real receiver reports positions.
+
+## Recovery after two quick seeks
+
+The coordinator-only reproduction skipped the helper's JSON boundary. On the
+previous candidate, after two quick seeks, a delayed status could be rejected
+for the slider yet still sent to the recovery callback. A synthetic helper
+sequence accepting position 55 and then reporting the superseded target 45
+failed the controller regression. The timeline and recovery callback now use
+one seek-reconciliation decision. A rejected position is absent from the
+observation; the receiver can still provide a play/pause state without a time.
+Command echoes and the Mac timer do not establish a recovery position.
+
+A separate coordinator case, with **no initial timing report**, previously
+requested 4,800 on retry even though the session started at 3,600. Until the
+receiver supplies an accepted position, the candidate falls back to the
+requested session start, in movie time. It does not claim the TV reached that
+point. The ordinary HLS preparation request is intercepted with original audio
+and the selected subtitle; this is not an output test.
+
+Limits: statuses have no seek generation. The settled policy intentionally
+accepts receiver positions again after two seconds following an acknowledgement
+(ten seconds from an unanswered request); it cannot distinguish a very late
+status from a new physical-remote seek indefinitely. A lost control connection
+also does not establish whether the TV stopped showing pictures. History
+written before a crash or force-quit is not covered by the handled-error path.
+
+Stop and episode replacement already reject output from retired helper sessions
+by session ID. Equivalent conversion consent is in-memory and checks the source
+treatment and output eligibility; a compatible next audio track does not inherit
+conversion. Neither the packagers nor this consent policy changed.
+
+## What survived downgrading the data reader
+
+Separate executables compiled from the library store and models at the 0.19.5
+and 0.19.6 release tags shared a fresh UUID-scoped preferences domain:
+
+| Step | Verified contents |
+| --- | --- |
+| 0.19.5 writes and reads | Expanded season, E2 before E1, E1 watched, E2 at 120/900, standalone movie after the episodes, English audio and Spanish subtitles. |
+| 0.19.6 reads and writes | Same contents before the edit. Advanced E2 in both the queue and Recents to 240/900. |
+| 0.19.5 reads again | Same order, watched flag and preferences; both records now at 240/900. No snapshot restoration. |
+
+Only the PGS converter differs under Sources between these two releases.
+This checks data compatibility, not the signed app's UI or an end-to-end
+Sparkle downgrade. Both production bundles use the same preferences domain.
+Launching a second copy in the daily account is not isolation. The isolated
+test build is not the official binary. No official app was opened for this
+exercise.
+
+For full-movie continuity, record just the version, route, whether credits were
+reached and whether playback required intervention during ordinary viewing.
+Short captured windows and a seek to the credits are not equivalent evidence.
