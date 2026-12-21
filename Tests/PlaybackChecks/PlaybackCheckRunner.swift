@@ -526,24 +526,26 @@ enum PlaybackCheckMain {
                 })
             else { throw PlaybackCheckFailure.appAlreadyRunning }
 
-            // A crash, forced quit or closed window leaves an explicit incomplete report, never a pass.
+            // A crash or interruption leaves an explicit incomplete report, never a pass.
             let incomplete = PlaybackCheckReport(appVersion: "unknown", outcome: "incomplete", failure: .interrupted)
             try JSONEncoder().encode(incomplete).write(to: output, options: .withoutOverwriting)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: output.path)
             UserDefaults.standard.removePersistentDomain(forName: identifier)
             let application = NSApplication.shared
+            // Exercise the coordinator and view without ever becoming the user's active app.
+            if application.activationPolicy() != .prohibited {
+                _ = application.setActivationPolicy(.prohibited)
+            }
+            guard application.activationPolicy() == .prohibited, !application.isActive else {
+                throw PlaybackCheckFailure.wrongBuild
+            }
             let delegate = AirCillerAppDelegate()
             application.delegate = delegate
             let coordinator = StreamCoordinator()
             let runner = PlaybackCheckRunner(coordinator: coordinator)
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 1_080, height: 812),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
-            )
-            window.title = "AirCiller Playback Checks"
-            window.contentView = NSHostingView(rootView: ContentView(coordinator: coordinator, appDelegate: delegate))
-            window.center()
-            window.makeKeyAndOrderFront(nil)
+            let view = NSHostingView(rootView: ContentView(coordinator: coordinator, appDelegate: delegate))
+            view.frame = NSRect(x: 0, y: 0, width: 1_080, height: 812)
+            view.layoutSubtreeIfNeeded()
             Task {
                 let report = await runner.run(plan)
                 coordinator.stop()
@@ -565,7 +567,7 @@ enum PlaybackCheckMain {
                     exit(1)
                 }
             }
-            withExtendedLifetime((delegate, window, runner)) { application.run() }
+            withExtendedLifetime((delegate, view, runner)) { application.run() }
         } catch {
             // Decoding errors and OS messages can contain media paths; only export fixed categories.
             print("Playback checks refused: \((error as? PlaybackCheckFailure)?.rawValue ?? "invalidInput")")

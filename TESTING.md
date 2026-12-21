@@ -214,6 +214,8 @@ the initial wrapper failure and why no production optimization was adopted.
 Read the record relevant to the change, not every previous run. Each records its
 own candidate, failures, observations and remaining limits.
 
+- [0.20.0 interface and library review](Docs/INTERFACE_0.20.0.md)
+- [Interrupted seek and library downgrade checks](Docs/INTERRUPTED_SEEK_AND_LIBRARY_ROLLBACK.md)
 - [October reliability, security and interaction review](Docs/REVIEW_2026_10.md)
 - [Optional private control and lifecycle checks](Docs/PRIVATE_REMOTE_CONTROL.md)
 - [Playback runner, capture and control checks](Docs/PLAYBACK_CHECKS.md)

@@ -27,7 +27,7 @@ The playback engines are included. There is nothing else to install. Future upda
 - **Original audio first.** Choose a track by name and language. If audio needs conversion, AirCiller explains the change and asks before starting.
 - **Selectable subtitles.** Embedded and external text tracks, timing adjustments, and local text recognition for Blu-ray PGS and DVD VobSub subtitles, including `.sup` and `.idx`/`.sub` files.
 - **Language preferences.** Set preferred audio and subtitle languages, including standard, forced or SDH subtitles.
-- **Season folders.** Drop a folder into Playlist to add a season. Expand it to choose an episode, mark episodes watched or unwatched, and continue with the next one. Order and progress are saved between launches.
+- **Season folders.** Drop a season into Playlist. Expand it to choose an episode or mark it watched. AirCiller remembers your order and progress.
 - **Continue a season.** Select its folder to see the next unwatched episode and saved position. Continue Season follows your manual order. Episode names can be corrected from their context menu without renaming files.
 - **Chapter skips.** Skip Intro and Skip Recap use explicitly named chapters in the file. Generic chapter numbers are not treated as intro markers.
 - **Playlist and Recents.** Add movies individually or together, reorder them by dragging or keyboard, and undo library edits. Adding files leaves an existing playback session alone.
@@ -47,6 +47,9 @@ The [compatibility guide](COMPATIBILITY.md) lists supported tracks and known
 limits. See [season folders](Docs/LIBRARY_SEASONS.md) for import and ordering
 details. Removing an item from Playlist never deletes its original file.
 
+Drop a movie folder into Playlist to add the movie on its own.
+Names such as `Season 1` or `S01E01` identify episodes.
+Right-click a group and choose **Ungroup** to keep the titles on their own.
 
 ## On your Mac
 

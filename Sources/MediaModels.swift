@@ -472,6 +472,36 @@ enum EpisodePresentation {
 }
 
 enum QueueOrdering {
+    /// Only the incoming items can move. An old playlist can have interleaved
+    /// seasons. New episodes join their last sibling without moving old rows.
+    static func appending(_ items: [QueueMediaItem], to existing: [QueueMediaItem]) -> [QueueMediaItem] {
+        var episodes: [String: [QueueMediaItem]] = [:]
+        for item in items {
+            if let id = item.seasonID { episodes[id, default: []].append(item) }
+        }
+        guard !episodes.isEmpty else { return existing + items }
+        var last: [String: Int] = [:]
+        for (index, item) in existing.enumerated() {
+            if let id = item.seasonID { last[id] = index }
+        }
+        var result: [QueueMediaItem] = []
+        result.reserveCapacity(existing.count + items.count)
+        for (index, item) in existing.enumerated() {
+            result.append(item)
+            if let id = item.seasonID, last[id] == index, let siblings = episodes.removeValue(forKey: id) {
+                result.append(contentsOf: siblings)
+            }
+        }
+        for item in items {
+            if let id = item.seasonID {
+                if let siblings = episodes.removeValue(forKey: id) { result.append(contentsOf: siblings) }
+            } else {
+                result.append(item)
+            }
+        }
+        return result
+    }
+
     static func moving(
         _ items: [QueueMediaItem],
         fromOffsets: IndexSet,

@@ -2,7 +2,29 @@
 
 Changes you can see or use. The [testing record](TESTING.md) keeps engineering and hardware-validation details.
 
-## 0.19.6 (in development)
+## 0.20.0 (21 December 2026)
+
+- Drop a movie folder into Playlist and the movie gets its own row. Names
+  like `Season 1` or `S01E01` can start a season with just one episode.
+  Existing groups stay as you arranged them. Right-click one and choose
+  Ungroup to keep the titles as separate rows.
+- Reimporting a folder adds new episodes without rearranging the old ones.
+  Import feedback distinguishes duplicates, empty folders and access problems.
+- Remove a movie or episode with Delete or its shortcut menu. Clear Playlist
+  is now in the Playlist menu. Undo restores library edits.
+- Audio and subtitle choices appear together. Click anywhere on an options
+  heading to open it. The connection summary stays visible as you scroll
+  through Technical Details.
+- Preparation shows progress without a fluctuating countdown. Connection
+  errors identify the selected receiver and suggest a next step.
+- After a lost connection during a seek, AirCiller saves the last accepted
+  receiver position, falling back to the session start if none arrived.
+- The yellow app icon now has a wider screen and a white beam.
+
+[Interface and import review](Docs/INTERFACE_0.20.0.md) and
+[separate seek recovery checks](Docs/INTERRUPTED_SEEK_AND_LIBRARY_ROLLBACK.md).
+
+## 0.19.6 (23 November 2026)
 
 - Prepare Blu-ray PGS subtitles faster on Macs with at least eight active
   CPU cores and 16 GB of memory running macOS 15 or newer. Recognition

@@ -23,6 +23,14 @@ struct LibraryCoordinatorSmokeTest {
             try checkUnchangedRemoteSettings()
             return
         }
+        if CommandLine.arguments.contains("--interrupted-seek-only") {
+            try checkInterruptedSeek()
+            return
+        }
+        try await verifyFolderChoices()
+        if CommandLine.arguments.contains("--folder-choices-only") { return }
+        try checkInterruptedSeek()
+        try checkReceiverPresentation()
         try await checkDiscoveryStart()
         try SubtitlePreferenceCoordinatorCheck.run()
         try await DirectStartupCancellationCheck.run()
@@ -307,8 +315,10 @@ struct LibraryCoordinatorSmokeTest {
         coordinator.handleURLs([externalName, URL(fileURLWithPath: "/synthetic-library/notes.txt")])
         try require(
             coordinator.queueItems.contains { $0.path == externalName.path }
-                && coordinator.libraryImportIssues.count == 1,
-            "mixed admission retains an external-path filename and explains the rejected item")
+                && coordinator.libraryImportIssues.count == 2
+                && coordinator.libraryImportIssues.contains { $0.contains("notes.txt") }
+                && coordinator.unavailableLibraryPaths.contains(externalName.path),
+            "mixed admission retains an offline filename and reports both the absent volume and unsupported item")
         try require(
             coordinator.selectedURL == sessionURL && coordinator.isStreaming && coordinator.isPlaying,
             "mixed rejection does not interrupt playback")
@@ -432,6 +442,166 @@ struct LibraryCoordinatorSmokeTest {
                 && !coordinator.libraryRecoveryMessage.isEmpty,
             "explicit idle restore updates real coordinator and reports scope")
         try require(!coordinator.isAnalyzing && !coordinator.isStreaming, "recovery does not start playback")
+    }
+
+    @MainActor
+    private static func verifyFolderChoices() async throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let film = root.appendingPathComponent("Harbour", isDirectory: true)
+        let season = root.appendingPathComponent("Tides/Season 1", isDirectory: true)
+        let empty = root.appendingPathComponent("Empty", isDirectory: true)
+        for folder in [film, season, empty] {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        defer {
+            try? manager.removeItem(at: root)
+            HistoryStore.saveQueue([])
+            HistoryStore.saveSeasons([])
+        }
+        let url = film.appendingPathComponent("Harbour (2005).mkv")
+        let pilot = season.appendingPathComponent("Tides.S01E01.mp4")
+        for file in [url, pilot, film.appendingPathComponent("cover.jpg"), film.appendingPathComponent("en.srt")] {
+            try Data("test".utf8).write(to: file)
+        }
+        let demo = StreamCoordinator(libraryRecovery: nil)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        demo.setLibraryUndoManager(undo)
+        func add(_ url: URL) async throws {
+            demo.handleURLs([url], analyzeFirst: false)
+            let clock = ContinuousClock()
+            let end = clock.now.advanced(by: .seconds(5))
+            while demo.isImportingLibrary && clock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+            try require(!demo.isImportingLibrary, "bounded folder import")
+        }
+        try await add(film)
+        try require(
+            demo.queueItems.count == 1 && demo.queueItems.first?.path == url.path
+                && demo.queueItems.first?.seasonID == nil && demo.seasonFolders.isEmpty,
+            "one movie plus artwork and subtitles is not a season")
+        try await add(url)
+        try require(demo.importedFileCount == 0 && demo.libraryImportIssues.isEmpty, "folder then file deduplicates")
+        try await add(root.appendingPathComponent("Tides"))
+        try require(demo.queueItems.last?.seasonID == season.path, "a one-episode nested season stays grouped")
+        for n in [2, 3] {
+            try Data().write(to: season.appendingPathComponent("Tides.S01E0\(n).mp4"))
+            try await add(season)
+            if n == 2 {
+                action(undo) { demo.moveQueueItems(ids: [pilot.path], before: nil) }
+                action(undo) { demo.setWatched(demo.queueItems.last!, watched: true) }
+            }
+        }
+        let saved = demo.queueItems
+        try require(
+            saved.count == 4 && saved[2].id == pilot.path && saved[2].watched == true
+                && saved[3].title == "Tides.S01E03", "reimport appends only new episodes after manual order")
+        let legacyOrder = [saved[1], saved[0], saved[2]]
+        let expanded = QueueOrdering.appending([saved[3]], to: legacyOrder)
+        try require(expanded == legacyOrder + [saved[3]], "reimport never normalizes existing interleaved rows")
+        try verifyFolderCorrections(demo, undo: undo, season: season, movie: url)
+        try await add(empty)
+        let emptyMessage = demo.libraryImportMessage
+        try Data().write(to: empty.appendingPathComponent("cover.jpg"))
+        try await add(empty)
+        try require(
+            !emptyMessage.isEmpty && demo.libraryImportMessage != emptyMessage
+                && demo.libraryImportIssues.count == 1, "empty and non-video folders have different explanations")
+        demo.focusQueueItem(saved[0])
+        let missing = film.appendingPathComponent("gone.mkv")
+        demo.handleURLs([missing])
+        try require(
+            demo.focusedQueueItemID == url.path && demo.selectedURL == nil && !demo.isAnalyzing
+                && demo.libraryImportIssues.count == 1 && demo.unavailableLibraryPaths.contains(missing.path),
+            "unreadable movie never replaces selection or starts playback")
+        let beforeRecovery = demo.queueItems
+        try Data("back".utf8).write(to: missing)
+        try await add(film)
+        try require(
+            !demo.unavailableLibraryPaths.contains(missing.path) && demo.queueItems == beforeRecovery
+                && demo.importedFileCount == 0 && demo.focusedQueueItemID == url.path,
+            "reimporting a folder clears a stale offline marker without a duplicate")
+        let inaccessible = film.appendingPathComponent("private", isDirectory: true)
+        try manager.createDirectory(at: inaccessible, withIntermediateDirectories: true)
+        try manager.setAttributes([.posixPermissions: 0], ofItemAtPath: inaccessible.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: inaccessible.path) }
+        try Data().write(to: film.appendingPathComponent("Second movie.mp4"))
+        demo.isStreaming = true
+        demo.isPlaying = true
+        demo.currentTime = 37
+        try await add(film)
+        try require(
+            demo.importedFileCount == 1 && demo.libraryImportIssues.count == 1
+                && demo.libraryImportIssues[0].contains("private")
+                && demo.queueItems.dropLast().elementsEqual(beforeRecovery)
+                && demo.isStreaming && demo.isPlaying && demo.currentTime == 37 && demo.focusedQueueItemID == url.path,
+            "a partial folder read preserves the session, order and selection")
+        var historical = demo.queueItems
+        historical.swapAt(0, 1)
+        historical[2].lastPosition = 97
+        historical[2].duration = 480
+        HistoryStore.saveQueue(historical)
+        let restored = StreamCoordinator(libraryRecovery: nil)
+        let edits = UndoManager()
+        edits.groupsByEvent = false
+        restored.setLibraryUndoManager(edits)
+        action(edits) { restored.ungroupSeason(season.path) }
+        let reopened = StreamCoordinator(libraryRecovery: nil)
+        try require(
+            reopened.queueItems[2].seasonID == nil && reopened.queueItems[2].lastPosition == 97
+                && reopened.queueItems[2].watched == true && reopened.queueItems.map(\.id) == historical.map(\.id),
+            "ungrouping after relaunch preserves progress, watched state and order")
+        edits.undo()
+        try require(
+            restored.queueItems == historical && StreamCoordinator(libraryRecovery: nil).queueItems == historical,
+            "Undo restores membership without rearranging an older interleaved playlist")
+        print("Movie/episode classification, append, identity, Undo, unavailable import and native actions: OK")
+    }
+
+    @MainActor
+    private static func verifyFolderCorrections(
+        _ demo: StreamCoordinator, undo: UndoManager, season: URL, movie: URL
+    ) throws {
+        demo.focusQueueSeason(season.path)
+        let saved = demo.queueItems
+        action(undo) { demo.ungroupSeason(season.path) }
+        let flat = demo.queueItems
+        try require(
+            flat.map(\.id) == saved.map(\.id) && flat.allSatisfy { $0.seasonID == nil } && flat[2].watched == true,
+            "ungroup changes membership, not order or watched state")
+        undo.undo()
+        try require(demo.queueItems == saved && demo.focusedQueueSeasonID == season.path, "ungroup Undo")
+        undo.redo()
+        try require(StreamCoordinator(libraryRecovery: nil).queueItems == flat, "ungroup Redo survives reopening")
+        undo.undo()
+        let outline = NSOutlineView()
+        outline.addTableColumn(NSTableColumn(identifier: .init("Library")))
+        let adapter = NativeSeasonOutline.Coordinator(demo)
+        outline.dataSource = adapter
+        outline.delegate = adapter
+        adapter.refresh(outline)
+        let movieNode = adapter.outlineView(outline, child: 0, ofItem: nil)
+        let movieCell = adapter.outlineView(outline, viewFor: outline.tableColumns[0], item: movieNode)
+        let groupNode = adapter.outlineView(outline, child: 1, ofItem: nil)
+        let groupCell = adapter.outlineView(outline, viewFor: outline.tableColumns[0], item: groupNode)
+        try require(
+            movieCell?.accessibilityCustomActions()?.first?.name == L10n.text("Quitar de la playlist")
+                && groupCell?.accessibilityCustomActions()?.isEmpty != false,
+            "the accessible row action is scoped to leaf rows")
+        try require(
+            adapter.tableView(outline, rowActionsForRow: 0, edge: .trailing).count == 1
+                && adapter.tableView(outline, rowActionsForRow: 1, edge: .trailing).isEmpty
+                && adapter.tableView(outline, rowActionsForRow: 2, edge: .trailing).count == 1
+                && adapter.tableView(outline, rowActionsForRow: 2, edge: .leading).isEmpty,
+            "trailing action only on a movie or episode, never a season")
+        adapter.removeMovie(at: 2, matching: movie.path)
+        try require(demo.queueItems == saved, "a stale row action cannot remove another item")
+        action(undo) { adapter.removeMovie(at: 0, matching: movie.path) }
+        try require(
+            demo.queueItems == Array(saved.dropFirst()) && FileManager.default.fileExists(atPath: movie.path),
+            "remove is scoped to Playlist")
+        undo.undo()
+        try require(demo.queueItems == saved, "row removal Undo")
     }
 
     @MainActor
@@ -813,6 +983,114 @@ struct LibraryCoordinatorSmokeTest {
     }
 
     @MainActor
+    private static func checkInterruptedSeek() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let audio = AudioTrack(
+            streamIndex: 2, codec: "aac", profile: nil, channels: 2,
+            channelLayout: "stereo", language: "eng", title: nil, isDefault: false)
+        let subtitle = SubtitleTrack(
+            streamIndex: 3, codec: "subrip", language: "spa", title: nil,
+            isDefault: false, isForced: false, isHearingImpaired: false, externalPath: nil)
+        let info = MediaProbe(
+            duration: 7200, fileSize: nil, bitRate: nil, videoStreamIndex: 0,
+            videoCodec: "h264", videoProfile: nil, videoLevel: nil, hevcCodecIdentifier: nil,
+            width: 320, height: 180, frameRate: "24", colorTransfer: nil,
+            isDolbyVision: false, dolbyVisionProfile: nil, dolbyVisionLevel: nil,
+            dolbyVisionCompatibilityID: nil, audioTracks: [audio], subtitleTracks: [subtitle], chapters: [])
+        for (initialReport, confirmed) in [(true, true), (true, false), (false, false)] {
+            let coordinator = StreamCoordinator(libraryRecovery: nil)
+            coordinator.setSyntheticMediaForChecks(info, url: file)
+            coordinator.selectedAudioID = audio.id
+            coordinator.selectedSubtitleID = subtitle.id
+            coordinator.airPlay.simulateDiscovery(nil)
+            coordinator.duration = 7200
+            coordinator.currentTime = 3600
+            coordinator.beginSyntheticPlaybackSessionForChecks()
+            func report(_ position: Double) {
+                coordinator.airPlay.onPlaybackUpdate?(position, 7200, true)
+                coordinator.airPlay.onReceiverPlaybackUpdate?(
+                    .init(at: Date(), position: position, duration: 7200, playing: true))
+            }
+            if initialReport { report(3600) }
+            coordinator.seek(to: 4800)
+            if confirmed { report(4800) }
+            coordinator.airPlay.onPlaybackError?("Simulated control loss")
+            coordinator.start()
+            coordinator.start(at: 0)
+            let expected = confirmed ? 4800.0 : 3600.0
+            try require(
+                coordinator.discoveryStartTime == expected,
+                "Retry expected \(expected), requested \(String(describing: coordinator.discoveryStartTime))")
+            try require(
+                coordinator.recentItems.first(where: { $0.path == file.path })?.lastPosition == expected,
+                "Interrupted playback should persist the receiver-confirmed point")
+            try require(
+                coordinator.selectedAudioID == audio.id && coordinator.selectedSubtitleID == subtitle.id
+                    && coordinator.audioOutputMode == .original && !coordinator.showConversionAlert
+                    && !coordinator.airPlay.isPairingPresented, "Retry preserves original audio choice")
+            var requests = 0
+            coordinator.captureHLSRequestForChecks = { time, chosenAudio, chosenSubtitle, mode in
+                precondition(
+                    time == expected && chosenAudio == audio && chosenSubtitle == subtitle && mode == .original)
+                requests += 1
+            }
+            coordinator.network.simulateReadyForChecks()
+            let receiver = AirPlayDevice(
+                id: "isolated", name: "Synthetic", address: "", port: 0,
+                model: "", osVersion: "", protocolVersion: "", pairing: "", requiresPassword: false)
+            coordinator.airPlay.simulateDiscovery([receiver])
+            coordinator.airPlay.simulateDiscovery([receiver])
+            try require(
+                requests == 1 && !coordinator.airPlay.isPairingPresented && !coordinator.showConversionAlert,
+                "Exactly one original-track playback request without pairing or conversion")
+            coordinator.stop()
+        }
+    }
+
+    @MainActor
+    private static func checkReceiverPresentation() throws {
+        let demo = StreamCoordinator(libraryRecovery: nil)
+        let controller = demo.airPlay
+        let mac = AirPlayDevice(
+            id: "test", name: "Studio", address: "", port: 0, model: "Mac", osVersion: "27",
+            protocolVersion: "AirPlay 2", pairing: "Optional", requiresPassword: false)
+        controller.simulateDiscovery([mac])
+        let earlyFailure = controller.failureGuidance(for: "not authenticated", reason: nil)
+        let refused = controller.failureGuidance(for: "request failed", reason: "playbackRejected")
+        let timeout = controller.failureGuidance(for: "request failed", reason: "timeout")
+        let connection = controller.failureGuidance(for: "request failed", reason: "connectionFailed")
+        let loss = controller.failureGuidance(
+            for: "request failed", reason: "connectionFailed", duringPlayback: true)
+        let messages = [earlyFailure, refused, timeout, connection, loss]
+        try require(
+            Set(messages).count == messages.count
+                && messages.allSatisfy { $0.contains(mac.name) && !$0.contains("Apple TV") }
+                && !mac.detail.contains("tvOS") && !controller.requiresPairing && !controller.isPairingPresented
+                && !controller.isSessionActive,
+            "receiving a message does not turn a Mac into an Apple TV or ask it to pair")
+        demo.reportPackagingProgress(seconds: 0, duration: 0)
+        try require(demo.preparationProgress == 0, "no time estimate before packaging measurements")
+        demo.reportPackagingProgress(seconds: 60, duration: 120)
+        let first = demo.preparationProgress
+        let detail = demo.detail
+        demo.reportPackagingProgress(seconds: 58, duration: 120)
+        demo.reportPackagingProgress(seconds: .nan, duration: 120)
+        try require(
+            first > 0 && first < 1 && demo.preparationProgress == first && demo.detail == detail,
+            "late or invalid packaging samples cannot rewind progress")
+        demo.reportPackagingProgress(seconds: 121, duration: 120)
+        try require(demo.preparationProgress > first && demo.preparationProgress < 1, "packaging is not playback")
+        demo.preparationProgress = 0.96
+        demo.status = "validation"
+        demo.reportPackagingProgress(seconds: 120, duration: 120)
+        try require(
+            demo.status == "validation" && demo.preparationProgress == 0.96,
+            "a late sample must not overwrite verification")
+    }
+
+    @MainActor
     private static func checkDiscoveryStart() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data().write(to: file)
@@ -848,7 +1126,7 @@ struct LibraryCoordinatorSmokeTest {
         try require(!coordinator.isPreparing && !coordinator.hasError, "Stop discards pending Play")
         coordinator.start(at: 12)
         try require(
-            controller.selectedDevice == nil && coordinator.status == "Elige un Apple TV",
+            controller.selectedDevice == nil && coordinator.status == "Elige un destino AirPlay",
             "Ambiguous receiver waits for a choice")
         // The missing-file guard proves handoff without ever starting a real stream.
         try FileManager.default.removeItem(at: file)
@@ -867,7 +1145,7 @@ struct LibraryCoordinatorSmokeTest {
         controller.simulateDiscovery([])
         coordinator.retryDiscovery()
         try require(
-            !coordinator.discoveryNeedsRetry && coordinator.status == "Buscando Apple TV…"
+            !coordinator.discoveryNeedsRetry && coordinator.status == "Buscando destinos AirPlay…"
                 && coordinator.discoveryStartTime == 24,
             "Retry returns to searching with the same request")
         try FileManager.default.removeItem(at: file)

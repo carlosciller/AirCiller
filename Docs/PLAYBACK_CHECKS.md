@@ -252,7 +252,7 @@ Service verification on 6 September 2026: the unapproved service refused a nonin
 
 Automatic batches disable Keychain interaction for their own process before creating the coordinator and request noninteractive reads from the service. Missing approval or a locked Keychain ends the run as blocked; the batch cannot open repeated password dialogs. This does not weaken the Keychain's access controls or change the installed app's interaction policy. The service and a small test-only C bridge use the file-based Keychain's process-local API because this existing store is not the data-protection Keychain handled by `LAContext`.
 
-Each step has a deadline. The launcher also imposes a 30-minute ceiling for the complete batch and terminates only its own process group after interruption or unexpected leftovers. Closing the check window cancels the run. Keep the launcher running until cleanup finishes.
+Each step has a deadline. The launcher also imposes a 30-minute ceiling for the complete batch and terminates only its own process group after interruption or unexpected leftovers. Automated playback runs without opening a window or activating the app. Interrupt the launcher with Control-C to cancel and let it finish cleanup.
 
 For a separately authorized capture, the plan can include an absolute `captureReadyFile` path ending in `.ready`. Use a new path for every run; an existing marker is rejected. The runner completes discovery and authorization first, prints `awaiting_capture_ready`, then waits up to two minutes. Only after the exact Apple TV capture reports that recording has started should its controller create that marker. No clip starts beforehand. The marker coordinates timing only; it cannot pass audiovisual checks or authorize opening a camera.
 

@@ -32,6 +32,7 @@ struct NativeSeasonOutline: NSViewRepresentable {
         outline.target = context.coordinator
         outline.doubleAction = #selector(Coordinator.activate)
         outline.activateRow = { [weak coordinator = context.coordinator] in coordinator?.activate() }
+        outline.removeRow = { [weak coordinator = context.coordinator] in coordinator?.removeSelection() }
         outline.moveRow = { [weak coordinator = context.coordinator] offset in coordinator?.moveSelection(offset) }
         outline.menuForRow = { [weak coordinator = context.coordinator] row in coordinator?.menu(row) }
         let scroll = NSScrollView()
@@ -50,7 +51,7 @@ struct NativeSeasonOutline: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
+    final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSTableViewDelegate {
         static let dragType = NSPasteboard.PasteboardType("local.carlosciller.AirCiller.season-row")
         var owner: StreamCoordinator
         private var roots: [Node] = []
@@ -61,66 +62,65 @@ struct NativeSeasonOutline: NSViewRepresentable {
         private var lastItems: [QueueMediaItem] = []
         private var lastGroups: [SeasonFolder] = []
         private var lastCurrent: String?
-        private var lastFocus: String?
-        private var lastSeasonFocus: String?
+        private var lastPlaying = false
+        private var lastSelection: String?
         private var lastUnavailable: Set<String> = []
 
         init(_ owner: StreamCoordinator) { self.owner = owner }
 
         func refresh(_ outline: NSOutlineView) {
-            self.outline = outline
-            guard
-                lastItems != owner.queueItems || lastGroups != owner.seasonFolders
-                    || lastCurrent != owner.selectedURL?.path || lastFocus != owner.focusedQueueItemID
-                    || lastSeasonFocus != owner.focusedQueueSeasonID
-                    || lastUnavailable != owner.unavailableLibraryPaths || roots.isEmpty
-            else { return }
-            lastItems = owner.queueItems
-            lastGroups = owner.seasonFolders
-            lastCurrent = owner.selectedURL?.path
-            lastFocus = owner.focusedQueueItemID
-            lastSeasonFocus = owner.focusedQueueSeasonID
-            lastUnavailable = owner.unavailableLibraryPaths
-            roots = []
-            var groupsSeen = Set<String>()
-            var used = Set<String>()
-            for item in lastItems {
-                if let groupID = item.seasonID, let group = lastGroups.first(where: { $0.id == groupID }) {
-                    guard groupsSeen.insert(groupID).inserted else { continue }
-                    let node = node(id: "season:" + groupID)
-                    node.group = group
-                    node.movie = nil
-                    node.children = lastItems.filter { $0.seasonID == groupID }.map { movie in
-                        let child = self.node(id: movie.id)
-                        child.movie = movie
-                        child.group = nil
-                        child.children = []
-                        used.insert(child.id)
-                        return child
-                    }
-                    roots.append(node)
-                    used.insert(node.id)
-                } else {
-                    let node = node(id: item.id)
-                    node.movie = item
-                    node.group = nil
-                    node.children = []
-                    roots.append(node)
-                    used.insert(node.id)
-                }
-            }
-            nodes = nodes.filter { used.contains($0.key) }
-            syncing = true
-            outline.reloadData()
-            for node in roots where node.group?.isExpanded == true { outline.expandItem(node) }
-            for node in roots where node.group?.isExpanded == false { outline.collapseItem(node) }
+            let current = owner.isStreaming ? owner.selectedURL?.path : nil
+            let playing = current != nil && owner.isPlaying
             let selection = owner.focusedQueueItemID ?? owner.focusedQueueSeasonID.map { "season:" + $0 }
-            if let selection, let node = nodes[selection], outline.row(forItem: node) >= 0 {
-                outline.selectRowIndexes(IndexSet(integer: outline.row(forItem: node)), byExtendingSelection: false)
+            let reload =
+                self.outline !== outline || lastItems != owner.queueItems || lastGroups != owner.seasonFolders
+                || lastCurrent != current || lastPlaying != playing || lastUnavailable != owner.unavailableLibraryPaths
+            guard reload || selection != lastSelection else { return }
+            syncing = true
+            defer { syncing = false }
+            if reload {
+                self.outline = outline
+                lastItems = owner.queueItems
+                lastGroups = owner.seasonFolders
+                lastCurrent = current
+                lastPlaying = playing
+                lastUnavailable = owner.unavailableLibraryPaths
+                rebuildTree()
+                outline.reloadData()
+                for node in roots where node.group?.isExpanded == true { outline.expandItem(node) }
+                for node in roots where node.group?.isExpanded == false { outline.collapseItem(node) }
+            }
+            lastSelection = selection
+            let row = selection.flatMap { nodes[$0] }.map { outline.row(forItem: $0) } ?? -1
+            guard row != outline.selectedRow else { return }
+            if row >= 0 {
+                outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             } else {
                 outline.deselectAll(nil)
             }
-            syncing = false
+        }
+
+        private func rebuildTree() {
+            roots.removeAll(keepingCapacity: true)
+            let groups = Dictionary(lastGroups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var used = Set<String>()
+            for item in lastItems {
+                let child = node(id: item.id)
+                child.movie = item
+                used.insert(child.id)
+                guard let groupID = item.seasonID, let group = groups[groupID] else {
+                    roots.append(child)
+                    continue
+                }
+                let parent = node(id: "season:" + groupID)
+                if used.insert(parent.id).inserted {
+                    parent.group = group
+                    parent.children.removeAll(keepingCapacity: true)
+                    roots.append(parent)
+                }
+                parent.children.append(child)
+            }
+            nodes = nodes.filter { used.contains($0.key) }
         }
 
         private func node(id: String) -> Node {
@@ -139,11 +139,42 @@ struct NativeSeasonOutline: NSViewRepresentable {
         func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
             (item as? Node)?.group != nil
         }
+
+        func tableView(_ tableView: NSTableView, rowActionsForRow row: Int, edge: NSTableView.RowActionEdge)
+            -> [NSTableViewRowAction]
+        {
+            guard edge == .trailing, tableView === outline, !owner.libraryNeedsRecovery,
+                let item = movie(at: row)
+            else { return [] }
+            let id = item.id
+            return [
+                NSTableViewRowAction(style: .regular, title: L10n.text("Quitar")) { [weak self] _, index in
+                    self?.removeMovie(at: index, matching: id)
+                }
+            ]
+        }
+
+        private func movie(at row: Int) -> QueueMediaItem? {
+            guard let outline, row >= 0, row < outline.numberOfRows else { return nil }
+            return (outline.item(atRow: row) as? Node)?.movie
+        }
+
+        func removeMovie(at row: Int, matching id: String) {
+            guard let movie = movie(at: row), movie.id == id else { return }
+            owner.removeQueueItem(movie)
+        }
+
+        func removeSelection() {
+            guard let row = outline?.selectedRow, let movie = movie(at: row) else { return }
+            owner.removeQueueItem(movie)
+        }
+
         func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
             guard let node = item as? Node else { return nil }
             let cell = SeasonCell()
             if let group = node.group {
                 cell.title.stringValue = group.title
+                cell.title.toolTip = group.title
                 let watched = node.children.filter { $0.movie?.watched == true }.count
                 let episodes = L10n.format(
                     node.children.count == 1 ? "%lld episodio" : "%lld episodios", Int64(node.children.count))
@@ -154,20 +185,36 @@ struct NativeSeasonOutline: NSViewRepresentable {
             } else if let movie = node.movie {
                 cell.title.stringValue = movie.displayTitle
                 cell.title.toolTip = movie.url.lastPathComponent
-                cell.subtitle.stringValue =
-                    movie.watched == true
-                    ? L10n.text("Visto")
-                    : (movie.progress > 0 && movie.progress < 1
+                let symbol: String
+                if lastUnavailable.contains(movie.path) {
+                    symbol = "exclamationmark.triangle"
+                    cell.subtitle.stringValue = L10n.text("No disponible")
+                } else if lastCurrent == movie.path {
+                    symbol = lastPlaying ? "speaker.wave.2.fill" : "pause.fill"
+                    cell.subtitle.stringValue = L10n.text(lastPlaying ? "En reproducción" : "En pausa")
+                } else if movie.watched == true {
+                    symbol = "checkmark.circle"
+                    cell.subtitle.stringValue = L10n.text("Visto")
+                } else {
+                    symbol = "play.circle"
+                    cell.subtitle.stringValue =
+                        movie.progress > 0 && movie.progress < 1
                         ? L10n.format("Continuar en %@", TimeFormatting.duration(movie.lastPosition ?? 0))
-                        : L10n.text("Pendiente"))
-                let symbol =
-                    owner.unavailableLibraryPaths.contains(movie.path)
-                    ? "exclamationmark.triangle"
-                    : (owner.selectedURL?.path == movie.path
-                        ? "film" : (movie.watched == true ? "checkmark.circle" : "play.circle"))
-                cell.symbol.image = NSImage(
-                    systemSymbolName: symbol, accessibilityDescription: cell.subtitle.stringValue)
+                        : L10n.text("Pendiente")
+                }
+                cell.symbol.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+                let id = movie.id
+                cell.setAccessibilityCustomActions([
+                    NSAccessibilityCustomAction(name: L10n.text("Quitar de la playlist")) { [weak self] in
+                        guard let self, let node = self.nodes[id], let movie = node.movie,
+                            !self.owner.libraryNeedsRecovery
+                        else { return false }
+                        self.owner.removeQueueItem(movie)
+                        return true
+                    }
+                ])
             }
+
             return cell
         }
         func outlineViewSelectionDidChange(_ notification: Notification) {
@@ -237,6 +284,7 @@ struct NativeSeasonOutline: NSViewRepresentable {
                 add(menu, "Reproducir", #selector(play))
                 add(menu, "Marcar como visto", #selector(markGroupWatched))
                 add(menu, "Marcar como pendiente", #selector(markGroupPending))
+                add(menu, "Desagrupar", #selector(ungroup)).isEnabled = !owner.isImportingLibrary
             }
             menu.addItem(.separator())
             add(menu, "Mover arriba", #selector(moveUp)).isEnabled = owner.canMoveFocusedQueueItemUp
@@ -306,6 +354,9 @@ struct NativeSeasonOutline: NSViewRepresentable {
         @objc private func markGroupPending() { markGroup(false) }
         private func markGroup(_ watched: Bool) {
             for movie in contextual?.children.compactMap(\.movie) ?? [] { owner.setWatched(movie, watched: watched) }
+        }
+        @objc private func ungroup() {
+            if let id = contextual?.group?.id { owner.ungroupSeason(id) }
         }
         @objc private func remove() {
             if let movie = contextual?.movie {
@@ -429,13 +480,17 @@ private final class Node: NSObject {
 
 @MainActor
 private final class SeasonCell: NSTableCellView {
-    let title = NSTextField(labelWithString: "")
+    let title = NSTextField(wrappingLabelWithString: "")
     let subtitle = NSTextField(labelWithString: "")
     let symbol = NSImageView()
     override init(frame: NSRect) {
         super.init(frame: frame)
         title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
-        title.lineBreakMode = .byTruncatingTail
+        title.maximumNumberOfLines = 2
+        title.cell?.usesSingleLineMode = false
+        title.isSelectable = false
+        title.lineBreakMode = .byWordWrapping
+        title.cell?.truncatesLastVisibleLine = true
         subtitle.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         subtitle.textColor = .secondaryLabelColor
         symbol.translatesAutoresizingMaskIntoConstraints = false
@@ -455,6 +510,7 @@ private final class SeasonCell: NSTableCellView {
             symbol.widthAnchor.constraint(equalToConstant: 20), symbol.heightAnchor.constraint(equalToConstant: 20),
             stack.leadingAnchor.constraint(equalTo: symbol.trailingAnchor, constant: 8),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            title.widthAnchor.constraint(equalTo: stack.widthAnchor),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
@@ -465,6 +521,7 @@ private final class SeasonCell: NSTableCellView {
 @MainActor
 private final class SeasonOutlineView: NSOutlineView {
     var activateRow: (() -> Void)?
+    var removeRow: (() -> Void)?
     var moveRow: ((Int) -> Void)?
     var menuForRow: ((Int) -> NSMenu?)?
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -480,9 +537,11 @@ private final class SeasonOutlineView: NSOutlineView {
             moveRow?(1)
             return
         }
-        if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-            [36, 76].contains(event.keyCode)
-        {
+        if modifiers.isEmpty, event.keyCode == 51 {
+            removeRow?()
+            return
+        }
+        if modifiers.isEmpty, [36, 76].contains(event.keyCode) {
             activateRow?()
             return
         }

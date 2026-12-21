@@ -221,12 +221,24 @@ struct AirPlayControllerStopSmokeTest {
             Data("{\"event\":\"status\",\"position\":41.25,\"duration\":64.922,\"playing\":true}\n".utf8),
             sessionID: sessionID)
         precondition(observations.count == 3 && observations[2].position == 41.25 && observations[2].playing)
+        controller.beginSeekForEventTest(id: "first", position: 45)
+        controller.beginSeekForEventTest(id: "second", position: 55)
+        for json in [
+            #"{"event":"seeked","source":"command","requestID":"second","position":55}"#,
+            #"{"event":"status","position":55,"playing":true}"#,
+            #"{"event":"status","position":45,"playing":true}"#,
+        ] {
+            controller.receiveEventTestOutput(Data((json + "\n").utf8), sessionID: sessionID)
+        }
+        precondition(
+            observations.suffix(2).compactMap(\.position) == [55],
+            "A delayed status for an abandoned seek must not overwrite the recovery point")
         controller.stop(silently: true)
         emit("status", to: controller, sessionID: sessionID)
         controller.endEventTestSession(sessionID)
         let nextSession = controller.beginEventTestSession(position: 0, duration: 60)
         emit("playing", to: controller, sessionID: sessionID)
-        precondition(observations.count == 3, "Stopped or retired sessions cannot renew receiver evidence")
+        precondition(observations.count == 5, "Stopped or retired sessions cannot renew receiver evidence")
         controller.stop(silently: true)
         controller.endEventTestSession(nextSession)
     }

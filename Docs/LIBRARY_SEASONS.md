@@ -1,5 +1,40 @@
 # Library admission and season folders
 
+## Adding movies and episodes in 0.20.0
+
+Add files or folders with **Add to Playlist**. **Open** also selects the
+first readable file in a file-only selection when idle. Folder scans never
+start playback. Repeating a path doesn't move it or erase its progress.
+
+The scanner considers each containing folder separately. The number of
+files does not decide whether it is a season.
+
+| What you drop | Result for new files |
+| --- | --- |
+| A movie folder, artwork and a subtitle file | One movie row. Sidecars aren't Playlist items. |
+| Several movies, even with numbers in their titles | Separate movies unless there are episode or season markers. |
+| One file inside a folder named `Season 1`, `Temporada 1` or `S01` | A season when you import the folder. Opening the file alone adds one title. |
+| `Show.S01E01`, `1x02`, `E03`, `Episode 4` or `Capítulo 5` | A recognizable episode can start a group on its own. |
+| A show with separate season directories | Each season is one group. There is no third level. |
+| Conflicting series prefixes or season numbers in one directory | New titles stay separate. Recognizable trailers and samples stay outside the group. |
+
+These are local naming rules. A film title containing an episode marker can
+still look like a series. Right-click a group and choose **Ungroup**. This
+changes only membership. Undo restores the group. No existing entries are
+reclassified on launch or reimport. New siblings follow the last existing
+episode; older interleaved playback order is retained.
+
+When a folder is partially readable, inspect the import details to see
+which items need attention. A missing movie explicitly added by path can
+stay in Playlist as unavailable. Opening a readable copy at that same path
+clears the warning. Cancelling stops outstanding scans; it keeps completed
+additions. Removing entries does not delete files.
+
+See the [review and limits](INTERFACE_0.20.0.md). The following sections
+record the earlier implementation, including its former handling of extras.
+
+## Historical checks
+
 Validation record for 0.15.0, 13 October 2026. Scoped candidate acceptance is
 complete. The installed application was preserved during these checks.
 Release and update steps follow [Distribution](../DISTRIBUTION.md).

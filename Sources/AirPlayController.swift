@@ -14,9 +14,11 @@ struct AirPlayDevice: Identifiable, Codable, Hashable {
     let requiresPassword: Bool
 
     var detail: String {
-        [model, protocolVersion, osVersion.isEmpty ? nil : "tvOS \(osVersion)"]
-            .compactMap { $0 }
+        // The discovery helper uses "Apple TV" when the model is unknown.
+        [model == "Apple TV" ? "" : model, protocolVersion, osVersion]
+            .filter { !$0.isEmpty }
             .joined(separator: " · ")
+
     }
 }
 
@@ -45,6 +47,10 @@ struct AirPlayReceiverObservation {
 
         func receiveEventTestOutput(_ data: Data, sessionID: UUID) {
             consumeOutput(data, sessionID: sessionID)
+        }
+
+        func beginSeekForEventTest(id: String, position: Double) {
+            seekReconciliation.begin(id: id, position: position, now: ProcessInfo.processInfo.systemUptime)
         }
 
         func endEventTestSession(_ sessionID: UUID) {
@@ -90,13 +96,13 @@ enum DirectAirPlayError: LocalizedError {
         case .helperMissing:
             return L10n.text("Falta el motor AirPlay incluido en AirCiller. Vuelve a instalar la aplicación.")
         case .noDevice:
-            return L10n.text("Elige un Apple TV antes de reproducir.")
+            return L10n.text("Elige un destino AirPlay antes de reproducir.")
         case .helperFailed(let message):
             return L10n.helperText(message)
         case .authorizationRequired(let message):
             return L10n.helperText(message)
         case .connectionTimedOut:
-            return L10n.text("El Apple TV no confirmó el inicio de la reproducción a tiempo.")
+            return L10n.text("El receptor no confirmó el inicio a tiempo. Comprueba la conexión y vuelve a intentarlo.")
         }
     }
 }
@@ -147,7 +153,7 @@ final class AirPlayController {
     var selectedDeviceID: String?
     private(set) var isScanning = false
     private(set) var isConnected = false
-    private(set) var status = "Buscando Apple TV…"
+    private(set) var status = "Buscando destinos AirPlay…"
     private(set) var scanError: String?
     var isPairingPresented = false
     private(set) var pairingState: AirPlayPairingState = .idle
@@ -170,6 +176,46 @@ final class AirPlayController {
 
     var selectedDevice: AirPlayDevice? {
         devices.first(where: { $0.id == selectedDeviceID })
+    }
+
+    var destinationName: String { selectedDevice?.name ?? "AirPlay" }
+
+    // Use the helper's classification for display only. A failed handshake
+    // isn't proof of a wrong PIN, and never starts a pairing attempt here.
+    func failureGuidance(for message: String, reason: String?, duringPlayback: Bool = false) -> String {
+        switch reason {
+        case "playbackRejected":
+            return L10n.format(
+                "%@ rechazó la reproducción. Comprueba las pistas o elige otro destino.", destinationName)
+        case "timeout":
+            return L10n.format(
+                "%@ no respondió a tiempo. Comprueba la conexión y vuelve a intentarlo.", destinationName)
+        case "connectionFailed":
+            if duringPlayback { return controlLossMessage }
+            return L10n.format("No se pudo conectar con %@. Comprueba que está en la misma red.", destinationName)
+        default:
+            if message.hasPrefix("El Apple TV aceptó el código, pero rechazó la credencial") {
+                return L10n.format(
+                    "%@ aceptó el código, pero no confirmó el acceso. No se guardó la nueva autorización.",
+                    destinationName)
+            }
+            if message == "El Apple TV no confirmó el emparejamiento." {
+                return L10n.format(
+                    "%@ no confirmó el emparejamiento. Inténtalo de nuevo o elige otro destino.", destinationName)
+            }
+            if reason == "authorizationRequired" || message.localizedCaseInsensitiveContains("not authenticated")
+                || message.hasPrefix("El Apple TV exige autenticación")
+            {
+                return L10n.format(
+                    "No se pudo completar la autorización con %@. Comprueba que permite recibir AirPlay. Vuelve a intentarlo o cancela para elegir otro destino.",
+                    destinationName)
+            }
+            return L10n.helperText(message)
+        }
+    }
+
+    private var controlLossMessage: String {
+        L10n.format("Se perdió el control de %@. Comprueba la conexión y vuelve a reproducir.", destinationName)
     }
 
     // No Keychain access or pairing from remote discovery. Devices with cached
@@ -250,7 +296,7 @@ final class AirPlayController {
         guard !isScanning, playbackProcess == nil else { return }
         isScanning = true
         scanError = nil
-        status = "Buscando Apple TV…"
+        status = "Buscando destinos AirPlay…"
 
         do {
             let locations = try Self.helperLocations()
@@ -270,14 +316,14 @@ final class AirPlayController {
             try await refreshAuthorization()
             status =
                 devices.isEmpty
-                ? "No se encontró ningún Apple TV"
+                ? "No se encontraron destinos AirPlay"
                 : (devices.count == 1
                     ? L10n.text("1 receptor disponible")
                     : L10n.format("%lld receptores disponibles", Int64(devices.count)))
         } catch {
             let message = error.localizedDescription
             scanError = message
-            status = "No se pudo buscar el Apple TV"
+            status = "No se pudieron buscar destinos AirPlay"
             logger.error("Búsqueda AirPlay fallida: \(message, privacy: .private)")
         }
         isScanning = false
@@ -388,7 +434,7 @@ final class AirPlayController {
             guard let stored, !stored.isEmpty else {
                 markAuthorizationRequired(for: deviceID)
                 throw DirectAirPlayError.authorizationRequired(
-                    "Hay que autorizar AirCiller en este Apple TV antes de reproducir."
+                    L10n.format("Autoriza AirCiller en %@ antes de reproducir.", selectedDevice.name)
                 )
             }
             credentialCache[deviceID] = stored
@@ -433,7 +479,7 @@ final class AirPlayController {
             throw DirectAirPlayError.authorizationRequired(message)
         }
         authorizationState = .authorized
-        throw DirectAirPlayError.helperFailed(message)
+        throw DirectAirPlayError.helperFailed(failureGuidance(for: message, reason: event?.reason))
     }
 
     func startPlayback(
@@ -460,7 +506,7 @@ final class AirPlayController {
                 guard let credential, !credential.isEmpty else {
                     authorizationState = .required
                     throw DirectAirPlayError.authorizationRequired(
-                        "Hay que autorizar AirCiller en este Apple TV antes de reproducir."
+                        L10n.format("Autoriza AirCiller en %@ antes de reproducir.", selectedDevice.name)
                     )
                 }
                 credentialCache[deviceID] = credential
@@ -811,7 +857,7 @@ final class AirPlayController {
             var data = try? JSONSerialization.data(withJSONObject: command)
         else {
             if !stopping {
-                onPlaybackError?(L10n.text("No hay un canal de control activo con el Apple TV."))
+                onPlaybackError?(controlLossMessage)
             }
             return false
         }
@@ -821,8 +867,8 @@ final class AirPlayController {
             return true
         } catch {
             if stopping { return false }
-            let message = L10n.text("Se perdió el canal de control con el Apple TV.")
-            logger.error("\(message, privacy: .public) \(error.localizedDescription, privacy: .private)")
+            let message = controlLossMessage
+            logger.error("AirPlay control: \(error.localizedDescription, privacy: .private)")
             onPlaybackError?(message)
             return false
         }
@@ -861,16 +907,16 @@ final class AirPlayController {
                 pairingState = .waitingForPIN
                 status = L10n.format(
                     "Introduce en AirCiller el código mostrado en %@",
-                    event.deviceName ?? L10n.text("el Apple TV"))
+                    event.deviceName ?? destinationName)
             case "paired":
                 guard let deviceID = pairingDeviceID,
                     let credentials = event.credentials,
                     !credentials.isEmpty
                 else {
-                    pairingState = .failed(L10n.text("El Apple TV no devolvió una credencial válida."))
+                    pairingState = .failed(L10n.format("%@ no devolvió una credencial válida.", destinationName))
                     continue
                 }
-                let deviceName = pairingDeviceName ?? event.deviceName ?? "Apple TV"
+                let deviceName = pairingDeviceName ?? event.deviceName ?? destinationName
                 let shouldResumePlayback = pairingIntent.consumeSuccess()
                 // Mark the verified result before the helper exits. Keychain
                 // storage is serialized asynchronously and may finish just
@@ -908,7 +954,7 @@ final class AirPlayController {
                 }
             case "error":
                 pairingState = .failed(
-                    L10n.helperText(event.message ?? "No se pudo emparejar el Apple TV."))
+                    failureGuidance(for: event.message ?? "No se pudo emparejar el receptor.", reason: event.reason))
             default:
                 break
             }
@@ -926,7 +972,7 @@ final class AirPlayController {
         #endif
         switch event.event {
         case "connecting":
-            let name = event.device?.name ?? playbackDeviceName ?? "Apple TV"
+            let name = event.device?.name ?? playbackDeviceName ?? destinationName
             status = L10n.format("Autenticando con %@…", name)
         case "accepted":
             validatedAuthorizationDeviceID = playbackDeviceID
@@ -934,59 +980,41 @@ final class AirPlayController {
             status = L10n.format("Orden aceptada · %@", event.protocolName ?? "AirPlay")
         case "phase":
             if let message = event.message {
-                if !confirmedPlayback { status = L10n.helperText(message) }
-                logger.info("AirPlay 2: \(message, privacy: .public)")
+                if !confirmedPlayback {
+                    status = L10n.format("Conectando con %@…", playbackDeviceName ?? destinationName)
+                }
+                logger.info("AirPlay 2: \(message, privacy: .private)")
             }
         case "waiting":
-            status = "Apple TV está preparando la reproducción…"
+            status = L10n.format("%@ está preparando la reproducción…", playbackDeviceName ?? destinationName)
             onPlaybackWaiting?(confirmedPlayback)
         case "playing":
             confirmedPlayback = true
             isConnected = true
-            status = L10n.format("Reproduciendo en %@", playbackDeviceName ?? "Apple TV")
+            status = L10n.format("Reproduciendo en %@", playbackDeviceName ?? destinationName)
             logger.info(
                 "Reproducción confirmada position=\(event.position ?? -1, privacy: .public) duration=\(event.duration ?? -1, privacy: .public)"
             )
-            applyTimelineEvent(
-                position: event.position,
-                duration: event.duration,
-                playing: true
-            )
-            publishReceiverObservation(event, playing: true)
+            applyTimelineEvent(event, playing: true)
             finishPendingStart()
         case "status":
-            applyTimelineEvent(
-                position: event.position,
-                duration: event.duration,
-                playing: event.playing ?? true
-            )
-            publishReceiverObservation(event, playing: event.playing ?? true)
+            applyTimelineEvent(event, playing: event.playing ?? true)
         case "paused":
-            status = L10n.format("En pausa en %@", playbackDeviceName ?? "Apple TV")
+            status = L10n.format("En pausa en %@", playbackDeviceName ?? destinationName)
             if event.source == "command" {
                 logger.info("Orden de pausa aceptada por el Apple TV")
             } else {
                 logger.info("Pausa comunicada por el Apple TV")
             }
-            applyTimelineEvent(
-                position: event.position,
-                duration: event.duration,
-                playing: false
-            )
-            publishReceiverObservation(event, playing: false)
+            applyTimelineEvent(event, playing: false)
         case "resumed":
-            status = L10n.format("Reproduciendo en %@", playbackDeviceName ?? "Apple TV")
+            status = L10n.format("Reproduciendo en %@", playbackDeviceName ?? destinationName)
             if event.source == "command" {
                 logger.info("Orden de reanudación aceptada por el Apple TV")
             } else {
                 logger.info("Reanudación comunicada por el Apple TV")
             }
-            applyTimelineEvent(
-                position: event.position,
-                duration: event.duration,
-                playing: true
-            )
-            publishReceiverObservation(event, playing: true)
+            applyTimelineEvent(event, playing: true)
         case "seeked":
             if let position = event.position,
                 seekReconciliation.acknowledge(
@@ -1024,9 +1052,9 @@ final class AirPlayController {
             receivedTerminalEvent = true
             isConnected = false
             guard !wasStopping else { return }
-            let message = L10n.helperText(
-                event.message ?? "El Apple TV rechazó la reproducción sin indicar el motivo.")
-            logger.error("AirPlay: \(message, privacy: .private) \(event.technical ?? "", privacy: .private)")
+            let raw = event.message ?? "El receptor no indicó el motivo. Vuelve a intentarlo o elige otro destino."
+            let message = failureGuidance(for: raw, reason: event.reason, duringPlayback: confirmedPlayback)
+            logger.error("AirPlay: \(raw, privacy: .private) \(event.technical ?? "", privacy: .private)")
             let error: DirectAirPlayError =
                 event.reason == "authorizationRequired"
                 ? .authorizationRequired(message)
@@ -1059,13 +1087,11 @@ final class AirPlayController {
             let message =
                 raw?.isEmpty == false
                 ? L10n.format("El motor AirPlay se cerró antes de reproducir: %@", raw!)
-                : L10n.text("El motor AirPlay se cerró antes de que el Apple TV confirmara la reproducción.")
+                : L10n.format("AirPlay se cerró antes de que %@ confirmase la reproducción.", destinationName)
             failPendingStart(DirectAirPlayError.helperFailed(message))
         } else if !wasStopping, !hadTerminalEvent, hadConfirmedPlayback {
-            onPlaybackError?(
-                L10n.format(
-                    "Se cerró inesperadamente la conexión con el Apple TV (código %lld).",
-                    Int64(terminationStatus)))
+            logger.error("AirPlay exited during playback: \(terminationStatus, privacy: .public)")
+            onPlaybackError?(controlLossMessage)
         }
     }
 
@@ -1087,7 +1113,7 @@ final class AirPlayController {
             let raw = String(data: stderr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
             pairingState = .failed(
                 raw?.isEmpty == false
-                    ? L10n.format("El emparejamiento se cerró: %@", raw!)
+                    ? failureGuidance(for: L10n.format("El emparejamiento se cerró: %@", raw!), reason: nil)
                     : L10n.format(
                         "El emparejamiento se cerró antes de ser confirmado (código %lld).",
                         Int64(terminationStatus))
@@ -1136,20 +1162,29 @@ final class AirPlayController {
         timelineReferenceDate = Date()
     }
 
-    private func applyTimelineEvent(position: Double?, duration: Double?, playing: Bool) {
+    private func applyTimelineEvent(_ event: AirPlayHelperEvent, playing: Bool) {
         updateTimelineClock()
-        if let duration, duration.isFinite, duration > 0 {
+        if let duration = event.duration, duration.isFinite, duration > 0 {
             timelineDuration = duration
         }
-        if let position,
+        var acceptedPosition: Double?
+        if let position = event.position,
             seekReconciliation.acceptsPosition(position, now: ProcessInfo.processInfo.systemUptime)
         {
             timelinePosition = min(position, timelineDuration > 0 ? timelineDuration : position)
+            acceptedPosition = timelinePosition
         }
         timelineIsPlaying = playing
         timelineReferenceDate = Date()
         if playing { startTimelineTaskIfNeeded() }
         publishTimeline()
+        if event.source != "command" {
+            onReceiverPlaybackUpdate?(
+                AirPlayReceiverObservation(
+                    at: Date(), position: acceptedPosition,
+                    duration: event.duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
+                    playing: playing))
+        }
     }
 
     private func updateTimelineClock() {
@@ -1163,16 +1198,6 @@ final class AirPlayController {
 
     private func publishTimeline() {
         onPlaybackUpdate?(timelinePosition, timelineDuration, timelineIsPlaying)
-    }
-
-    private func publishReceiverObservation(_ event: AirPlayHelperEvent, playing: Bool) {
-        guard event.source != "command" else { return }
-        onReceiverPlaybackUpdate?(
-            AirPlayReceiverObservation(
-                at: Date(),
-                position: event.position.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil },
-                duration: event.duration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil },
-                playing: playing))
     }
 
     private func startTimelineTaskIfNeeded() {

@@ -5,64 +5,60 @@ These are priorities, not a release schedule. New work needs a useful case and
 a way to verify the result. [Compatibility](COMPATIBILITY.md) describes what
 works today; [release notes](CHANGELOG.md) describe shipped changes.
 
-## Published
+## Releases
 
+- **0.20.0:** [movie folders and season controls](Docs/INTERFACE_0.20.0.md),
+  import feedback, simpler track options, clearer connection details and
+  [recovery after interrupted seeks](Docs/INTERRUPTED_SEEK_AND_LIBRARY_ROLLBACK.md).
+
+- **0.19.6:** faster cold Blu-ray PGS preparation on eligible Macs.
+  [Full-track benchmarks](Docs/PGS_COLD_PREPARATION_0.19.6.md) preserved the
+  complete WebVTT output. The final cue was observed on the Apple TV digital
+  capture in both direct MP4 and HLS.
+- **0.19.5:** retry receiver discovery without losing Play or the requested
+  position. Discovery, receiver choice and media preparation are separate
+  states. [Retry validation](Docs/DISCOVERY_RETRY_0.19.5.md).
+- **0.19.4:** one Play during discovery and explicit choice among compatible
+  same-language DTS alternatives. [Playback validation](Docs/FIRST_PLAY_AND_AUDIO_CHOICE.md).
+- **0.19.3:** offer a compatible original track when available and tolerate
+  empty HEVC side-data entries in the media probe.
 - **0.19.2:** direct MP4 cache reuse, leaner metadata/bitmap preparation, final
   bitmap cue correction and unchanged remote-setting requests that preserve
-  playback. Signed downloads and PR/main/tag CI verified. Native Sparkle
-  installation awaits permission to close a paused session; the daily app is
-  unchanged. [Release checks](Docs/RELEASE_0.19.2.md).
+  playback. [Historical release checks](Docs/RELEASE_0.19.2.md).
 
-- **0.19.1:** refreshed the certificate trust bundle, with reproducible locking
-  and removed-root regressions. Published downloads, signatures and exact-commit
-  CI verified. The maintainer will install separately.
-  [Release checks](Docs/RELEASE_0.19.1.md).
-
-- **0.19.0:** Continue Season with saved progress/manual order, explicit-chapter
-  intro/recap actions, editable episode display names and scoped playback
-  information. Published with signed downloads and exact-commit CI verified;
-  not installed in the maintainer's daily app. [Release checks](Docs/RELEASE_0.19.0.md).
-- **0.18.4:** optional fallback subtitle language and ordered AirPlay helper
-  shutdown before replacement playback. Published and installed through Sparkle;
-  [release checks](Docs/RELEASE_0.18.4.md) include retained digital replay evidence,
-  exact-commit CI, signed downloads and preserved library data.
-- **0.18.3:** bounded library recovery with explicit restoration, duplicate-import
-  feedback and correct mixed-import counts. Published and installed through
-  Sparkle; [release checks](Docs/RELEASE_0.18.3.md) passed.
-- **0.18.2:** stop and join unfinished bitrate analysis before direct preparation,
-  clean up cancelled analysis, and label estimated peaks. Published download,
-  signatures and CI verified. [Release record](Docs/RELEASE_0.18.2.md).
-- **0.18.1:** smaller bundle without unused Python installers, verified build-time
-  installer, and the reviewed zeroconf update. No playback-engine change.
-  [Build maintenance](Docs/BUILD_PIP_MAINTENANCE.md).
-- **0.18.0:** HDR startup and cancellation fixes, episode continuity, Playlist
-  controls, track-panel corrections and opt-in private control.
-  [Release record](Docs/RELEASE_0.18.0.md).
-- Season folders, watched progress, OpenSubtitles search, TS/MTS/M2TS, supported
-  FLAC soundtracks, local PGS/VobSub OCR and bounded media caches already exist.
-  They are not future features.
+Earlier versions are in the [changelog](CHANGELOG.md). Season folders,
+local bitmap OCR, OpenSubtitles, stream formats, cache limits and private
+control are already available.
 
 ## Next
 
-The five-block [quality review](Docs/QUALITY_COMPLETION_2026_11.md) is complete
-locally and in its scoped digital receiver campaign. Version 0.19.2 includes
-direct MP4 cache reuse, leaner metadata probing, the terminal bitmap correction,
-lossless PNG preparation tuning and no-op remote settings. English/Spanish cache
-settings were inspected. Publication is complete; finish the pending native
-updater check when the paused session can be closed. Do not repeat unchanged
-receiver checks.
+1. Review native swipe reveal and cancellation on a trackpad, including
+   subsequent drag and vertical scrolling. Verify keyboard focus through
+   the inspector and popover with Keyboard Navigation enabled.
+2. For continuity, qualify a loss of control after two quick seeks if
+   receiver evidence is needed. Reuse unaffected playback checks.
+3. Exercise a complete downgrade with an isolated library. The earlier
+   compatibility check covered the data readers only. Keep the latest
+   library and preferences when restoring the previous application.
+
+## Closed or conditional
+
+The [quality review](Docs/QUALITY_COMPLETION_2026_11.md) and subsequent startup,
+audio choice, discovery retry and PGS work are shipped. Native Sparkle
+download, install and relaunch were verified from 0.19.3 to 0.19.4; the old
+0.19.2 updater attempt is historical, not an active task.
 
 The [test-identity repair](Docs/LOCAL_NETWORK_TEST_IDENTITY.md) also consolidates
 live test launches into one signed app and fixed location. The native permission
 list, discovery and credential access were checked again after recompilation.
-Release versioning, notes, public package, exact-commit PR/main/tag CI and signed
-Sparkle assets are complete. Existing scoped receiver evidence remains reusable
-while its playback inputs are unchanged.
+Those earlier releases have their own CI and signed update records. Existing
+receiver evidence remains reusable only while its relevant inputs are unchanged.
 
-Prioritize recurrence of the observed intermittent multicast-discovery failure:
+On recurrence, prioritize evidence of the intermittent multicast-discovery failure:
 Bonjour and unicast found the receiver while two multicast methods briefly did
 not; later normal discovery and playback passed without settings changes. Capture
-bounded discovery evidence on recurrence before changing the network or engine.
+bounded discovery evidence before changing the network or engine. The explicit
+retry preserves the playback request; it does not fix multicast itself.
 
 DTS-HD MA is the demonstrated original-audio gap in the current library. Decoder
 qualification remains required; Aether's FFmpeg bridge does not supply the missing
@@ -98,9 +94,8 @@ still needs a separate privacy, provider and cache decision.
 | Audio coverage | A useful unsupported file with a trustworthy reference | Qualify PCM precision/rates/layouts; full-length TrueHD 7.1 and 16-bit coverage remain incomplete |
 | Subtitle coverage | A useful TTML/IMSC1, DVB or XSUB sample | Local, selectable output; specialized in-cue WebVTT timestamps still need seek coverage |
 
-Dependency PRs remain separate from 0.19.0; no engine or dependency update is
-included. Keep protobuf 6.33.6 until a major update has a concrete benefit and
-serialization/control evidence.
+Keep protobuf 6.33.6 until a major update has a concrete benefit and
+serialization/control evidence. Dependency work stays separate.
 
 ## Faster playback startup
 

@@ -1,10 +1,41 @@
 # Internal app identity
 
-AirCiller's daily app keeps its existing yellow icon. Internal app builds use a
-shared diagonal variant: the upper-left half remains yellow with a white glyph;
-the lower-right half is purple with the same glyph in yellow. There is no badge
-or text. The outline, screen, beam, spacing and shadow come from the same
-code-native renderer, `Scripts/make_icon.swift`.
+The approved 0.20 artwork is **02 · Panorámica**. Its 704 × 396 screen and
+open beam share one axis. Production uses a white mark on yellow. Test keeps
+the upper left and changes the lower right to a yellow mark on purple.
+One diagonal cuts across both layers and the background. All GUI test
+apps use this same design, without a badge or version number.
+
+## Artwork and generation
+
+`Resources/IconLayers/Yellow.icon` and `Purple.icon` are the editable
+Icon Composer documents. In each one, `Assets/Pantalla.svg` is the frame
+and `Assets/Haz.svg` is the beam. Keep the SVG paths identical across
+palettes. The gradient, material and shadow settings live in `icon.json`.
+Purple is the lower-right source, not the complete Test icon.
+
+`Yellow.png` and `Purple.png` in the same directory are the full-bleed
+1024 px exports from Icon Composer 27.3. They keep the rendering of the
+approved glass layers stable without requiring Icon Composer at build time.
+To review a future design edit with the same renderer, export both palettes
+into a separate directory from the repository root:
+
+```sh
+tool="/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool"
+for palette in Yellow Purple; do
+  "$tool" "$PWD/Resources/IconLayers/$palette.icon" --export-image \
+    --output-file "/explicit/output/$palette.png" --platform macOS \
+    --rendition Default --width 1024 --height 1024 --scale 1 --design-generation 27
+done
+```
+
+After approval, update the two exports together. `Scripts/make_icon.swift`
+renders in sRGB with a 100 px margin and one outside shadow. For Test, it
+averages both colors on the seam and keeps the production alpha everywhere.
+Each size is sampled directly from the 1024 px canvas. The two production
+references are `Resources/AirCiller-1024.png` and `Resources/AirCiller.icns`.
+Only the generated `AirCillerArtwork.png` and `AirCiller.icns` go into
+the app. The editable documents and full-bleed exports stay in the project.
 
 ## Build modes
 
@@ -55,9 +86,10 @@ ICNS for the app's icon. Production generation omits `--test`.
 
 ## Validation
 
-`Tests/IconSmokeTest.swift` checks deterministic output, unchanged production
-artwork, transparent margins, unchanged silhouette coverage, the matching
-background/glyph diagonal and all eight PNG-backed ICNS representations. It
+`Tests/IconSmokeTest.swift` checks the shared SVG paths, deterministic
+output for both modes, the approved production reference, transparent
+edges and identical alpha. It checks the screen, beam and diagonal at
+all eight PNG-backed ICNS entries, including the embedded 1024 px masters. It
 writes private previews at 32, 64, 128, 256, 512 and 1024 pixels under
 `.build/tests/icon-output`. Inspect the small previews and the running internal
 app's Dock icon in addition to the automated checks. An icon change does not
