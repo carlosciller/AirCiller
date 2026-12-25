@@ -416,7 +416,12 @@ struct LibraryCoordinatorSmokeTest {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("RecoveryCoordinator-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let item = QueueMediaItem(path: "/synthetic/Episode.mkv", title: "Episode", lastPosition: 123)
+        let item = QueueMediaItem(
+            path: "/synthetic/Series/Episode.mkv", title: "Episode", seasonID: "/synthetic/Series",
+            lastPosition: 123, duration: 600, watched: false, displayTitleOverride: "Pilot")
+        let folder = SeasonFolder(path: "/synthetic/Series", title: "Series", isExpanded: true)
+        HistoryStore.saveSeasons([])
+        let emptyIndex = defaults.data(forKey: HistoryStore.seasonsKey)
         HistoryStore.saveQueue([item])
         let recovery = LibraryRecovery(defaults: defaults, archive: .init(directory: root))
         try require(recovery.inspect().isEmpty, "valid coordinator library has recovery copy")
@@ -442,6 +447,44 @@ struct LibraryCoordinatorSmokeTest {
                 && !coordinator.libraryRecoveryMessage.isEmpty,
             "explicit idle restore updates real coordinator and reports scope")
         try require(!coordinator.isAnalyzing && !coordinator.isStreaming, "recovery does not start playback")
+        try require(
+            coordinator.seasonFolders == [folder] && defaults.data(forKey: HistoryStore.seasonsKey) == emptyIndex,
+            "restored episodes appear grouped immediately without writing the unaffected folder index")
+
+        var closed = folder
+        closed.isExpanded = false
+        HistoryStore.saveSeasons([closed])
+        try require(recovery.inspect().isEmpty, "checkpoint captures the folded season")
+        let playlist = defaults.data(forKey: HistoryStore.queueKey)
+        let recents = defaults.data(forKey: HistoryStore.recentKey)
+        defaults.set(damaged, forKey: HistoryStore.seasonsKey)
+        let damagedIndex = StreamCoordinator(libraryRecovery: recovery)
+        damagedIndex.focusQueueItem(item)
+        guard let indexIssue = damagedIndex.libraryRecoveryIssues.first(where: { $0.collection == .seasons }) else {
+            throw Failure(message: "missing damaged season index")
+        }
+        damagedIndex.restoreLibrary(indexIssue, useCheckpoint: true)
+        try require(
+            damagedIndex.seasonFolders == [closed] && damagedIndex.focusedQueueSeasonID == closed.id,
+            "restoring a folded season keeps its selection visible")
+        defaults.set(Data("broken again".utf8), forKey: HistoryStore.seasonsKey)
+        damagedIndex.refreshLibraryRecovery()
+        guard let resetIssue = damagedIndex.libraryRecoveryIssues.first(where: { $0.collection == .seasons }) else {
+            throw Failure(message: "missing second season incident")
+        }
+        let alert = damagedIndex.libraryRestoreAlert(resetIssue, useCheckpoint: false)
+        try require(
+            alert.buttons.first?.title == L10n.text("Reconstruir temporadas")
+                && alert.buttons.last?.title == L10n.text("Cancelar"),
+            "season recovery describes a rebuild, not an empty playlist")
+        damagedIndex.restoreLibrary(resetIssue, useCheckpoint: false)
+        let relaunched = StreamCoordinator(libraryRecovery: nil)
+        try require(
+            !damagedIndex.libraryNeedsRecovery && damagedIndex.seasonFolders == [folder]
+                && damagedIndex.seasonFolders == relaunched.seasonFolders && relaunched.queueItems == [item]
+                && defaults.data(forKey: HistoryStore.queueKey) == playlist
+                && defaults.data(forKey: HistoryStore.recentKey) == recents,
+            "rebuilding the index matches relaunch and leaves Playlist and Recents byte-identical")
     }
 
     @MainActor

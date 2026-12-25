@@ -704,17 +704,28 @@ final class StreamCoordinator {
             switch issue.collection {
             case .queue:
                 queueItems = HistoryStore.loadQueue(defaults: libraryRecovery.defaults)
+                seasonFolders = HistoryStore.recoveringSeasons(queue: queueItems, stored: seasonFolders)
                 clearQueueFocus()
             case .recent:
                 recentItems = HistoryStore.loadRecent(defaults: libraryRecovery.defaults)
                 focusedRecentItemID = nil
             case .seasons:
-                seasonFolders = HistoryStore.loadSeasons(defaults: libraryRecovery.defaults)
+                // Membership lives in Playlist. The recovered folder index can
+                // predate episodes that still belong together in the live queue.
+                let stored = HistoryStore.loadSeasons(defaults: libraryRecovery.defaults)
+                seasonFolders = HistoryStore.recoveringSeasons(queue: queueItems, stored: stored)
+                focusedQueueRow = visibleQueueRow(focusedQueueRow)
             }
             libraryUndoManager?.removeAllActions(withTarget: self)
-            libraryRecoveryMessage = L10n.format(
-                "Se ha recuperado %@. Las demás listas y los archivos originales no han cambiado.",
-                LibraryRecovery.collectionName(issue.collection))
+            if issue.collection == .seasons && !useCheckpoint {
+                libraryRecoveryMessage = L10n.text(
+                    "Se han reconstruido las temporadas a partir de la playlist. El progreso y los archivos originales no han cambiado."
+                )
+            } else {
+                libraryRecoveryMessage = L10n.format(
+                    "Se ha recuperado %@. Las demás listas y los archivos originales no han cambiado.",
+                    LibraryRecovery.collectionName(issue.collection))
+            }
         } catch {
             libraryRecoveryMessage = L10n.text(
                 "No se ha restaurado la lista. Los datos han cambiado o no se ha podido conservar la copia. Revisa la recuperación e inténtalo de nuevo."
@@ -725,19 +736,32 @@ final class StreamCoordinator {
 
     func confirmLibraryRestore(_ issue: LibraryRecovery.Issue, useCheckpoint: Bool) {
         guard canRestoreLibrary else { return }
+        let alert = libraryRestoreAlert(issue, useCheckpoint: useCheckpoint)
+        if alert.runModal() == .alertFirstButtonReturn { restoreLibrary(issue, useCheckpoint: useCheckpoint) }
+    }
+
+    func libraryRestoreAlert(_ issue: LibraryRecovery.Issue, useCheckpoint: Bool) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = L10n.format("¿Restaurar %@?", LibraryRecovery.collectionName(issue.collection))
-        alert.informativeText =
-            useCheckpoint
-            ? L10n.format(
+        if useCheckpoint {
+            alert.informativeText = L10n.format(
                 "Se sustituirá únicamente esta lista por la copia del %@. Los cambios posteriores a esa copia no se recuperarán. Se conservarán los datos dañados y no se tocarán tus películas.",
                 issue.checkpoint?.savedAt.formatted(date: .abbreviated, time: .shortened) ?? "")
-            : L10n.text(
+            alert.addButton(withTitle: L10n.text("Restaurar copia"))
+        } else if issue.collection == .seasons {
+            alert.messageText = L10n.text("¿Reconstruir las temporadas?")
+            alert.informativeText = L10n.text(
+                "AirCiller volverá a agrupar los episodios de la playlist y abrirá las carpetas. Se conservarán el progreso, los archivos originales y una copia de los datos dañados."
+            )
+            alert.addButton(withTitle: L10n.text("Reconstruir temporadas"))
+        } else {
+            alert.informativeText = L10n.text(
                 "Esta lista empezará vacía. Se conservarán los datos dañados para su revisión. Las demás listas y tus películas no se modificarán."
             )
-        alert.addButton(withTitle: L10n.text(useCheckpoint ? "Restaurar copia" : "Empezar vacía"))
+            alert.addButton(withTitle: L10n.text("Empezar vacía"))
+        }
         alert.addButton(withTitle: L10n.text("Cancelar"))
-        if alert.runModal() == .alertFirstButtonReturn { restoreLibrary(issue, useCheckpoint: useCheckpoint) }
+        return alert
     }
 
     func showLibraryRecoveryFiles() {

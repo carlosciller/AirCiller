@@ -660,6 +660,11 @@
 "Revisar recuperación…" = "Revisar recuperación…";
 "Restaurar copia…" = "Restaurar copia…";
 "Empezar esta lista vacía…" = "Empezar esta lista vacía…";
+"Reconstruir temporadas…" = "Reconstruir temporadas…";
+"Reconstruir temporadas" = "Reconstruir temporadas";
+"¿Reconstruir las temporadas?" = "¿Reconstruir las temporadas?";
+"AirCiller volverá a agrupar los episodios de la playlist y abrirá las carpetas. Se conservarán el progreso, los archivos originales y una copia de los datos dañados." = "AirCiller volverá a agrupar los episodios de la playlist y abrirá las carpetas. Se conservarán el progreso, los archivos originales y una copia de los datos dañados.";
+"Se han reconstruido las temporadas a partir de la playlist. El progreso y los archivos originales no han cambiado." = "Se han reconstruido las temporadas a partir de la playlist. El progreso y los archivos originales no han cambiado.";
 "Mostrar copias en Finder" = "Mostrar copias en Finder";
 "Reintentar" = "Reintentar";
 "Copia del %@" = "Copia del %@";

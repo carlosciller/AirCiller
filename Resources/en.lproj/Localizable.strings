@@ -660,6 +660,11 @@
 "Revisar recuperación…" = "Review Recovery…";
 "Restaurar copia…" = "Restore Copy…";
 "Empezar esta lista vacía…" = "Start This List Empty…";
+"Reconstruir temporadas…" = "Rebuild Seasons…";
+"Reconstruir temporadas" = "Rebuild Seasons";
+"¿Reconstruir las temporadas?" = "Rebuild seasons?";
+"AirCiller volverá a agrupar los episodios de la playlist y abrirá las carpetas. Se conservarán el progreso, los archivos originales y una copia de los datos dañados." = "AirCiller will regroup episodes in the playlist and expand their folders. Your progress, original files and a copy of the damaged data will be kept.";
+"Se han reconstruido las temporadas a partir de la playlist. El progreso y los archivos originales no han cambiado." = "Seasons were rebuilt from the playlist. Your progress and original files are unchanged.";
 "Mostrar copias en Finder" = "Show Copies in Finder";
 "Reintentar" = "Retry";
 "Copia del %@" = "Copy from %@";

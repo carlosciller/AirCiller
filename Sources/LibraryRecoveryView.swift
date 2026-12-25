@@ -26,7 +26,10 @@ struct LibraryRecoveryView: View {
                                 .disabled(!coordinator.canRestoreLibrary)
                             }
                             if issue.problem == .malformedData || issue.problem == .unrecognizedFormat {
-                                Button("Empezar esta lista vacía…") {
+                                Button(
+                                    issue.collection == .seasons
+                                        ? L10n.text("Reconstruir temporadas…") : L10n.text("Empezar esta lista vacía…")
+                                ) {
                                     coordinator.confirmLibraryRestore(issue, useCheckpoint: false)
                                 }
                                 .disabled(!coordinator.canRestoreLibrary)
