@@ -204,7 +204,7 @@ struct LibraryCoordinatorSmokeTest {
             coordinator.queueItems.map(\.id) == [queue[1].id, queue[0].id, queue[2].id], "production keyboard move")
         manager.undo()
         try require(coordinator.queueItems == queue, "production keyboard move undo")
-        action(manager) { coordinator.moveQueueItems(ids: [queue[2].id], before: queue[0].id) }
+        action(manager) { coordinator.moveQueueRow(.item(queue[2].id), before: queue[0].id) }
         try require(coordinator.queueItems.first == queue[2], "production drag move")
         manager.undo()
         try require(coordinator.queueItems == queue, "production drag move undo")
@@ -488,7 +488,7 @@ struct LibraryCoordinatorSmokeTest {
             try Data().write(to: season.appendingPathComponent("Tides.S01E0\(n).mp4"))
             try await add(season)
             if n == 2 {
-                action(undo) { demo.moveQueueItems(ids: [pilot.path], before: nil) }
+                action(undo) { demo.moveQueueRow(.item(pilot.path), before: nil) }
                 action(undo) { demo.setWatched(demo.queueItems.last!, watched: true) }
             }
         }
@@ -555,7 +555,124 @@ struct LibraryCoordinatorSmokeTest {
         try require(
             restored.queueItems == historical && StreamCoordinator(libraryRecovery: nil).queueItems == historical,
             "Undo restores membership without rearranging an older interleaved playlist")
+        try verifyPlaylistEdits(historical)
         print("Movie/episode classification, append, identity, Undo, unavailable import and native actions: OK")
+    }
+
+    @MainActor
+    private static func verifyPlaylistEdits(_ items: [QueueMediaItem]) throws {
+        let episodes = items.filter { $0.seasonID != nil }
+        let movie = items[1]
+        guard episodes.count == 3, let season = episodes[0].seasonID, movie.seasonID == nil else {
+            throw Failure(message: "expected a movie between episodes")
+        }
+        let original = [episodes[0], movie, episodes[1], episodes[2]]
+        HistoryStore.saveQueue(original)
+        let demo = StreamCoordinator(libraryRecovery: nil)
+        let manager = UndoManager()
+        manager.groupsByEvent = false
+        demo.setLibraryUndoManager(manager)
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 600),
+            styleMask: [], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let outline = PlaylistReloadProbe(frame: window.contentView!.bounds)
+        outline.addTableColumn(NSTableColumn(identifier: .init("Library")))
+        window.contentView = outline
+        let adapter = NativeSeasonOutline.Coordinator(demo)
+        outline.dataSource = adapter
+        outline.delegate = adapter
+        demo.focusQueueItem(episodes[0])
+        adapter.refresh(outline)
+        let group = adapter.outlineView(outline, child: 0, ofItem: nil)
+        let source = adapter.outlineView(outline, child: 0, ofItem: group)
+        let board = NSPasteboard(name: .init("PlaylistEdits-\(UUID())"))
+        defer { board.releaseGlobally() }
+        guard let writer = adapter.outlineView(outline, pasteboardWriterForItem: source),
+            board.writeObjects([writer])
+        else { throw Failure(message: "playlist drag writer missing") }
+        let drag = SeasonDraggingFixture(source: outline, pasteboard: board, window: window, location: .zero)
+        var accepted = false
+        action(manager) {
+            accepted = adapter.outlineView(outline, acceptDrop: drag, item: nil, childIndex: 1)
+        }
+        let expected = [episodes[1], movie, episodes[2], episodes[0]]
+        try require(
+            accepted && demo.queueItems == expected && HistoryStore.loadQueue() == expected,
+            "an episode drop must leave an interleaved movie in its exact slot")
+        manager.undo()
+        try require(demo.queueItems == original && demo.focusedQueueItemID == episodes[0].id, "episode drop Undo")
+        manager.redo()
+        try require(
+            demo.queueItems == expected && StreamCoordinator(libraryRecovery: nil).queueItems == expected,
+            "episode drop Redo persists the full order and metadata")
+        manager.undo()
+        demo.focusQueueItem(movie)
+        adapter.refresh(outline)
+        let menu = adapter.menu(outline.selectedRow)
+        try require(
+            !demo.canMoveFocusedQueueItemDown && !demo.moveFocusedQueueItem(by: 1)
+                && menu?.items.first { $0.title == L10n.text("Mover abajo") }?.isEnabled == false,
+            "the last visible root cannot move down past a hidden sibling")
+
+        // No suspension before Stop: the real player and file probe never run.
+        let recent = HistoryStore.loadRecent()
+        defer { HistoryStore.saveRecent(recent) }
+        demo.loadVideo(episodes[0].url, autoStart: false)
+        demo.beginSyntheticPlaybackSessionForChecks()
+        demo.isPlaying = true
+        adapter.refresh(outline)
+        let reloads = outline.reloads
+        demo.airPlay.onPlaybackUpdate?(61, 600, true)
+        adapter.refresh(outline)
+        let keptRows = outline.reloads == reloads && demo.focusedQueueItemID == movie.id
+        let savedPosition = HistoryStore.loadQueue()[0].lastPosition
+        func detail(_ node: Any) -> String? {
+            let cell = adapter.outlineView(outline, viewFor: nil, item: node)
+            let stack = cell?.subviews.compactMap { $0 as? NSStackView }.first
+            return (stack?.arrangedSubviews.last as? NSTextField)?.stringValue
+        }
+        demo.setSeasonExpanded(season, expanded: false)
+        adapter.refresh(outline)
+        let foldedTitle = detail(group)
+        demo.isPlaying = false
+        adapter.refresh(outline)
+        let foldedPause = detail(group)
+        demo.setSeasonExpanded(season, expanded: true)
+        adapter.refresh(outline)
+        let expandedPause = detail(source)
+        action(manager) { demo.setDisplayTitle("Second episode", for: episodes[0].id) }
+        adapter.refresh(outline)
+        let renamed = adapter.outlineView(outline, viewFor: nil, item: source) as? NSTableCellView
+        let titleUpdated = renamed?.textField?.stringValue == "Second episode"
+        demo.stop()
+        adapter.refresh(outline)
+        try require(keptRows && savedPosition == 61, "progress saves without rebuilding the outline or moving focus")
+        try require(titleUpdated, "a real title edit during playback still updates the row")
+        try require(
+            detail(source) == L10n.format("Continuar en %@", TimeFormatting.duration(61))
+                && demo.continuation(forSeason: season)?.position == 61,
+            "after Stop the updated position is visible and available for season continuation")
+        let groupAfterStop = detail(group)
+        demo.setSeasonExpanded(season, expanded: false)
+        demo.focusQueueItem(movie)
+        adapter.refresh(outline)
+        action(manager) { demo.removeQueueItem(movie) }
+        adapter.refresh(outline)
+        try require(
+            outline.selectedRow == 0 && demo.focusedQueueSeasonID == season && demo.focusedQueueItemID == nil,
+            "removing the selected movie next to a closed season must not select a hidden episode")
+        manager.undo()
+        adapter.refresh(outline)
+        try require(
+            demo.focusedQueueItemID == movie.id && demo.focusedQueueSeasonID == nil && outline.selectedRow == 1,
+            "Undo returns selection to the movie without unfolding its neighbour")
+        try require(
+            foldedTitle == episodes[0].displayTitle && foldedPause == foldedTitle
+                && expandedPause == L10n.text("En pausa") && groupAfterStop != foldedTitle,
+            "a collapsed season identifies the active episode; expanding puts the status back on the episode")
     }
 
     @MainActor
@@ -1228,6 +1345,15 @@ struct LibraryCoordinatorSmokeTest {
     }
 
     private struct Failure: Error { let message: String }
+}
+
+@MainActor
+private final class PlaylistReloadProbe: NSOutlineView {
+    var reloads = 0
+    override func reloadData() {
+        reloads += 1
+        super.reloadData()
+    }
 }
 
 @MainActor

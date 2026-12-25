@@ -2,6 +2,19 @@
 
 Changes you can see or use. The [testing record](TESTING.md) keeps engineering and hardware-validation details.
 
+## 0.20.1 (25 December 2026)
+
+- Collapse a season and you can still see which episode is playing or paused.
+  Playlist leaves more room for names. Recents shows a progress bar only
+  for unfinished titles and identifies the active one.
+- Dragging an episode now leaves movies between episodes in their original
+  positions, just like Move Up and Move Down. A visible selection stays
+  in view as you move it. Saving progress no longer reloads the whole list.
+- Removing a movie next to a closed season could select a hidden episode.
+  The folder now takes the selection. Undo returns it to the movie.
+
+[Playlist controls](Docs/LIBRARY_SEASONS.md)
+
 ## 0.20.0 (21 December 2026)
 
 - Drop a movie folder into Playlist and the movie gets its own row. Names

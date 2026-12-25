@@ -18,7 +18,7 @@ struct NativeSeasonOutline: NSViewRepresentable {
         outline.outlineTableColumn = column
         outline.headerView = nil
         outline.backgroundColor = .clear
-        outline.rowHeight = 58
+        outline.rowHeight = 52
         outline.usesAutomaticRowHeights = false
         outline.indentationPerLevel = 16
         outline.selectionHighlightStyle = .regular
@@ -72,15 +72,23 @@ struct NativeSeasonOutline: NSViewRepresentable {
             let current = owner.isStreaming ? owner.selectedURL?.path : nil
             let playing = current != nil && owner.isPlaying
             let selection = owner.focusedQueueItemID ?? owner.focusedQueueSeasonID.map { "season:" + $0 }
+            let items = owner.queueItems
             let reload =
-                self.outline !== outline || lastItems != owner.queueItems || lastGroups != owner.seasonFolders
+                self.outline !== outline || lastGroups != owner.seasonFolders
                 || lastCurrent != current || lastPlaying != playing || lastUnavailable != owner.unavailableLibraryPaths
+                || (lastItems != items && !updatePlayingPosition(items, current: current))
             guard reload || selection != lastSelection else { return }
+            // Follow an edit at the edge, never snap back to a selection the
+            // user has scrolled away from while browsing during playback.
+            let previousRow = outline.selectedRow
+            let follow =
+                reload && selection == lastSelection && previousRow >= 0
+                && outline.visibleRect.intersects(outline.rect(ofRow: previousRow))
             syncing = true
             defer { syncing = false }
             if reload {
                 self.outline = outline
-                lastItems = owner.queueItems
+                lastItems = items
                 lastGroups = owner.seasonFolders
                 lastCurrent = current
                 lastPlaying = playing
@@ -95,9 +103,28 @@ struct NativeSeasonOutline: NSViewRepresentable {
             guard row != outline.selectedRow else { return }
             if row >= 0 {
                 outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                if follow && row != previousRow { outline.scrollRowToVisible(row) }
             } else {
                 outline.deselectAll(nil)
             }
+        }
+
+        /// The active row shows Playing/Paused, not a time. Keep its saved
+        /// position current without tearing down the outline during a drag.
+        private func updatePlayingPosition(_ items: [QueueMediaItem], current: String?) -> Bool {
+            guard let current, let node = nodes[current], items.count == lastItems.count,
+                let index = items.firstIndex(where: { $0.id == current })
+            else { return false }
+            var updated = lastItems[index]
+            updated.lastPosition = items[index].lastPosition
+            updated.duration = items[index].duration
+            guard updated == items[index],
+                lastItems[..<index].elementsEqual(items[..<index]),
+                lastItems[(index + 1)...].elementsEqual(items[(index + 1)...])
+            else { return false }
+            node.movie = updated
+            lastItems = items
+            return true
         }
 
         private func rebuildTree() {
@@ -175,34 +202,38 @@ struct NativeSeasonOutline: NSViewRepresentable {
             if let group = node.group {
                 cell.title.stringValue = group.title
                 cell.title.toolTip = group.title
+                cell.title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+                if !group.isExpanded, let current = lastCurrent, let active = nodes[current]?.movie,
+                    active.seasonID == group.id
+                {
+                    cell.showPlayback(playing: lastPlaying, episode: active)
+                    return cell
+                }
                 let watched = node.children.filter { $0.movie?.watched == true }.count
                 let episodes = L10n.format(
                     node.children.count == 1 ? "%lld episodio" : "%lld episodios", Int64(node.children.count))
                 let viewed = L10n.format(watched == 1 ? "%lld visto" : "%lld vistos", Int64(watched))
-                cell.subtitle.stringValue = "\(episodes) · \(viewed)"
+                cell.subtitle.stringValue = watched == 0 ? episodes : "\(episodes) · \(viewed)"
                 cell.symbol.image = NSImage(
                     systemSymbolName: "folder", accessibilityDescription: L10n.text("Temporada"))
             } else if let movie = node.movie {
                 cell.title.stringValue = movie.displayTitle
                 cell.title.toolTip = movie.url.lastPathComponent
-                let symbol: String
                 if lastUnavailable.contains(movie.path) {
-                    symbol = "exclamationmark.triangle"
-                    cell.subtitle.stringValue = L10n.text("No disponible")
+                    cell.showStatus("exclamationmark.triangle", text: L10n.text("No disponible"))
                 } else if lastCurrent == movie.path {
-                    symbol = lastPlaying ? "speaker.wave.2.fill" : "pause.fill"
-                    cell.subtitle.stringValue = L10n.text(lastPlaying ? "En reproducción" : "En pausa")
+                    cell.showPlayback(playing: lastPlaying)
                 } else if movie.watched == true {
-                    symbol = "checkmark.circle"
-                    cell.subtitle.stringValue = L10n.text("Visto")
+                    cell.showStatus("checkmark.circle", text: L10n.text("Visto"))
+                } else if movie.progress > 0 && movie.progress < 1 {
+                    cell.showStatus(
+                        "play.circle",
+                        text: L10n.format("Continuar en %@", TimeFormatting.duration(movie.lastPosition ?? 0)))
                 } else {
-                    symbol = "play.circle"
-                    cell.subtitle.stringValue =
-                        movie.progress > 0 && movie.progress < 1
-                        ? L10n.format("Continuar en %@", TimeFormatting.duration(movie.lastPosition ?? 0))
-                        : L10n.text("Pendiente")
+                    let length = movie.duration.flatMap { $0.isFinite && $0 > 0 ? TimeFormatting.duration($0) : nil }
+                    cell.showStatus(movie.seasonID == nil ? "film" : "tv", text: length)
+                    cell.symbol.setAccessibilityLabel(L10n.text("Pendiente"))
                 }
-                cell.symbol.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
                 let id = movie.id
                 cell.setAccessibilityCustomActions([
                     NSAccessibilityCustomAction(name: L10n.text("Quitar de la playlist")) { [weak self] in
@@ -459,11 +490,8 @@ struct NativeSeasonOutline: NSViewRepresentable {
             else { return false }
             let siblings = destination.parent?.children ?? roots
             let before = destination.index < siblings.count ? siblings[destination.index].firstMovieID : nil
-            let ids =
-                source.group.map { group in owner.queueItems.filter { $0.seasonID == group.id }.map(\.id) }
-                ?? [source.id]
-            owner.moveQueueItems(ids: ids, before: before)
-            return true
+            let row = source.group.map { QueueOrdering.Row.season($0.id) } ?? .item(source.id)
+            return owner.moveQueueRow(row, before: before)
         }
     }
 }
@@ -483,9 +511,27 @@ private final class SeasonCell: NSTableCellView {
     let title = NSTextField(wrappingLabelWithString: "")
     let subtitle = NSTextField(labelWithString: "")
     let symbol = NSImageView()
+
+    func showStatus(_ name: String, text: String?) {
+        symbol.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        symbol.contentTintColor = .secondaryLabelColor
+        subtitle.stringValue = text ?? ""
+        subtitle.isHidden = text == nil
+    }
+
+    func showPlayback(playing: Bool, episode: QueueMediaItem? = nil) {
+        let state = L10n.text(playing ? "En reproducción" : "En pausa")
+        symbol.image = NSImage(
+            systemSymbolName: playing ? "speaker.wave.2.fill" : "pause.fill", accessibilityDescription: state)
+        symbol.contentTintColor = .controlAccentColor
+        subtitle.stringValue = episode?.displayTitle ?? state
+        subtitle.toolTip = episode.map { "\(state): \($0.url.lastPathComponent)" }
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
-        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        title.font = .systemFont(ofSize: NSFont.systemFontSize)
+        title.textColor = .labelColor
         title.maximumNumberOfLines = 2
         title.cell?.usesSingleLineMode = false
         title.isSelectable = false
@@ -493,24 +539,27 @@ private final class SeasonCell: NSTableCellView {
         title.cell?.truncatesLastVisibleLine = true
         subtitle.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         subtitle.textColor = .secondaryLabelColor
+        subtitle.lineBreakMode = .byTruncatingTail
+        subtitle.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         symbol.translatesAutoresizingMaskIntoConstraints = false
         symbol.imageScaling = .scaleProportionallyDown
         let stack = NSStackView(views: [title, subtitle])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 3
+        stack.spacing = 2
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(symbol)
         addSubview(stack)
         textField = title
         imageView = symbol
         NSLayoutConstraint.activate([
-            symbol.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            symbol.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
             symbol.centerYAnchor.constraint(equalTo: centerYAnchor),
-            symbol.widthAnchor.constraint(equalToConstant: 20), symbol.heightAnchor.constraint(equalToConstant: 20),
-            stack.leadingAnchor.constraint(equalTo: symbol.trailingAnchor, constant: 8),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            symbol.widthAnchor.constraint(equalToConstant: 18), symbol.heightAnchor.constraint(equalToConstant: 18),
+            stack.leadingAnchor.constraint(equalTo: symbol.trailingAnchor, constant: 7),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -5),
             title.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            subtitle.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }

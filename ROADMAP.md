@@ -7,6 +7,10 @@ works today; [release notes](CHANGELOG.md) describe shipped changes.
 
 ## Releases
 
+- **0.20.1:** [Playlist and Recents](Docs/LIBRARY_SEASONS.md) keep the
+  current episode visible in collapsed seasons, preserve interleaved
+  entries when reordering and avoid rebuilding the list on progress saves.
+
 - **0.20.0:** [movie folders and season controls](Docs/INTERFACE_0.20.0.md),
   import feedback, simpler track options, clearer connection details and
   [recovery after interrupted seeks](Docs/INTERRUPTED_SEEK_AND_LIBRARY_ROLLBACK.md).
