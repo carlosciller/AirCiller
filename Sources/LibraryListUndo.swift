@@ -14,7 +14,7 @@ struct LibraryListUndo<Item: Identifiable> {
         let afterIDSet = Set(afterIDs)
         order = beforeIDs
         restoredItems = before.filter { !afterIDSet.contains($0.id) }
-        removedIDs = Set(afterIDs).subtracting(beforeIDs)
+        removedIDs = afterIDSet.subtracting(beforeIDs)
     }
 
     private init(order: [Item.ID], restoredItems: [Item], removedIDs: Set<Item.ID>) {
@@ -25,20 +25,23 @@ struct LibraryListUndo<Item: Identifiable> {
 
     func applying(to current: [Item], maximumCount: Int? = nil) -> [Item] {
         var result = current.filter { !removedIDs.contains($0.id) }
-        var existingIDs = Set(result.map(\.id))
-        for item in restoredItems where existingIDs.insert(item.id).inserted {
+        var indexByID: [Item.ID: Int] = [:]
+        indexByID.reserveCapacity(result.count + restoredItems.count)
+        for index in result.indices { indexByID[result[index].id] = index }
+        for item in restoredItems where indexByID[item.id] == nil {
             // A bounded recent history reserves space for all newer current entries first.
             // Older removed entries remain removed if new openings have filled its limit.
             if let maximumCount, result.count >= maximumCount { break }
+            indexByID[item.id] = result.count
             result.append(item)
         }
 
         // Entries added since the action keep their slots; only the remembered IDs reorder.
         let orderedIDs = Set(order)
+        // Never replace a different entry when a damaged list has ambiguous IDs.
+        guard orderedIDs.count == order.count, indexByID.count == result.count else { return result }
         let indices = result.indices.filter { orderedIDs.contains(result[$0].id) }
-        let orderedItems = order.compactMap { id in result.first { $0.id == id } }
-        // Malformed persisted duplicate IDs must never make Undo index beyond its array.
-        guard indices.count == orderedItems.count else { return result }
+        let orderedItems = order.compactMap { indexByID[$0].map { result[$0] } }
         for (index, item) in zip(indices, orderedItems) {
             result[index] = item
         }
