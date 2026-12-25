@@ -100,6 +100,15 @@ struct AudioTrack: Identifiable, Hashable, Sendable {
             .compactMap { $0 }.joined(separator: " ")
     }
 
+    /// Keep a long source title intact in the menu without hiding the useful
+    /// distinction between tracks when the inspector is narrow.
+    func inspectorDetail(outputMode: AudioOutputMode) -> String? {
+        let name = TrackNames.cleaned(language).map(LanguageNames.name(for:))
+        let layout = outputMode == .original ? (isAtmos ? "Atmos" : channelDescription) : nil
+        let detail = [name, layout].compactMap { $0 }.joined(separator: " · ")
+        return detail.isEmpty ? nil : detail
+    }
+
     var codecDisplayName: String {
         switch codec.lowercased() {
         case "eac3": return "E-AC-3"
@@ -159,10 +168,26 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
         isTextBased || usesBitmapOCR
     }
 
+    var inspectorDetail: String? {
+        let name = TrackNames.cleaned(language).map(LanguageNames.name(for:))
+        let detail = ([name].compactMap { $0 } + qualifiers).joined(separator: " ")
+        return detail.isEmpty || detail == originalName ? nil : detail
+    }
+
+    var selectionNotice: String? {
+        if usesBitmapOCR {
+            return L10n.text("El Mac reconocerá los subtítulos. La primera vez puede tardar.")
+        }
+        if usesAdvancedTextStyling {
+            return L10n.text("Algunos estilos ASS se simplifican al reproducir.")
+        }
+        return nil
+    }
+
     var stylingNotice: String? {
         if usesBitmapOCR {
             return L10n.text(
-                "PGS/VobSub: AirCiller extrae solo esta pista, usa Apple Vision localmente y crea WebVTT seleccionable. Conserva tiempos y posición aproximada; no quema el texto ni modifica la película."
+                "Apple Vision reconoce esta pista en el Mac. AirCiller guarda el texto en caché como WebVTT seleccionable, con los mismos tiempos y posiciones aproximadas. El vídeo no se modifica."
             )
         }
         if usesAdvancedTextStyling {
@@ -201,6 +226,10 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
 
     var interpretedName: String {
         let base = TrackNames.cleaned(language).map(LanguageNames.name(for:)) ?? L10n.text("Subtítulos")
+        return ([base] + qualifiers).joined(separator: " ")
+    }
+
+    private var qualifiers: [String] {
         var qualifiers: [String] = []
         if externalPath != nil {
             qualifiers.append(L10n.text("externos"))
@@ -211,7 +240,7 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
         if isDescribedAsSDH {
             qualifiers.append("SDH")
         }
-        return ([base] + qualifiers).joined(separator: " ")
+        return qualifiers
     }
 
     var unsupportedReason: String? {
@@ -273,6 +302,15 @@ enum AudioOutputMode: String, CaseIterable, Identifiable {
         case .losslessFLAC: return L10n.text("Convertir a FLAC sin pérdida")
         case .compatible: return L10n.text("Convertir a E-AC-3 (hasta 5.1)")
         case .stereo: return L10n.text("Convertir a AAC (estéreo)")
+        }
+    }
+
+    var inspectorTitle: String {
+        switch self {
+        case .original: title
+        case .compatible: L10n.text("Convertir a E-AC-3")
+        case .stereo: L10n.text("Convertir a AAC")
+        case .losslessFLAC: L10n.text("Convertir a FLAC")
         }
     }
 

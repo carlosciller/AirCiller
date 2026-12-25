@@ -74,6 +74,8 @@
 "Vídeo" = "Vídeo";
 "Audio" = "Audio";
 "Subtítulos" = "Subtítulos";
+"El Mac reconocerá los subtítulos. La primera vez puede tardar." = "El Mac reconocerá los subtítulos. La primera vez puede tardar.";
+"Algunos estilos ASS se simplifican al reproducir." = "Algunos estilos ASS se simplifican al reproducir.";
 "Margen justo" = "Margen justo";
 "Error de entrega" = "Error de entrega";
 "Analizando…" = "Analizando…";
@@ -108,6 +110,13 @@
 "Pista" = "Pista";
 "Pista de audio" = "Pista de audio";
 "Formato de salida" = "Formato de salida";
+"Elige una pista para ajustar la sincronización." = "Elige una pista para ajustar la sincronización.";
+"Restablecer %@" = "Restablecer %@";
+"Convertir a E-AC-3" = "Convertir a E-AC-3";
+"Convertir a AAC" = "Convertir a AAC";
+"Convertir a FLAC" = "Convertir a FLAC";
+"Añadir archivo…" = "Añadir archivo…";
+"OpenSubtitles…" = "OpenSubtitles…";
 "Sin audio" = "Sin audio";
 "Sincronía" = "Sincronía";
 "Sincronía: %@ s" = "Sincronía: %@ s";
@@ -118,7 +127,6 @@
 "Al abrir una película se elegirá una pista compatible de ese idioma. Se prefiere la pista normal y se usa SDH si es la única disponible." = "Al abrir una película se elegirá una pista compatible de ese idioma. Se prefiere la pista normal y se usa SDH si es la única disponible.";
 "Desactivados" = "Desactivados";
 "Añadir archivo de subtítulos…" = "Añadir archivo de subtítulos…";
-"El primer uso puede tardar mientras se reconoce la pista completa. El resultado queda en una caché local para las siguientes reproducciones." = "El primer uso puede tardar mientras se reconoce la pista completa. El resultado queda en una caché local para las siguientes reproducciones.";
 "SDH incluye diálogo, identificación del hablante y descripciones de sonidos o música." = "SDH incluye diálogo, identificación del hablante y descripciones de sonidos o música.";
 "Aplicar pistas" = "Aplicar pistas";
 "Aplicar cambios" = "Aplicar cambios";
@@ -431,7 +439,7 @@
 "%lld canales" = "%lld canales";
 "externos" = "externos";
 "forzados" = "forzados";
-"PGS/VobSub: AirCiller extrae solo esta pista, usa Apple Vision localmente y crea WebVTT seleccionable. Conserva tiempos y posición aproximada; no quema el texto ni modifica la película." = "PGS/VobSub: AirCiller extrae solo esta pista, usa Apple Vision localmente y crea WebVTT seleccionable. Conserva tiempos y posición aproximada; no quema el texto ni modifica la película.";
+"Apple Vision reconoce esta pista en el Mac. AirCiller guarda el texto en caché como WebVTT seleccionable, con los mismos tiempos y posiciones aproximadas. El vídeo no se modifica." = "Apple Vision reconoce esta pista en el Mac. AirCiller guarda el texto en caché como WebVTT seleccionable, con los mismos tiempos y posiciones aproximadas. El vídeo no se modifica.";
 "En WebVTT, AirCiller conserva posición, alineación y formato básico. En MP4 HDR y con karaoke, movimiento, rotación o dibujos ASS, el estilo se simplifica." = "En WebVTT, AirCiller conserva posición, alineación y formato básico. En MP4 HDR y con karaoke, movimiento, rotación o dibujos ASS, el estilo se simplifica.";
 "Subtítulos en caché" = "Subtítulos en caché";
 "Caché local" = "Caché local";
@@ -817,8 +825,6 @@
 "Guarda películas ya preparadas para que arranquen antes. Cambiar las pistas puede requerir una nueva preparación." = "Guarda películas ya preparadas para que arranquen antes. Cambiar las pistas puede requerir una nueva preparación.";
 "Si falta espacio, se retiran las copias menos recientes. Una película mayor que el límite no se guarda." = "Si falta espacio, se retiran las copias menos recientes. Una película mayor que el límite no se guarda.";
 "Incluye los subtítulos reconocidos en el Mac y los que hayas descargado. Vaciar la caché no modifica los originales." = "Incluye los subtítulos reconocidos en el Mac y los que hayas descargado. Vaciar la caché no modifica los originales.";
-"En HDR, los subtítulos siguen siendo seleccionables, con un estilo ASS simplificado." = "En HDR, los subtítulos siguen siendo seleccionables, con un estilo ASS simplificado.";
-"Se conserva la posición ASS. El tamaño final depende del receptor." = "Se conserva la posición ASS. El tamaño final depende del receptor.";
 "El tamaño y la posición dependen de los ajustes del receptor." = "El tamaño y la posición dependen de los ajustes del receptor.";
 "Abrir vídeo o carpeta" = "Abrir vídeo o carpeta";
 "Esperando la confirmación de %@." = "Esperando la confirmación de %@.";

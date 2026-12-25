@@ -4,6 +4,17 @@ import Foundation
 struct TrackSettingsSmokeTest {
     static func main() {
         let original = TrackSettings(audioID: "audio-1", subtitleID: "subtitle-1")
+        for start in [0.0, -0.15, 0.1, 0.123456, -0.321987] {
+            for step in [0.05, 0.1, -0.05, -0.1] {
+                var edited = start
+                for _ in 0..<3 { edited = TrackSettings.steppedDelay(edited + step, original: start) }
+                precondition(edited != start)
+                for _ in 0..<3 { edited = TrackSettings.steppedDelay(edited - step, original: start) }
+                precondition(edited == start, "returning the stepper must not create a pending edit")
+            }
+        }
+        precondition(TrackSettings.steppedDelay(0.15 - 0.1 - 0.05, original: 0.15) == 0)
+        precondition(TrackSettings.steppedDelay(0.123456, original: 0) == 0.123456)
         precondition(!original.canApply(replacing: original, current: original, sameMedia: true, controlsEnabled: true))
         var draft = original
         draft.subtitleID = nil

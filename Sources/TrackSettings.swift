@@ -1,12 +1,22 @@
 import Foundation
 
-/// A value copy edited by the track popover and committed only on Apply.
+/// A value copy edited by the track inspector and committed only on Apply.
 struct TrackSettings: Equatable {
     var audioID: String?
     var subtitleID: String?
     var audioDelay: Double = 0
     var subtitleDelay: Double = 0
     var audioOutputMode: AudioOutputMode = .original
+
+    /// Adding then subtracting 0.05 or 0.1 can leave a tiny nonzero Double.
+    /// Snap only stepper round-off, never round values received from another
+    /// control or relax the exact comparison that protects an outdated draft.
+    static func steppedDelay(_ proposed: Double, original: Double) -> Double {
+        let tolerance = 1e-9
+        if abs(proposed - original) < tolerance { return original }
+        if abs(proposed) < tolerance { return 0 }
+        return proposed
+    }
 
     func hasSupportedAudioOutput(audio: AudioTrack?, isHDR: Bool?) -> Bool {
         guard audioOutputMode == .losslessFLAC else { return true }

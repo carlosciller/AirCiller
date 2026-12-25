@@ -61,9 +61,13 @@ struct TrackMetadataSmokeTest {
                 == [englishAlternateAudio, audio],
             englishAlternateAudio.sessionSummary(outputMode: .original).contains("Atmos"),
             audio.sessionSummary(outputMode: .original).contains("5.1"),
+            englishAlternateAudio.inspectorDetail(outputMode: .original) == "English · Atmos",
+            audio.inspectorDetail(outputMode: .original) == "English · 5.1",
             AudioOutputMode.allCases.filter({ $0 != .original }).allSatisfy({ mode in
                 englishAlternateAudio.sessionSummary(outputMode: mode) == englishAlternateAudio.interpretedName
                     && audio.sessionSummary(outputMode: mode) == audio.interpretedName
+                    && englishAlternateAudio.inspectorDetail(outputMode: mode) == "English"
+                    && audio.inspectorDetail(outputMode: mode) == "English"
             })
         else {
             throw NSError(domain: "TrackMetadataSmokeTest.OutputSummary", code: 15)
@@ -87,7 +91,24 @@ struct TrackMetadataSmokeTest {
             isHearingImpaired: true,
             externalPath: nil
         )
-        guard englishSDH.displayName == "English SDH" else {
+        let longPGS = SubtitleTrack(
+            streamIndex: 4, codec: "hdmv_pgs_subtitle", language: "eng",
+            title: "English · Music and dialogue (hearing impaired)",
+            isDefault: false, isForced: false, isHearingImpaired: true, externalPath: nil)
+        let external = SubtitleTrack(
+            streamIndex: nil, codec: "subrip", language: nil, title: nil,
+            isDefault: false, isForced: false, isHearingImpaired: false, externalPath: "/sample/Captions.srt")
+        let untagged = SubtitleTrack(
+            streamIndex: 6, codec: "ass", language: nil, title: "Captions",
+            isDefault: false, isForced: true, isHearingImpaired: true, externalPath: nil)
+        guard englishSDH.displayName == "English SDH", englishSDH.inspectorDetail == nil,
+            external.inspectorDetail == L10n.text("externos"),
+            external.interpretedName == L10n.text("Subtítulos") + " " + L10n.text("externos"),
+            untagged.inspectorDetail == L10n.text("forzados") + " SDH",
+            untagged.interpretedName == L10n.text("Subtítulos") + " " + L10n.text("forzados") + " SDH",
+            longPGS.inspectorDetail == "English SDH", longPGS.displayName.contains("Music and dialogue"),
+            longPGS.selectionNotice != nil, longPGS.stylingNotice != nil, englishSDH.selectionNotice == nil
+        else {
             throw NSError(domain: "TrackMetadataSmokeTest.SubtitleName", code: 2)
         }
 

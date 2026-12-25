@@ -72,6 +72,8 @@
 "Vídeo" = "Video";
 "Audio" = "Audio";
 "Subtítulos" = "Subtitles";
+"El Mac reconocerá los subtítulos. La primera vez puede tardar." = "Your Mac will read the subtitle images. This can take a while the first time.";
+"Algunos estilos ASS se simplifican al reproducir." = "Some ASS styles are simplified during playback.";
 "Margen justo" = "Limited Headroom";
 "Error de entrega" = "Delivery Error";
 "Analizando…" = "Analyzing…";
@@ -106,6 +108,13 @@
 "Pista" = "Track";
 "Pista de audio" = "Audio Track";
 "Formato de salida" = "Output Format";
+"Elige una pista para ajustar la sincronización." = "Choose a track to adjust its timing.";
+"Restablecer %@" = "Reset %@";
+"Convertir a E-AC-3" = "Convert to E-AC-3";
+"Convertir a AAC" = "Convert to AAC";
+"Convertir a FLAC" = "Convert to FLAC";
+"Añadir archivo…" = "Add File…";
+"OpenSubtitles…" = "OpenSubtitles…";
 "Sin audio" = "No Audio";
 "Sincronía" = "Sync";
 "Sincronía: %@ s" = "Sync: %@ s";
@@ -116,7 +125,6 @@
 "Al abrir una película se elegirá una pista compatible de ese idioma. Se prefiere la pista normal y se usa SDH si es la única disponible." = "When you open a movie, AirCiller selects a compatible track in that language. It prefers a standard track and uses SDH only when it is the sole option.";
 "Desactivados" = "Off";
 "Añadir archivo de subtítulos…" = "Add Subtitle File…";
-"El primer uso puede tardar mientras se reconoce la pista completa. El resultado queda en una caché local para las siguientes reproducciones." = "The first use may take a while while the full track is recognized. The result is stored in a local cache for later playback.";
 "SDH incluye diálogo, identificación del hablante y descripciones de sonidos o música." = "SDH includes dialogue, speaker identification, and descriptions of sounds or music.";
 "Aplicar pistas" = "Apply Tracks";
 "Aplicar cambios" = "Apply Changes";
@@ -429,7 +437,7 @@
 "%lld canales" = "%lld Channels";
 "externos" = "External";
 "forzados" = "Forced";
-"PGS/VobSub: AirCiller extrae solo esta pista, usa Apple Vision localmente y crea WebVTT seleccionable. Conserva tiempos y posición aproximada; no quema el texto ni modifica la película." = "PGS/VobSub: AirCiller extracts only this track, uses Apple Vision locally, and creates selectable WebVTT. It preserves timing and approximate position; it does not burn in text or modify the movie.";
+"Apple Vision reconoce esta pista en el Mac. AirCiller guarda el texto en caché como WebVTT seleccionable, con los mismos tiempos y posiciones aproximadas. El vídeo no se modifica." = "Apple Vision reads this track on your Mac. AirCiller caches the text as selectable WebVTT with the original timing and approximate positions. The video stays unchanged.";
 "En WebVTT, AirCiller conserva posición, alineación y formato básico. En MP4 HDR y con karaoke, movimiento, rotación o dibujos ASS, el estilo se simplifica." = "In WebVTT, AirCiller preserves position, alignment, and basic formatting. In HDR MP4 and with karaoke, motion, rotation, or ASS drawings, styling is simplified.";
 "Subtítulos en caché" = "Cached Subtitles";
 "Caché local" = "Local Cache";
@@ -817,8 +825,6 @@
 "Guarda películas ya preparadas para que arranquen antes. Cambiar las pistas puede requerir una nueva preparación." = "Keep prepared movies for faster playback. Changing tracks may require preparing the movie again.";
 "Si falta espacio, se retiran las copias menos recientes. Una película mayor que el límite no se guarda." = "The oldest copies go first when space runs low. Movies larger than the limit aren’t cached.";
 "Incluye los subtítulos reconocidos en el Mac y los que hayas descargado. Vaciar la caché no modifica los originales." = "Includes subtitles recognized on this Mac and those you’ve downloaded. Clearing the cache leaves the originals alone.";
-"En HDR, los subtítulos siguen siendo seleccionables, con un estilo ASS simplificado." = "With HDR, subtitles stay selectable with simplified ASS styling.";
-"Se conserva la posición ASS. El tamaño final depende del receptor." = "ASS positioning is preserved. The receiver sets the final size.";
 "El tamaño y la posición dependen de los ajustes del receptor." = "Size and position depend on the receiver’s settings.";
 "Abrir vídeo o carpeta" = "Open Video or Folder";
 "Esperando la confirmación de %@." = "Waiting for confirmation from %@.";

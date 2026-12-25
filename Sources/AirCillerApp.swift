@@ -598,6 +598,10 @@ struct TrackSettingsView: View {
         self.onApplied = onApplied
     }
 
+    private var selectedAudioTrack: AudioTrack? {
+        coordinator.audioTracks.first { $0.id == draft.audioID }
+    }
+
     private var selectedSubtitle: SubtitleTrack? {
         coordinator.subtitleTracks.first { $0.id == draft.subtitleID }
     }
@@ -613,9 +617,7 @@ struct TrackSettingsView: View {
     }
 
     private var audioOutputAvailable: Bool {
-        draft.hasSupportedAudioOutput(
-            audio: coordinator.audioTracks.first { $0.id == draft.audioID },
-            isHDR: coordinator.probeInfo?.isHDR)
+        draft.hasSupportedAudioOutput(audio: selectedAudioTrack, isHDR: coordinator.probeInfo?.isHDR)
     }
 
     private var hasConflict: Bool {
@@ -682,7 +684,8 @@ struct TrackSettingsView: View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Audio").font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true)
+                    trackHeading(
+                        "Audio", detail: selectedAudioTrack?.inspectorDetail(outputMode: draft.audioOutputMode))
                     Picker("Audio", selection: selectedAudio) {
                         Text("Sin audio").tag(String?.none)
                         ForEach(coordinator.audioTracks) { track in
@@ -697,7 +700,7 @@ struct TrackSettingsView: View {
                     .accessibilityValue(selectedAudioDescription)
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Subtítulos").font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true)
+                    trackHeading("Subtítulos", detail: selectedSubtitle?.inspectorDetail)
                     Picker("Subtítulos", selection: $draft.subtitleID) {
                         Text("Desactivados").tag(String?.none)
                         ForEach(coordinator.subtitleTracks) { track in
@@ -719,45 +722,64 @@ struct TrackSettingsView: View {
                     Label(L10n.text(reason), systemImage: "exclamationmark.triangle")
                         .font(.callout)
                         .foregroundStyle(.orange)
-                } else if let notice = selectedSubtitle?.stylingNotice {
-                    Text(L10n.text(notice))
+                } else if let notice = selectedSubtitle?.selectionNotice {
+                    Text(notice)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             DisclosureGroup("Sincronización", isExpanded: $showingSynchronization) {
-                delayControl("Audio (s)", value: $draft.audioDelay, range: -5...5, step: 0.05)
+                delayControl(
+                    "Audio (s)", value: $draft.audioDelay, original: original.audioDelay, range: -5...5, step: 0.05
+                )
+                .disabled(selectedAudioTrack == nil)
                 if draft.hasAdjustedAudioTimeline(
                     isHDR: coordinator.probeInfo?.isHDR,
-                    hasSelectedAudio: coordinator.audioTracks.contains { $0.id == draft.audioID }
+                    hasSelectedAudio: selectedAudioTrack != nil
                 ) {
                     Text(draft.adjustedAudioTimelineExplanation)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                delayControl("Subtítulos (s)", value: $draft.subtitleDelay, range: -10...10, step: 0.1)
-                Text("Un valor positivo retrasa la pista; uno negativo la adelanta.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                delayControl(
+                    "Subtítulos (s)", value: $draft.subtitleDelay, original: original.subtitleDelay, range: -10...10,
+                    step: 0.1
+                )
+                .disabled(selectedSubtitle?.isSelectable != true)
+                Text(
+                    selectedAudioTrack == nil && selectedSubtitle?.isSelectable != true
+                        ? L10n.text("Elige una pista para ajustar la sincronización.")
+                        : L10n.text("Un valor positivo retrasa la pista; uno negativo la adelanta.")
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             DisclosureGroup("Opciones de audio", isExpanded: $showingAudioOptions) {
-                Picker("Formato de salida", selection: $draft.audioOutputMode) {
-                    ForEach(AudioOutputMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                            .disabled(
-                                (mode == .losslessFLAC && abs(draft.audioDelay) >= 0.001)
-                                    || !mode.isAvailable(
-                                        audio: coordinator.audioTracks.first { $0.id == draft.audioID },
-                                        isDirectMP4: coordinator.probeInfo?.isHDR == true && draft.subtitleID != nil
-                                    ))
+                VStack(alignment: .leading, spacing: 3) {
+                    trackHeading("Formato de salida", detail: nil)
+                    Picker("Formato de salida", selection: $draft.audioOutputMode) {
+                        ForEach(AudioOutputMode.allCases) { mode in
+                            Text(mode.inspectorTitle).tag(mode)
+                                .disabled(
+                                    (mode == .losslessFLAC && abs(draft.audioDelay) >= 0.001)
+                                        || !mode.isAvailable(
+                                            audio: selectedAudioTrack,
+                                            isDirectMP4: coordinator.probeInfo?.isHDR == true && draft.subtitleID != nil
+                                        ))
+                        }
                     }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .help(draft.audioOutputMode.title)
+                    .accessibilityValue(draft.audioOutputMode.title)
+                    .disabled(draft.audioID == nil)
                 }
-                .pickerStyle(.menu)
-                .disabled(draft.audioID == nil)
-                Text(draft.audioOutputMode.explanation)
+                Text(draft.audioID == nil ? L10n.text("Sin audio") : draft.audioOutputMode.explanation)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             DisclosureGroup("Opciones de subtítulos", isExpanded: $showingSubtitleOptions) {
                 Button {
@@ -765,26 +787,24 @@ struct TrackSettingsView: View {
                         draft.subtitleID = track.id
                     }
                 } label: {
-                    Label("Añadir archivo de subtítulos…", systemImage: "plus")
+                    Label("Añadir archivo…", systemImage: "plus")
                 }
+                .help("Añadir archivo de subtítulos…")
+                .accessibilityLabel(L10n.text("Añadir archivo de subtítulos…"))
                 Button {
                     showingOpenSubtitles = true
                 } label: {
-                    Label("Buscar en OpenSubtitles…", systemImage: "magnifyingglass")
+                    Label("OpenSubtitles…", systemImage: "magnifyingglass")
                 }
+                .help("Buscar en OpenSubtitles…")
+                .accessibilityLabel(L10n.text("Buscar en OpenSubtitles…"))
                 Text(
-                    L10n.text(
-                        selectedSubtitle?.usesBitmapOCR == true
-                            ? "El primer uso puede tardar mientras se reconoce la pista completa. El resultado queda en una caché local para las siguientes reproducciones."
-                            : selectedSubtitle?.usesAdvancedTextStyling == true
-                                ? (coordinator.probeInfo?.isHDR == true
-                                    ? "En HDR, los subtítulos siguen siendo seleccionables, con un estilo ASS simplificado."
-                                    : "Se conserva la posición ASS. El tamaño final depende del receptor.")
-                                : "El tamaño y la posición dependen de los ajustes del receptor."
-                    )
+                    selectedSubtitle?.stylingNotice
+                        ?? L10n.text("El tamaño y la posición dependen de los ajustes del receptor.")
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 if coordinator.subtitleTracks.contains(where: \.isDescribedAsSDH) {
                     Text("SDH incluye diálogo, identificación del hablante y descripciones de sonidos o música.")
                         .font(.caption)
@@ -839,19 +859,39 @@ struct TrackSettingsView: View {
         .padding(18)
     }
 
+    private func trackHeading(_ title: LocalizedStringKey, detail: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title).fixedSize()
+            Spacer(minLength: 0)
+            if let detail {
+                Text(detail)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .accessibilityHidden(true)
+    }
+
     private var selectedAudioDescription: String {
-        guard let track = coordinator.audioTracks.first(where: { $0.id == draft.audioID }) else {
+        guard let track = selectedAudioTrack else {
             return L10n.text("Sin audio")
         }
         return "\(L10n.text(track.displayName)) · \(L10n.text(track.technicalDescription))"
     }
 
     private func delayControl(
-        _ title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double
+        _ title: String, value: Binding<Double>, original: Double, range: ClosedRange<Double>, step: Double
     ) -> some View {
-        LabeledContent {
+        let stepped = Binding(
+            get: { value.wrappedValue },
+            set: { value.wrappedValue = TrackSettings.steppedDelay($0, original: original) }
+        )
+        return LabeledContent {
             HStack(spacing: 6) {
-                Stepper(value: value, in: range, step: step) {
+                Stepper(value: stepped, in: range, step: step) {
                     Text(String(format: "%+.2f", locale: L10n.locale, value.wrappedValue))
                         .monospacedDigit()
                 }
@@ -864,6 +904,7 @@ struct TrackSettingsView: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Restablecer")
+                .accessibilityLabel(L10n.format("Restablecer %@", L10n.text(title)))
                 .disabled(value.wrappedValue == 0)
             }
         } label: {
