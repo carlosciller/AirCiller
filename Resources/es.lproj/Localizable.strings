@@ -686,6 +686,7 @@
 "Detén la reproducción o espera a que termine la operación antes de restaurar." = "Detén la reproducción o espera a que termine la operación antes de restaurar.";
 "Las copias contienen listas y progreso, no películas. Se guarda una copia válida y hasta dos fallos por lista, con un máximo total de 36 MiB." = "Las copias contienen listas y progreso, no películas. Se guarda una copia válida y hasta dos fallos por lista, con un máximo total de 36 MiB.";
 "No se pueden leer los datos guardados. Se ha conservado una copia del fallo." = "No se pueden leer los datos guardados. Se ha conservado una copia del fallo.";
+"Hay varias entradas para el mismo archivo en esta lista. Se han conservado los datos sin combinar el progreso." = "Hay varias entradas para el mismo archivo en esta lista. Se han conservado los datos sin combinar el progreso.";
 "Esta versión no reconoce el formato guardado. Los datos se han conservado; comprueba si necesitas una versión más reciente de AirCiller." = "Esta versión no reconoce el formato guardado. Los datos se han conservado; comprueba si necesitas una versión más reciente de AirCiller.";
 "La copia usa una versión de recuperación no compatible. No se ha sustituido ningún dato." = "La copia usa una versión de recuperación no compatible. No se ha sustituido ningún dato.";
 "No hay permiso para acceder a la carpeta de recuperación. Comprueba sus permisos en Finder y vuelve a intentarlo." = "No hay permiso para acceder a la carpeta de recuperación. Comprueba sus permisos en Finder y vuelve a intentarlo.";

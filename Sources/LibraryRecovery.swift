@@ -8,6 +8,7 @@ struct LibraryRecovery {
 
     enum Problem: Equatable {
         case malformedData
+        case duplicateFiles
         case unrecognizedFormat
         case archive(LibraryRecoveryArchive.Failure)
     }
@@ -64,6 +65,10 @@ struct LibraryRecovery {
         switch problem {
         case .malformedData:
             L10n.text("No se pueden leer los datos guardados. Se ha conservado una copia del fallo.")
+        case .duplicateFiles:
+            L10n.text(
+                "Hay varias entradas para el mismo archivo en esta lista. Se han conservado los datos sin combinar el progreso."
+            )
         case .unrecognizedFormat:
             L10n.text(
                 "Esta versión no reconoce el formato guardado. Los datos se han conservado; comprueba si necesitas una versión más reciente de AirCiller."
@@ -110,9 +115,10 @@ struct LibraryRecovery {
                     collection: collection, problem: .unrecognizedFormat,
                     expectedValue: Data(), checkpoint: nil)
             }
-            if let data = value as? Data, HistoryStore.validates(data, key: key) {
+            let validation = (value as? Data).map { HistoryStore.validation($0, key: key) } ?? .unreadable
+            if validation == .valid {
                 do {
-                    try archive.checkpoint(data, collection: collection)
+                    try archive.checkpoint(raw, collection: collection)
                     return nil
                 } catch {
                     return Issue(
@@ -120,9 +126,16 @@ struct LibraryRecovery {
                         expectedValue: raw, checkpoint: nil)
                 }
             }
-            let problem: Problem =
-                (value as? Data).flatMap { try? JSONSerialization.jsonObject(with: $0, options: .fragmentsAllowed) }
-                    == nil && value is Data ? .malformedData : .unrecognizedFormat
+            let problem: Problem
+            if validation == .duplicateFiles {
+                problem = .duplicateFiles
+            } else if let data = value as? Data,
+                (try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)) == nil
+            {
+                problem = .malformedData
+            } else {
+                problem = .unrecognizedFormat
+            }
             do {
                 try archive.preserveIncident(raw, collection: collection)
                 let stored = try archive.read(collection, slot: .checkpoint)

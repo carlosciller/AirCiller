@@ -103,7 +103,58 @@ struct LibraryRecoverySmokeTest {
         try require(bounded.inspect().contains { $0.problem == .archive(.tooLarge) }, "Archive limit is visible")
         try require(
             defaults.data(forKey: HistoryStore.queueKey) == validQueue, "Archive failure leaves valid data intact")
+        try checkDuplicateFiles(defaults: defaults, directory: root.appendingPathComponent("duplicates"), item: item)
         print(
             "Library recovery: startup, corruption, repeated failures, explicit restore, stale prompts and bounds: OK")
+    }
+
+    @MainActor
+    private static func checkDuplicateFiles(defaults: UserDefaults, directory: URL, item: QueueMediaItem) throws {
+        let recovery = LibraryRecovery(defaults: defaults, archive: .init(directory: directory))
+        let recent = RecentMediaItem(
+            path: item.path, title: item.title, lastOpened: Date(), lastPosition: 90, duration: 900)
+        HistoryStore.saveQueue([item], defaults: defaults)
+        HistoryStore.saveRecent([recent], defaults: defaults)
+        let savedQueue = defaults.data(forKey: HistoryStore.queueKey)
+        let savedRecent = defaults.data(forKey: HistoryStore.recentKey)
+        try require(recovery.inspect().isEmpty, "a file can appear in both playlists and recents")
+
+        var other = item
+        other.lastPosition = 732
+        other.seasonID = nil
+        var newer = recent
+        newer.lastPosition = 233
+        HistoryStore.saveQueue([item, other], defaults: defaults)
+        HistoryStore.saveRecent([newer, recent], defaults: defaults)
+        try require(
+            defaults.data(forKey: HistoryStore.queueKey) == savedQueue
+                && defaults.data(forKey: HistoryStore.recentKey) == savedRecent,
+            "an ambiguous write cannot replace a valid list")
+
+        let queueConflict = try JSONEncoder().encode([item, other])
+        let recentConflict = try JSONEncoder().encode([newer, recent])
+        defaults.set(queueConflict, forKey: HistoryStore.queueKey)
+        defaults.set(recentConflict, forKey: HistoryStore.recentKey)
+        let issues = recovery.inspect()
+        try require(
+            issues.count == 2 && issues.allSatisfy { $0.problem == .duplicateFiles && $0.checkpoint != nil }
+                && HistoryStore.loadQueue(defaults: defaults).isEmpty
+                && HistoryStore.loadRecent(defaults: defaults).isEmpty,
+            "conflicting identities do not reach the native lists")
+        HistoryStore.saveQueue([], defaults: defaults)
+        HistoryStore.saveRecent([], defaults: defaults)
+        try require(
+            defaults.data(forKey: HistoryStore.queueKey) == queueConflict
+                && defaults.data(forKey: HistoryStore.recentKey) == recentConflict,
+            "an empty fallback cannot overwrite either conflict")
+        for issue in issues { try recovery.restore(issue, useCheckpoint: true) }
+        try require(
+            defaults.data(forKey: HistoryStore.queueKey) == savedQueue
+                && defaults.data(forKey: HistoryStore.recentKey) == savedRecent,
+            "recovery uses the previous exact checkpoints, not the conflicting lists")
+        try require(
+            try recovery.archive.read(.queue, slot: .incident)?.payload == queueConflict
+                && recovery.archive.read(.recent, slot: .incident)?.payload == recentConflict,
+            "explicit restore preserves the original conflicting entries")
     }
 }

@@ -9,6 +9,12 @@ of the affected list and copy date. Starting an empty list also requires explici
 confirmation and preservation of its failed data. Other lists and media files
 are not replaced. Editing waits until unreadable data has been resolved.
 
+A movie can appear in both Playlist and Recents. If the same file path
+appears twice **within one list**, AirCiller can't tell which playback
+position belongs to that row. It keeps both records in the incident copy,
+leaves the previous good checkpoint alone and asks you how to recover
+the affected list. It never picks a position by file name or modification date.
+
 Playlist stores episode membership, progress, watched flags and title edits.
 The season index stores folder names and expansion state. If only that index
 is damaged, **Rebuild Seasons** reconstructs the groups from Playlist, using
