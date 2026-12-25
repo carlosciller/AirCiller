@@ -58,7 +58,6 @@ struct NativeSeasonOutline: NSViewRepresentable {
         private var nodes: [String: Node] = [:]
         private weak var outline: NSOutlineView?
         private var syncing = false
-        private var contextual: Node?
         private var lastItems: [QueueMediaItem] = []
         private var lastGroups: [SeasonFolder] = []
         private var lastCurrent: String?
@@ -290,58 +289,78 @@ struct NativeSeasonOutline: NSViewRepresentable {
             }
         }
         func menu(_ row: Int) -> NSMenu? {
-            guard let outline, let node = outline.item(atRow: row) as? Node else { return nil }
-            contextual = node
+            guard !owner.libraryNeedsRecovery, let outline, let node = outline.item(atRow: row) as? Node else {
+                return nil
+            }
             outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             let menu = NSMenu()
             menu.autoenablesItems = false
+            func add(_ key: String, _ action: Selector, enabled: Bool = true) {
+                let item = NSMenuItem(title: L10n.text(key), action: action, keyEquivalent: "")
+                item.target = self
+                item.representedObject = node
+                item.isEnabled = enabled
+                menu.addItem(item)
+            }
             if let movie = node.movie {
-                add(menu, "Reproducir", #selector(play))
-                add(menu, "Reproducir desde el inicio", #selector(restart))
-                add(menu, "Localizar archivo…", #selector(locate))
-                add(menu, "Editar nombre mostrado…", #selector(editTitle)).isEnabled =
-                    !owner.libraryNeedsRecovery && !owner.isImportingLibrary
-                add(
-                    menu, movie.watched == true ? "Marcar como pendiente" : "Marcar como visto",
-                    #selector(toggleWatched))
-            } else {
-                if let group = node.group {
-                    add(menu, "Continuar temporada", #selector(continueSeason)).isEnabled =
-                        owner.canContinueSeason && owner.continuation(forSeason: group.id) != nil
+                add("Reproducir", #selector(play))
+                add("Reproducir desde el inicio", #selector(restart))
+                add("Localizar archivo…", #selector(locate))
+                add("Editar nombre mostrado…", #selector(editTitle), enabled: !owner.isImportingLibrary)
+                if movie.watched == true {
+                    add("Marcar como pendiente", #selector(markPending))
+                } else {
+                    add("Marcar como visto", #selector(markWatched))
                 }
-                add(menu, "Reproducir", #selector(play))
-                add(menu, "Marcar como visto", #selector(markGroupWatched))
-                add(menu, "Marcar como pendiente", #selector(markGroupPending))
-                add(menu, "Desagrupar", #selector(ungroup)).isEnabled = !owner.isImportingLibrary
+            } else if let group = node.group {
+                add(
+                    "Continuar temporada", #selector(continueSeason),
+                    enabled: owner.canContinueSeason && owner.continuation(forSeason: group.id) != nil)
+                add("Reproducir", #selector(play))
+                add(
+                    "Marcar como visto", #selector(markWatched),
+                    enabled: node.children.contains { $0.movie?.watched != true })
+                add(
+                    "Marcar como pendiente", #selector(markPending),
+                    enabled: node.children.contains { $0.movie?.watched == true })
+                add("Desagrupar", #selector(ungroup), enabled: !owner.isImportingLibrary)
             }
             menu.addItem(.separator())
-            add(menu, "Mover arriba", #selector(moveUp)).isEnabled = owner.canMoveFocusedQueueItemUp
-            add(menu, "Mover abajo", #selector(moveDown)).isEnabled = owner.canMoveFocusedQueueItemDown
+            add("Mover arriba", #selector(moveUp), enabled: owner.canMoveFocusedQueueItemUp)
+            add("Mover abajo", #selector(moveDown), enabled: owner.canMoveFocusedQueueItemDown)
             menu.addItem(.separator())
-            add(menu, "Quitar de la playlist", #selector(remove))
+            add("Quitar de la playlist", #selector(remove))
             return menu
         }
-        @discardableResult
-        private func add(_ menu: NSMenu, _ key: String, _ action: Selector) -> NSMenuItem {
-            let item = NSMenuItem(title: L10n.text(key), action: action, keyEquivalent: "")
-            item.target = self
-            menu.addItem(item)
-            return item
+
+        // A command belongs to the row that opened its menu. Don't redirect a
+        // delayed action to the next selection or a reimported file.
+        private func target(of sender: NSMenuItem) -> Node? {
+            guard sender.isEnabled, !owner.libraryNeedsRecovery, let node = sender.representedObject as? Node,
+                nodes[node.id] === node, let outline, outline.selectedRow >= 0,
+                outline.item(atRow: outline.selectedRow) as? Node === node
+            else { return nil }
+            return node
         }
-        @objc private func play() {
-            if let movie = contextual?.movie ?? contextual?.children.first(where: { $0.movie?.watched != true })?.movie
-                ?? contextual?.children.first?.movie
+        @objc private func play(_ sender: NSMenuItem) {
+            guard let node = target(of: sender) else { return }
+            if let movie = node.movie ?? node.children.first(where: { $0.movie?.watched != true })?.movie
+                ?? node.children.first?.movie
             {
                 owner.playQueueItem(movie)
             }
         }
-        @objc private func restart() { if let movie = contextual?.movie { owner.playQueueItemFromBeginning(movie) } }
-        @objc private func continueSeason() {
-            if let group = contextual?.group { owner.continueSeason(group.id) }
+        @objc private func restart(_ sender: NSMenuItem) {
+            if let movie = target(of: sender)?.movie { owner.playQueueItemFromBeginning(movie) }
         }
-        @objc private func locate() { if let movie = contextual?.movie { owner.locateLibraryFile(movie.url) } }
-        @objc private func editTitle() {
-            guard let movie = contextual?.movie, let window = outline?.window else { return }
+        @objc private func continueSeason(_ sender: NSMenuItem) {
+            if let group = target(of: sender)?.group { owner.continueSeason(group.id) }
+        }
+        @objc private func locate(_ sender: NSMenuItem) {
+            if let movie = target(of: sender)?.movie { owner.locateLibraryFile(movie.url) }
+        }
+        @objc private func editTitle(_ sender: NSMenuItem) {
+            guard let movie = target(of: sender)?.movie, let window = outline?.window else { return }
             presentTitleEditor(movie, in: window, text: movie.displayTitle)
         }
         private func presentTitleEditor(
@@ -375,34 +394,35 @@ struct NativeSeasonOutline: NSViewRepresentable {
                 }
             }
         }
-        @objc private func toggleWatched() {
-            if let movie = contextual?.movie { owner.setWatched(movie, watched: movie.watched != true) }
+        @objc private func markWatched(_ sender: NSMenuItem) { mark(sender, watched: true) }
+        @objc private func markPending(_ sender: NSMenuItem) { mark(sender, watched: false) }
+        private func mark(_ sender: NSMenuItem, watched: Bool) {
+            guard let node = target(of: sender) else { return }
+            if let movie = node.movie {
+                owner.setWatched(movie, watched: watched)
+            } else {
+                owner.setWatched(node.children.compactMap(\.movie), watched: watched)
+            }
         }
-        @objc private func markGroupWatched() { markGroup(true) }
-        @objc private func markGroupPending() { markGroup(false) }
-        private func markGroup(_ watched: Bool) {
-            guard let group = contextual else { return }
-            owner.setWatched(group.children.compactMap(\.movie), watched: watched)
+        @objc private func ungroup(_ sender: NSMenuItem) {
+            if let id = target(of: sender)?.group?.id { owner.ungroupSeason(id) }
         }
-        @objc private func ungroup() {
-            if let id = contextual?.group?.id { owner.ungroupSeason(id) }
-        }
-        @objc private func remove() {
-            if let movie = contextual?.movie {
+        @objc private func remove(_ sender: NSMenuItem) {
+            guard let node = target(of: sender) else { return }
+            if let movie = node.movie {
                 owner.removeQueueItem(movie)
-            } else if let group = contextual?.group {
+            } else if let group = node.group {
                 owner.removeSeason(group.id)
             }
         }
-        @objc private func moveUp() { move(-1) }
-        @objc private func moveDown() { move(1) }
+        @objc private func moveUp(_ sender: NSMenuItem) {
+            if target(of: sender) != nil { moveSelection(-1) }
+        }
+        @objc private func moveDown(_ sender: NSMenuItem) {
+            if target(of: sender) != nil { moveSelection(1) }
+        }
         func moveSelection(_ offset: Int) {
             guard let outline, let node = outline.item(atRow: outline.selectedRow) as? Node else { return }
-            contextual = node
-            move(offset)
-        }
-        private func move(_ offset: Int) {
-            guard let node = contextual else { return }
             if let movie = node.movie {
                 owner.focusQueueItem(movie)
             } else if let group = node.group {

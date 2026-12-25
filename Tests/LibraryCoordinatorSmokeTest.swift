@@ -688,6 +688,26 @@ struct LibraryCoordinatorSmokeTest {
                 && menu?.items.first { $0.title == L10n.text("Mover abajo") }?.isEnabled == false,
             "the last visible root cannot move down past a hidden sibling")
 
+        guard let oldRemove = menu?.items.first(where: { $0.title == L10n.text("Quitar de la playlist") }),
+            let removeAction = oldRemove.action, adapter.menu(outline.row(forItem: group)) != nil
+        else { throw Failure(message: "missing movie or season menu") }
+        action(manager) { _ = NSApp.sendAction(removeAction, to: oldRemove.target, from: oldRemove) }
+        try require(demo.queueItems == original, "a delayed Remove cannot affect a different menu or season")
+
+        guard
+            let oldMark = adapter.menu(outline.row(forItem: source))?.items.first(where: {
+                $0.title == L10n.text("Marcar como visto")
+            }), let markAction = oldMark.action
+        else { throw Failure(message: "missing episode menu") }
+        action(manager) { demo.setWatched(episodes[0], watched: true) }
+        adapter.refresh(outline)
+        // A menu label states an explicit intent, even if playback finished in the meantime.
+        _ = NSApp.sendAction(markAction, to: oldMark.target, from: oldMark)
+        try require(demo.queueItems[0].watched == true, "Mark as Watched cannot toggle a finished episode back")
+        manager.undo()
+        adapter.refresh(outline)
+        try require(demo.queueItems == original, "a redundant menu action has no Undo entry")
+
         let counter = QueueWriteProbe()
         NotificationCenter.default.addObserver(
             counter, selector: #selector(QueueWriteProbe.changed), name: UserDefaults.didChangeNotification,
@@ -699,6 +719,12 @@ struct LibraryCoordinatorSmokeTest {
             }), let selector = mark.action, mark.isEnabled
         else { throw Failure(message: "missing group menu action") }
         action(manager) { _ = NSApp.sendAction(selector, to: mark.target, from: mark) }
+        adapter.refresh(outline)
+        let allWatchedMenu = adapter.menu(outline.row(forItem: group))
+        try require(
+            allWatchedMenu?.items.first { $0.title == L10n.text("Marcar como visto") }?.isEnabled == false
+                && allWatchedMenu?.items.first { $0.title == L10n.text("Marcar como pendiente") }?.isEnabled == true,
+            "a completed season only enables the mark action that would change it")
         try require(
             counter.writes == 1 && demo.queueItems[1] == movie
                 && demo.queueItems.filter { $0.seasonID == season }.allSatisfy { $0.watched == true }
