@@ -447,7 +447,9 @@ struct LibraryCoordinatorSmokeTest {
     @MainActor
     private static func verifyFolderChoices() async throws {
         let manager = FileManager.default
-        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        // Match the importer's path identity even when TMPDIR begins with /private/var.
+        let root = manager.temporaryDirectory.standardizedFileURL.appendingPathComponent(
+            UUID().uuidString, isDirectory: true)
         let film = root.appendingPathComponent("Harbour", isDirectory: true)
         let season = root.appendingPathComponent("Tides/Season 1", isDirectory: true)
         let empty = root.appendingPathComponent("Empty", isDirectory: true)
@@ -587,7 +589,33 @@ struct LibraryCoordinatorSmokeTest {
         demo.focusQueueItem(episodes[0])
         adapter.refresh(outline)
         let group = adapter.outlineView(outline, child: 0, ofItem: nil)
+        action(manager) { adapter.removeSelection() }
+        adapter.refresh(outline)
+        try require(
+            demo.focusedQueueItemID == episodes[1].id && outline.selectedRow == outline.row(forItem: group) + 1,
+            "Delete selects the next episode on screen, not an interleaved movie")
+        outline.collapseItem(group)
+        adapter.refresh(outline)
+        manager.undo()
+        adapter.refresh(outline)
+        try require(
+            demo.queueItems == original && demo.focusedQueueSeasonID == season && demo.focusedQueueItemID == nil
+                && !outline.isItemExpanded(group) && outline.selectedRow == outline.row(forItem: group),
+            "Undo after collapsing selects the folder, not an invisible episode")
+        manager.redo()
+        adapter.refresh(outline)
+        try require(
+            demo.focusedQueueSeasonID == season && demo.focusedQueueItemID == nil
+                && !outline.isItemExpanded(group) && outline.selectedRow == outline.row(forItem: group),
+            "Redo keeps the same visible season selected when the first episode moves past a movie")
+        outline.expandItem(group)
+        manager.undo()
+        adapter.refresh(outline)
         let source = adapter.outlineView(outline, child: 0, ofItem: group)
+        outline.selectRowIndexes(IndexSet(integer: outline.row(forItem: source)), byExtendingSelection: false)
+        try require(
+            demo.focusedQueueItemID == episodes[0].id && demo.queueItems == original,
+            "the restored episode is selectable when the season is open again")
         let board = NSPasteboard(name: .init("PlaylistEdits-\(UUID())"))
         defer { board.releaseGlobally() }
         guard let writer = adapter.outlineView(outline, pasteboardWriterForItem: source),
@@ -755,7 +783,7 @@ struct LibraryCoordinatorSmokeTest {
 
     @MainActor
     private static func verifySeasonIntegration(_ coordinator: StreamCoordinator, manager: UndoManager) async throws {
-        let temporaryRoot = FileManager.default.temporaryDirectory
+        let temporaryRoot = FileManager.default.temporaryDirectory.standardizedFileURL
         let fixtureBase: URL
         if let volumePath = ProcessInfo.processInfo.environment["AIRCILLER_TEST_VOLUME_ROOT"] {
             fixtureBase = URL(fileURLWithPath: volumePath, isDirectory: true)

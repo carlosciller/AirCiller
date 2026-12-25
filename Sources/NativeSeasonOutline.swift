@@ -277,9 +277,6 @@ struct NativeSeasonOutline: NSViewRepresentable {
             guard !syncing, let node = notification.userInfo?["NSObject"] as? Node,
                 let group = node.group
             else { return }
-            if !expanded, node.children.contains(where: { $0.movie?.id == owner.focusedQueueItemID }) {
-                owner.focusQueueSeason(group.id)
-            }
             owner.setSeasonExpanded(group.id, expanded: expanded)
         }
         @objc func activate() {

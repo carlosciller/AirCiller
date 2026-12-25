@@ -113,8 +113,15 @@ final class StreamCoordinator {
     @ObservationIgnored private var libraryImportTask: Task<Void, Never>?
     @ObservationIgnored private var libraryImportID: UUID?
     @ObservationIgnored private var pendingLibraryURLs: [URL] = []
-    private(set) var focusedQueueItemID: String?
-    private(set) var focusedQueueSeasonID: String?
+    private var focusedQueueRow: QueueOrdering.Row?
+    var focusedQueueItemID: String? {
+        guard case .item(let id) = focusedQueueRow else { return nil }
+        return id
+    }
+    var focusedQueueSeasonID: String? {
+        guard case .season(let id) = focusedQueueRow else { return nil }
+        return id
+    }
     var focusedRecentItemID: String?
     @ObservationIgnored private weak var libraryUndoManager: UndoManager?
     private(set) var unavailableLibraryPaths: Set<String> = []
@@ -697,8 +704,7 @@ final class StreamCoordinator {
             switch issue.collection {
             case .queue:
                 queueItems = HistoryStore.loadQueue(defaults: libraryRecovery.defaults)
-                focusedQueueItemID = nil
-                focusedQueueSeasonID = nil
+                clearQueueFocus()
             case .recent:
                 recentItems = HistoryStore.loadRecent(defaults: libraryRecovery.defaults)
                 focusedRecentItemID = nil
@@ -894,8 +900,10 @@ final class StreamCoordinator {
 
     func setSeasonExpanded(_ id: String, expanded: Bool) {
         guard !libraryNeedsRecovery else { return }
-        guard let index = seasonFolders.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = seasonFolders.firstIndex(where: { $0.id == id }), seasonFolders[index].isExpanded != expanded
+        else { return }
         seasonFolders[index].isExpanded = expanded
+        if !expanded { focusedQueueRow = visibleQueueRow(focusedQueueRow) }
         HistoryStore.saveSeasons(seasonFolders)
     }
 
@@ -926,12 +934,11 @@ final class StreamCoordinator {
     func removeSeason(_ id: String) {
         guard !libraryNeedsRecovery else { return }
         let previousItems = queueItems
-        let previousFocus = focusedQueueItemID
         queueItems.removeAll { $0.seasonID == id }
-        if !queueItems.contains(where: { $0.id == focusedQueueItemID }) { focusedQueueItemID = nil }
+        guard previousItems.count != queueItems.count else { return }
         HistoryStore.saveQueue(queueItems)
-        registerQueueUndo(before: previousItems, focus: previousFocus, actionName: "Quitar de la playlist")
-        if focusedQueueSeasonID == id { focusedQueueSeasonID = nil }
+        registerQueueUndo(before: previousItems, actionName: "Quitar de la playlist")
+        focusedQueueRow = visibleQueueRow(focusedQueueRow)
     }
 
     func ungroupSeason(_ id: String) {
@@ -958,8 +965,7 @@ final class StreamCoordinator {
         if grouped {
             if let focus = focusedQueueItemID, members.contains(focus) { focusQueueSeason(id) }
         } else if focusedQueueSeasonID == id {
-            focusedQueueSeasonID = nil
-            focusedQueueItemID = queueItems.first { members.contains($0.id) }?.id
+            focusedQueueRow = queueItems.first { members.contains($0.id) }.map { .item($0.id) }
         }
         HistoryStore.saveQueue(queueItems)
     }
@@ -1524,29 +1530,13 @@ final class StreamCoordinator {
     }
 
     func removeQueueItem(_ item: QueueMediaItem) {
-        guard !libraryNeedsRecovery else { return }
-        guard let removedIndex = queueItems.firstIndex(where: { $0.id == item.id }) else { return }
+        guard !libraryNeedsRecovery, queueItems.contains(where: { $0.id == item.id }) else { return }
         let previousItems = queueItems
-        let previousFocus = focusedQueueItemID
-        queueItems.removeAll(where: { $0.id == item.id })
+        let next = focusedQueueItemID == item.id ? focusedQueueOrder?.neighbourAfterRemoval : focusedQueueRow
+        queueItems.removeAll { $0.id == item.id }
         HistoryStore.saveQueue(queueItems)
-        registerQueueUndo(before: previousItems, focus: previousFocus, actionName: "Quitar de la playlist")
-        if focusedQueueItemID == item.id {
-            let replacementIndex = min(removedIndex, max(queueItems.count - 1, 0))
-            guard queueItems.indices.contains(replacementIndex) else {
-                clearQueueFocus()
-                return
-            }
-            let replacement = queueItems[replacementIndex]
-            if let season = replacement.seasonID, seasonFolders.contains(where: { $0.id == season && !$0.isExpanded }) {
-                focusQueueSeason(season)
-            } else {
-                focusQueueItem(replacement)
-            }
-        }
-        if let focusedQueueSeasonID, !queueItems.contains(where: { $0.seasonID == focusedQueueSeasonID }) {
-            self.focusedQueueSeasonID = nil
-        }
+        registerQueueUndo(before: previousItems, actionName: "Quitar de la playlist")
+        focusedQueueRow = visibleQueueRow(next)
     }
 
     func setLibraryUndoManager(_ manager: UndoManager?) {
@@ -1555,32 +1545,25 @@ final class StreamCoordinator {
         libraryUndoManager = manager
     }
 
-    private func registerQueueUndo(before items: [QueueMediaItem], focus: String?, actionName: String) {
+    private func registerQueueUndo(before items: [QueueMediaItem], actionName: String) {
         guard let edit = LibraryListUndo(before: items, after: queueItems) else { return }
-        registerQueueUndo(edit, focus: focus, seasonFocus: focusedQueueSeasonID, actionName: actionName)
+        registerQueueUndo(edit, focus: focusedQueueRow, actionName: actionName)
     }
 
     private func registerQueueUndo(
-        _ edit: LibraryListUndo<QueueMediaItem>, focus: String?, seasonFocus: String?, actionName: String
+        _ edit: LibraryListUndo<QueueMediaItem>, focus: QueueOrdering.Row?, actionName: String
     ) {
         libraryUndoManager?.registerUndo(withTarget: self) { coordinator in
             MainActor.assumeIsolated {
-                coordinator.applyQueueUndo(edit, focus: focus, seasonFocus: seasonFocus, actionName: actionName)
+                coordinator.registerQueueUndo(
+                    edit.inverse(in: coordinator.queueItems), focus: coordinator.focusedQueueRow, actionName: actionName
+                )
+                coordinator.queueItems = edit.applying(to: coordinator.queueItems)
+                coordinator.focusedQueueRow = coordinator.visibleQueueRow(focus)
+                HistoryStore.saveQueue(coordinator.queueItems)
             }
         }
         libraryUndoManager?.setActionName(L10n.text(actionName))
-    }
-
-    private func applyQueueUndo(
-        _ edit: LibraryListUndo<QueueMediaItem>, focus: String?, seasonFocus: String?, actionName: String
-    ) {
-        registerQueueUndo(
-            edit.inverse(in: queueItems), focus: focusedQueueItemID,
-            seasonFocus: focusedQueueSeasonID, actionName: actionName)
-        queueItems = edit.applying(to: queueItems)
-        focusedQueueItemID = focus.flatMap { id in queueItems.contains { $0.id == id } ? id : nil }
-        focusedQueueSeasonID = seasonFocus.flatMap { id in queueItems.contains { $0.seasonID == id } ? id : nil }
-        HistoryStore.saveQueue(queueItems)
     }
 
     private func registerRecentUndo(before items: [RecentMediaItem], focus: String?, actionName: String) {
@@ -1604,10 +1587,28 @@ final class StreamCoordinator {
         HistoryStore.saveRecent(recentItems)
     }
 
+    // Folding a season isn't an undoable edit. Restore focus to the visible
+    // parent if an episode was folded away since the edit.
+    private func visibleQueueRow(_ row: QueueOrdering.Row?) -> QueueOrdering.Row? {
+        switch row {
+        case .item(let id):
+            guard let item = queueItems.first(where: { $0.id == id }) else { return nil }
+            if let seasonID = item.seasonID, seasonFolders.contains(where: { $0.id == seasonID && !$0.isExpanded }) {
+                return .season(seasonID)
+            }
+            return row
+        case .season(let id):
+            guard seasonFolders.contains(where: { $0.id == id }), queueItems.contains(where: { $0.seasonID == id })
+            else { return nil }
+            return row
+        case nil:
+            return nil
+        }
+    }
+
     func focusQueueItem(_ item: QueueMediaItem) {
-        guard queueItems.contains(where: { $0.id == item.id }) else { return }
-        focusedQueueItemID = item.id
-        focusedQueueSeasonID = nil
+        guard let row = visibleQueueRow(.item(item.id)) else { return }
+        focusedQueueRow = row
     }
 
     @discardableResult
@@ -1629,23 +1630,17 @@ final class StreamCoordinator {
     }
 
     func focusQueueSeason(_ id: String) {
-        guard seasonFolders.contains(where: { $0.id == id }), queueItems.contains(where: { $0.seasonID == id }) else {
-            return
-        }
-        focusedQueueItemID = nil
-        focusedQueueSeasonID = id
+        guard let row = visibleQueueRow(.season(id)) else { return }
+        focusedQueueRow = row
     }
 
     func clearQueueFocus() {
-        focusedQueueItemID = nil
-        focusedQueueSeasonID = nil
+        focusedQueueRow = nil
     }
 
     private var focusedQueueOrder: QueueOrdering? {
-        guard !libraryNeedsRecovery else { return nil }
-        if let focusedQueueSeasonID { return QueueOrdering(queueItems, row: .season(focusedQueueSeasonID)) }
-        guard let focusedQueueItemID else { return nil }
-        return QueueOrdering(queueItems, row: .item(focusedQueueItemID))
+        guard !libraryNeedsRecovery, let focusedQueueRow else { return nil }
+        return QueueOrdering(queueItems, row: focusedQueueRow)
     }
 
     var canMoveFocusedQueueItemUp: Bool { focusedQueueOrder?.canMoveUp == true }
@@ -1667,7 +1662,7 @@ final class StreamCoordinator {
         let previousItems = queueItems
         queueItems = reordered
         HistoryStore.saveQueue(queueItems)
-        registerQueueUndo(before: previousItems, focus: focusedQueueItemID, actionName: "Ordenar la playlist")
+        registerQueueUndo(before: previousItems, actionName: "Ordenar la playlist")
         return true
     }
 
@@ -1675,12 +1670,10 @@ final class StreamCoordinator {
         guard !libraryNeedsRecovery else { return }
         playlistAudioConsent.reset()
         let previousItems = queueItems
-        let previousFocus = focusedQueueItemID
         queueItems.removeAll()
-        focusedQueueItemID = nil
         HistoryStore.saveQueue(queueItems)
-        registerQueueUndo(before: previousItems, focus: previousFocus, actionName: "Vaciar la playlist")
-        focusedQueueSeasonID = nil
+        registerQueueUndo(before: previousItems, actionName: "Vaciar la playlist")
+        clearQueueFocus()
     }
 
     func removeRecent(_ item: RecentMediaItem) {
@@ -1769,7 +1762,7 @@ final class StreamCoordinator {
         if oldURL.path != newURL.path { libraryUndoManager?.removeAllActions(withTarget: self) }
         recentItems = relocated.recent
         queueItems = relocated.queue
-        if focusedQueueItemID == oldURL.path { focusedQueueItemID = newURL.path }
+        if focusedQueueItemID == oldURL.path { focusedQueueRow = .item(newURL.path) }
         if focusedRecentItemID == oldURL.path { focusedRecentItemID = newURL.path }
         unavailableLibraryPaths.remove(oldURL.path)
         unavailableLibraryPaths.remove(newURL.path)

@@ -305,6 +305,10 @@ struct TrackMetadataSmokeTest {
         let wholeSeason = QueueOrdering(queue, row: .season("/single"))
         guard onlyEpisode?.canMoveDown == false, onlyEpisode?.canMoveUp == false,
             onlyEpisode?.moving(before: nil) == nil,
+            onlyEpisode?.neighbourAfterRemoval == .item(queue[3].id),
+            QueueOrdering([queue[1]], row: .item(queue[1].id))?.neighbourAfterRemoval == nil,
+            QueueOrdering(queue, row: .item(queue[3].id))?.neighbourAfterRemoval == .season("/single"),
+            QueueOrdering(titles, row: .item(titles[0].id))?.neighbourAfterRemoval == .item(titles[1].id),
             wholeSeason?.moving(before: nil) == [queue[0], queue[2], queue[3], queue[4], queue[1]],
             wholeSeason?.moving(before: "/missing") == nil,
             wholeSeason?.moving(by: 1) == wholeSeason?.moving(before: nil)
@@ -313,6 +317,7 @@ struct TrackMetadataSmokeTest {
         // Every insertion boundary, including the two that leave the source in place.
         for (from, slot) in slots.enumerated() {
             guard let order = QueueOrdering(queue, row: .item(queue[slot].id)),
+                order.neighbourAfterRemoval == .item(queue[slots[from == 2 ? 1 : from + 1]].id),
                 order.moving(before: queue[1].id) == nil, order.moving(before: queue[3].id) == nil
             else { throw NSError(domain: "TrackMetadataSmokeTest.CrossSeason", code: 14) }
             for boundary in 0...slots.count {

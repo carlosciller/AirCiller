@@ -510,6 +510,18 @@ struct QueueOrdering {
     var canMoveUp: Bool { source > 0 }
     var canMoveDown: Bool { source + 1 < slots.count }
 
+    /// Delete follows visible siblings, not the flat playback sequence. Removing
+    /// the only episode also removes its parent from the outline.
+    var neighbourAfterRemoval: Row? {
+        guard canMoveDown || canMoveUp else {
+            guard isEpisode, let id = items[slots[source]].seasonID else { return nil }
+            return QueueOrdering(items, row: .season(id))?.neighbourAfterRemoval
+        }
+        let next = items[slots[canMoveDown ? source + 1 : source - 1]]
+        if !isEpisode, let id = next.seasonID { return .season(id) }
+        return .item(next.id)
+    }
+
     func moving(by offset: Int) -> [QueueMediaItem]? {
         let shift = min(max(offset, -source), slots.count - 1 - source)
         return inserting(at: source + shift + (shift > 0 ? 1 : 0))
