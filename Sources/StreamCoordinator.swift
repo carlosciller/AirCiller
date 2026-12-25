@@ -1529,12 +1529,21 @@ final class StreamCoordinator {
         let previousItems = queueItems
         let previousFocus = focusedQueueItemID
         queueItems.removeAll(where: { $0.id == item.id })
-        if focusedQueueItemID == item.id {
-            let replacementIndex = min(removedIndex, max(queueItems.count - 1, 0))
-            focusedQueueItemID = queueItems.indices.contains(replacementIndex) ? queueItems[replacementIndex].id : nil
-        }
         HistoryStore.saveQueue(queueItems)
         registerQueueUndo(before: previousItems, focus: previousFocus, actionName: "Quitar de la playlist")
+        if focusedQueueItemID == item.id {
+            let replacementIndex = min(removedIndex, max(queueItems.count - 1, 0))
+            guard queueItems.indices.contains(replacementIndex) else {
+                clearQueueFocus()
+                return
+            }
+            let replacement = queueItems[replacementIndex]
+            if let season = replacement.seasonID, seasonFolders.contains(where: { $0.id == season && !$0.isExpanded }) {
+                focusQueueSeason(season)
+            } else {
+                focusQueueItem(replacement)
+            }
+        }
         if let focusedQueueSeasonID, !queueItems.contains(where: { $0.seasonID == focusedQueueSeasonID }) {
             self.focusedQueueSeasonID = nil
         }
@@ -1632,113 +1641,34 @@ final class StreamCoordinator {
         focusedQueueSeasonID = nil
     }
 
-    private var focusedSeasonRoot: (index: Int, items: [QueueMediaItem])? {
-        guard let focusedQueueSeasonID else { return nil }
-        var seen = Set<String>()
-        let roots = queueItems.filter { item in
-            guard let season = item.seasonID else { return true }
-            return seen.insert(season).inserted
-        }
-        guard let index = roots.firstIndex(where: { $0.seasonID == focusedQueueSeasonID }) else { return nil }
-        return (index, roots)
+    private var focusedQueueOrder: QueueOrdering? {
+        guard !libraryNeedsRecovery else { return nil }
+        if let focusedQueueSeasonID { return QueueOrdering(queueItems, row: .season(focusedQueueSeasonID)) }
+        guard let focusedQueueItemID else { return nil }
+        return QueueOrdering(queueItems, row: .item(focusedQueueItemID))
     }
 
-    var canMoveFocusedQueueItemUp: Bool {
-        if let root = focusedSeasonRoot { return root.index > 0 }
-        guard let focusedQueueItemID,
-            let index = queueItems.firstIndex(where: { $0.id == focusedQueueItemID })
-        else {
-            return false
-        }
-        if let season = queueItems[index].seasonID {
-            return queueItems.first(where: { $0.seasonID == season })?.id != focusedQueueItemID
-        }
-        return index > queueItems.startIndex
-    }
-
-    var canMoveFocusedQueueItemDown: Bool {
-        if let root = focusedSeasonRoot { return root.index + 1 < root.items.count }
-        guard let focusedQueueItemID,
-            let index = queueItems.firstIndex(where: { $0.id == focusedQueueItemID })
-        else {
-            return false
-        }
-        if let season = queueItems[index].seasonID {
-            return queueItems.last(where: { $0.seasonID == season })?.id != focusedQueueItemID
-        }
-        return index < queueItems.index(before: queueItems.endIndex)
-    }
+    var canMoveFocusedQueueItemUp: Bool { focusedQueueOrder?.canMoveUp == true }
+    var canMoveFocusedQueueItemDown: Bool { focusedQueueOrder?.canMoveDown == true }
 
     @discardableResult
     func moveFocusedQueueItem(by offset: Int) -> Bool {
+        applyQueueOrder(focusedQueueOrder?.moving(by: offset))
+    }
+
+    @discardableResult
+    func moveQueueRow(_ row: QueueOrdering.Row, before destinationID: String?) -> Bool {
         guard !libraryNeedsRecovery else { return false }
-        if let root = focusedSeasonRoot, let season = focusedQueueSeasonID {
-            guard offset != 0 else { return false }
-            let destination = min(max(root.index + offset, 0), root.items.count - 1)
-            guard destination != root.index else { return false }
-            let beforeIndex = offset > 0 ? destination + 1 : destination
-            let before = beforeIndex < root.items.count ? root.items[beforeIndex].id : nil
-            moveQueueItems(ids: queueItems.filter { $0.seasonID == season }.map(\.id), before: before)
-            return true
-        }
-        guard let focusedQueueItemID,
-            let reordered = QueueOrdering.movingItem(queueItems, id: focusedQueueItemID, by: offset)
-        else {
-            return false
-        }
-        if let item = queueItems.first(where: { $0.id == focusedQueueItemID }), let group = item.seasonID {
-            let siblings = queueItems.filter { $0.seasonID == group }
-            guard let moved = QueueOrdering.movingItem(siblings, id: item.id, by: offset) else { return false }
-            let previousItems = queueItems
-            var iterator = moved.makeIterator()
-            for index in queueItems.indices where queueItems[index].seasonID == group {
-                if let next = iterator.next() { queueItems[index] = next }
-            }
-            HistoryStore.saveQueue(queueItems)
-            registerQueueUndo(before: previousItems, focus: focusedQueueItemID, actionName: "Ordenar la playlist")
-            return true
-        }
-        if queueItems.contains(where: { $0.seasonID != nil }) {
-            var seen = Set<String>()
-            let roots = queueItems.filter { item in
-                guard let group = item.seasonID else { return true }
-                return seen.insert(group).inserted
-            }
-            guard let index = roots.firstIndex(where: { $0.id == focusedQueueItemID }) else { return false }
-            let destination = min(max(index + offset, 0), roots.count - 1)
-            guard destination != index else { return false }
-            let beforeIndex = offset > 0 ? destination + 1 : destination
-            let before = beforeIndex < roots.count ? roots[beforeIndex].id : nil
-            moveQueueItems(ids: [focusedQueueItemID], before: before)
-            return true
-        }
+        return applyQueueOrder(QueueOrdering(queueItems, row: row)?.moving(before: destinationID))
+    }
+
+    private func applyQueueOrder(_ reordered: [QueueMediaItem]?) -> Bool {
+        guard let reordered, reordered != queueItems else { return false }
         let previousItems = queueItems
         queueItems = reordered
         HistoryStore.saveQueue(queueItems)
         registerQueueUndo(before: previousItems, focus: focusedQueueItemID, actionName: "Ordenar la playlist")
         return true
-    }
-
-    func moveQueueItems(fromOffsets: IndexSet, toOffset: Int) {
-        guard !libraryNeedsRecovery else { return }
-        let previousItems = queueItems
-        queueItems = QueueOrdering.moving(queueItems, fromOffsets: fromOffsets, toOffset: toOffset)
-        queueItems = QueueOrdering.appending(queueItems, to: [])
-        HistoryStore.saveQueue(queueItems)
-        registerQueueUndo(before: previousItems, focus: focusedQueueItemID, actionName: "Ordenar la playlist")
-    }
-
-    func moveQueueItems(ids: [String], before destinationID: String?) {
-        guard !libraryNeedsRecovery else { return }
-        let offsets = IndexSet(
-            ids.compactMap { id in
-                queueItems.firstIndex(where: { $0.id == id })
-            })
-        let destination =
-            destinationID.flatMap { id in
-                queueItems.firstIndex(where: { $0.id == id })
-            } ?? queueItems.endIndex
-        moveQueueItems(fromOffsets: offsets, toOffset: destination)
     }
 
     func clearQueue() {

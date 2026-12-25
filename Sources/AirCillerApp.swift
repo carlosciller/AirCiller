@@ -457,37 +457,9 @@ struct LibrarySidebar: View {
             } else {
                 List(selection: $selectedRecentID) {
                     ForEach(coordinator.recentItems) { item in
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(alignment: .top) {
-                                Text(item.title.softWrappedFilename)
-                                    .font(.callout.weight(.medium))
-                                    .lineLimit(2)
-                                    .truncationMode(.tail)
-                                    .frame(minHeight: 34, alignment: .topLeading)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                if coordinator.unavailableLibraryPaths.contains(item.path) {
-                                    Image(systemName: "exclamationmark.triangle")
-                                        .foregroundStyle(.secondary)
-                                        .help(L10n.text("Archivo no disponible"))
-                                        .accessibilityLabel(L10n.text("Archivo no disponible"))
-                                }
-                            }
-                            if item.duration > 0 {
-                                ProgressView(value: item.progress)
-                                Text(
-                                    item.lastPosition > 0
-                                        ? L10n.format(
-                                            "Continuar en %@",
-                                            TimeFormatting.duration(item.lastPosition))
-                                        : TimeFormatting.duration(item.duration)
-                                )
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.vertical, 6)
-                        .tag(item.id)
-                        .help(item.title)
+                        recentRow(item)
+                            .tag(item.id)
+                            .help(item.url.lastPathComponent)
                     }
                 }
                 .listStyle(.sidebar)
@@ -514,6 +486,38 @@ struct LibrarySidebar: View {
             }
         }
         .frame(maxHeight: .infinity)
+    }
+
+    private func recentRow(_ item: RecentMediaItem) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(item.title.softWrappedFilename)
+                .font(.body)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Group {
+                if coordinator.unavailableLibraryPaths.contains(item.path) {
+                    Label("Archivo no disponible", systemImage: "exclamationmark.triangle")
+                } else if coordinator.isStreaming && coordinator.selectedURL?.path == item.path {
+                    Label(
+                        L10n.text(coordinator.isPlaying ? "En reproducción" : "En pausa"),
+                        systemImage: coordinator.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
+                } else if item.progress > 0 && item.progress < 1 {
+                    HStack(spacing: 8) {
+                        Text(L10n.format("Continuar en %@", TimeFormatting.duration(item.lastPosition)))
+                            .layoutPriority(1)
+                        ProgressView(value: item.progress)
+                            .controlSize(.small)
+                            .frame(maxWidth: 48)
+                    }
+                } else if item.duration > 0 {
+                    Text(TimeFormatting.duration(item.duration))
+                }
+            }
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 5)
+        .frame(minHeight: 44, alignment: .leading)
     }
 
     private var playlistView: some View {

@@ -277,18 +277,57 @@ struct TrackMetadataSmokeTest {
             throw NSError(domain: "TrackMetadataSmokeTest.QueueOrderingUpward", code: 9)
         }
 
-        guard let movedUp = QueueOrdering.movingItem(longerQueue, id: "/D.mkv", by: -1),
+        func move(_ id: String, by offset: Int) -> [QueueMediaItem]? {
+            QueueOrdering(longerQueue, row: .item(id))?.moving(by: offset)
+        }
+        guard let movedUp = move("/D.mkv", by: -1),
             movedUp.map(\.title) == ["A", "B", "D", "C", "E"],
-            let movedDown = QueueOrdering.movingItem(longerQueue, id: "/B.mkv", by: 1),
+            let movedDown = move("/B.mkv", by: 1),
             movedDown.map(\.title) == ["A", "C", "B", "D", "E"],
-            QueueOrdering.movingItem(longerQueue, id: "/A.mkv", by: -1) == nil,
-            QueueOrdering.movingItem(longerQueue, id: "/E.mkv", by: 1) == nil,
-            QueueOrdering.movingItem(longerQueue, id: "/missing.mkv", by: 1) == nil,
-            QueueOrdering.movingItem(longerQueue, id: "/C.mkv", by: 0) == nil
+            move("/A.mkv", by: -1) == nil,
+            move("/E.mkv", by: 1) == nil,
+            move("/missing.mkv", by: 1) == nil,
+            move("/C.mkv", by: 0) == nil
         else {
             throw NSError(domain: "TrackMetadataSmokeTest.KeyboardQueueOrdering", code: 12)
         }
 
+        try checkSeasonOrder(longerQueue)
         print("Track preferences, scope 4K, Dolby Vision profile, drag ordering, and keyboard ordering: OK")
+    }
+
+    private static func checkSeasonOrder(_ titles: [QueueMediaItem]) throws {
+        var queue = titles
+        let slots = [0, 2, 4]
+        for i in slots { queue[i].seasonID = "/series" }
+        queue[1].seasonID = "/single"
+        let onlyEpisode = QueueOrdering(queue, row: .item(queue[1].id))
+        let wholeSeason = QueueOrdering(queue, row: .season("/single"))
+        guard onlyEpisode?.canMoveDown == false, onlyEpisode?.canMoveUp == false,
+            onlyEpisode?.moving(before: nil) == nil,
+            wholeSeason?.moving(before: nil) == [queue[0], queue[2], queue[3], queue[4], queue[1]],
+            wholeSeason?.moving(before: "/missing") == nil,
+            wholeSeason?.moving(by: 1) == wholeSeason?.moving(before: nil)
+        else { throw NSError(domain: "TrackMetadataSmokeTest.SingleEpisode", code: 13) }
+
+        // Every insertion boundary, including the two that leave the source in place.
+        for (from, slot) in slots.enumerated() {
+            guard let order = QueueOrdering(queue, row: .item(queue[slot].id)),
+                order.moving(before: queue[1].id) == nil, order.moving(before: queue[3].id) == nil
+            else { throw NSError(domain: "TrackMetadataSmokeTest.CrossSeason", code: 14) }
+            for boundary in 0...slots.count {
+                var siblings = slots.map { queue[$0] }
+                let target = boundary > from ? boundary - 1 : boundary
+                let moving = siblings.remove(at: from)
+                siblings.insert(moving, at: target)
+                var expected = queue
+                for (index, item) in zip(slots, siblings) { expected[index] = item }
+                let before = boundary == slots.count ? nil : queue[slots[boundary]].id
+                let result = expected == queue ? nil : expected
+                guard order.moving(before: before) == result, order.moving(by: target - from) == result else {
+                    throw NSError(domain: "TrackMetadataSmokeTest.EpisodeSlot", code: 15)
+                }
+            }
+        }
     }
 }

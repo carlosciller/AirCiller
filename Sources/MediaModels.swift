@@ -471,7 +471,74 @@ enum EpisodePresentation {
     }
 }
 
-enum QueueOrdering {
+struct QueueOrdering {
+    enum Row: Equatable {
+        case item(String)
+        case season(String)
+    }
+
+    private let items: [QueueMediaItem]
+    private let slots: [Int]
+    private let source: Int
+    private let isEpisode: Bool
+
+    /// The outline and the persisted sequence can differ. Move an episode
+    /// between its siblings' existing slots, not through the whole Playlist.
+    init?(_ items: [QueueMediaItem], row: Row) {
+        let selected: Int?
+        switch row {
+        case .item(let id): selected = items.firstIndex { $0.id == id }
+        case .season(let id): selected = items.firstIndex { $0.seasonID == id }
+        }
+        guard let selected else { return nil }
+        self.items = items
+        if case .item = row, let season = items[selected].seasonID {
+            isEpisode = true
+            slots = items.indices.filter { items[$0].seasonID == season }
+        } else {
+            isEpisode = false
+            var seen = Set<String>()
+            slots = items.indices.filter { index in
+                guard let season = items[index].seasonID else { return true }
+                return seen.insert(season).inserted
+            }
+        }
+        guard let position = slots.firstIndex(of: selected) else { return nil }
+        source = position
+    }
+
+    var canMoveUp: Bool { source > 0 }
+    var canMoveDown: Bool { source + 1 < slots.count }
+
+    func moving(by offset: Int) -> [QueueMediaItem]? {
+        let shift = min(max(offset, -source), slots.count - 1 - source)
+        return inserting(at: source + shift + (shift > 0 ? 1 : 0))
+    }
+
+    func moving(before destination: String?) -> [QueueMediaItem]? {
+        guard let destination else { return inserting(at: slots.count) }
+        guard let index = slots.firstIndex(where: { items[$0].id == destination }) else { return nil }
+        return inserting(at: index)
+    }
+
+    private func inserting(at index: Int) -> [QueueMediaItem]? {
+        guard index != source, index != source + 1 else { return nil }
+        if isEpisode {
+            let reordered = Self.moving(slots.map { items[$0] }, fromOffsets: [source], toOffset: index)
+            var result = items
+            for (slot, item) in zip(slots, reordered) { result[slot] = item }
+            return result
+        }
+        let offsets: IndexSet
+        if let season = items[slots[source]].seasonID {
+            offsets = IndexSet(items.indices.filter { items[$0].seasonID == season })
+        } else {
+            offsets = IndexSet(integer: slots[source])
+        }
+        let destination = index < slots.count ? slots[index] : items.endIndex
+        return Self.moving(items, fromOffsets: offsets, toOffset: destination)
+    }
+
     /// Only the incoming items can move. An old playlist can have interleaved
     /// seasons. New episodes join their last sibling without moving old rows.
     static func appending(_ items: [QueueMediaItem], to existing: [QueueMediaItem]) -> [QueueMediaItem] {
@@ -507,37 +574,17 @@ enum QueueOrdering {
         fromOffsets: IndexSet,
         toOffset: Int
     ) -> [QueueMediaItem] {
-        let validOffsets = fromOffsets.filter(items.indices.contains).sorted()
-        guard !validOffsets.isEmpty else { return items }
-
-        var reordered = items
-        let moving = validOffsets.map { items[$0] }
-        let removedBeforeDestination = validOffsets.filter { $0 < toOffset }.count
-        for index in validOffsets.reversed() {
-            reordered.remove(at: index)
+        // Move a whole season in one pass instead of shifting the tail for every episode.
+        let destination = min(max(0, toOffset), items.count)
+        let moving = fromOffsets.compactMap { items.indices.contains($0) ? items[$0] : nil }
+        guard !moving.isEmpty else { return items }
+        var reordered: [QueueMediaItem] = []
+        reordered.reserveCapacity(items.count)
+        for index in items.indices {
+            if index == destination { reordered.append(contentsOf: moving) }
+            if !fromOffsets.contains(index) { reordered.append(items[index]) }
         }
-        let destination = min(max(0, toOffset - removedBeforeDestination), reordered.count)
-        reordered.insert(contentsOf: moving, at: destination)
-        return reordered
-    }
-
-    static func movingItem(
-        _ items: [QueueMediaItem],
-        id: String,
-        by offset: Int
-    ) -> [QueueMediaItem]? {
-        guard offset != 0,
-            let previousIndex = items.firstIndex(where: { $0.id == id })
-        else {
-            return nil
-        }
-
-        let currentIndex = min(max(previousIndex + offset, items.startIndex), items.index(before: items.endIndex))
-        guard currentIndex != previousIndex else { return nil }
-
-        var reordered = items
-        let item = reordered.remove(at: previousIndex)
-        reordered.insert(item, at: currentIndex)
+        if destination == items.endIndex { reordered.append(contentsOf: moving) }
         return reordered
     }
 }

@@ -1,5 +1,29 @@
 # Library admission and season folders
 
+## Playlist and Recents in 0.20.1
+
+Collapse a season while an episode is playing. The folder shows its title
+and a speaker or pause symbol. Expand the season to see the status on the
+episode instead. Selection is independent: you can browse other titles
+without changing what's playing.
+
+An unplayed title shows its length when known. Hover over the title for
+the original filename. Recents only shows a progress bar for a partially
+played item. The active item shows its playback state instead.
+
+Drag an episode or use **Move Up** and **Move Down** (⌥⌘↑ and ⌥⌘↓).
+Only episodes in that season exchange places. For example, if an older
+playlist plays episode 1, a movie and episode 2, moving episode 2 up keeps
+the movie in the middle. To move a season, drag its folder, even when it
+contains just one episode. Undo and Redo preserve the saved playback positions.
+Moving a visible selection past the edge of the list scrolls it into view.
+If removing a film would place the selection inside a collapsed season,
+the folder is selected instead. Undo restores the film and its selection.
+
+Saving progress no longer reloads the whole outline while the active row
+shows Now Playing or Paused. After Stop, an unfinished episode shows its
+saved time again.
+
 ## Adding movies and episodes in 0.20.0
 
 Add files or folders with **Add to Playlist**. **Open** also selects the
