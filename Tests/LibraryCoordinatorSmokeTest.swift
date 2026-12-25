@@ -645,6 +645,30 @@ struct LibraryCoordinatorSmokeTest {
                 && menu?.items.first { $0.title == L10n.text("Mover abajo") }?.isEnabled == false,
             "the last visible root cannot move down past a hidden sibling")
 
+        let counter = QueueWriteProbe()
+        NotificationCenter.default.addObserver(
+            counter, selector: #selector(QueueWriteProbe.changed), name: UserDefaults.didChangeNotification,
+            object: UserDefaults.standard)
+        defer { NotificationCenter.default.removeObserver(counter) }
+        guard
+            let mark = adapter.menu(outline.row(forItem: group))?.items.first(where: {
+                $0.title == L10n.text("Marcar como visto")
+            }), let selector = mark.action, mark.isEnabled
+        else { throw Failure(message: "missing group menu action") }
+        action(manager) { _ = NSApp.sendAction(selector, to: mark.target, from: mark) }
+        try require(
+            counter.writes == 1 && demo.queueItems[1] == movie
+                && demo.queueItems.filter { $0.seasonID == season }.allSatisfy { $0.watched == true }
+                && manager.undoActionName == mark.title,
+            "a native group action saves one edit, scoped to its episodes")
+        // An explicitly opened, empty Undo group consumes one Undo on macOS.
+        // No change needs a group: registering anything here would itself fail.
+        demo.setWatched(episodes, watched: true)
+        try require(
+            counter.writes == 1 && manager.undoActionName == mark.title,
+            "an unchanged group does not write or register another edit")
+        demo.focusQueueItem(movie)
+
         // No suspension before Stop: the real player and file probe never run.
         let recent = HistoryStore.loadRecent()
         defer { HistoryStore.saveRecent(recent) }
@@ -657,6 +681,19 @@ struct LibraryCoordinatorSmokeTest {
         adapter.refresh(outline)
         let keptRows = outline.reloads == reloads && demo.focusedQueueItemID == movie.id
         let savedPosition = HistoryStore.loadQueue()[0].lastPosition
+        let advanced = demo.queueItems
+        let writes = counter.writes
+        manager.undo()
+        try require(demo.queueItems.map(\.watched) == original.map(\.watched), "Undo restores mixed and unset flags")
+        try require(demo.queueItems[0].lastPosition == 61, "Undo preserves newer progress")
+        try require(HistoryStore.loadQueue() == demo.queueItems, "Undo persists current progress with restored flags")
+        try require(counter.writes == writes + 1, "Undo writes the season edit once")
+        manager.redo()
+        try require(
+            HistoryStore.loadQueue() == advanced && counter.writes == writes + 2,
+            "one Redo reapplies all flags and keeps the new progress")
+        manager.undo()
+        adapter.refresh(outline)
         func detail(_ node: Any) -> String? {
             let cell = adapter.outlineView(outline, viewFor: nil, item: node)
             let stack = cell?.subviews.compactMap { $0 as? NSStackView }.first
@@ -1373,6 +1410,18 @@ struct LibraryCoordinatorSmokeTest {
     }
 
     private struct Failure: Error { let message: String }
+}
+
+@MainActor
+private final class QueueWriteProbe: NSObject {
+    private var last = UserDefaults.standard.data(forKey: HistoryStore.queueKey)
+    private(set) var writes = 0
+    @objc func changed(_: Notification) {
+        let data = UserDefaults.standard.data(forKey: HistoryStore.queueKey)
+        guard data != last else { return }
+        last = data
+        writes += 1
+    }
 }
 
 @MainActor

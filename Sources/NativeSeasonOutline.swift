@@ -381,7 +381,8 @@ struct NativeSeasonOutline: NSViewRepresentable {
         @objc private func markGroupWatched() { markGroup(true) }
         @objc private func markGroupPending() { markGroup(false) }
         private func markGroup(_ watched: Bool) {
-            for movie in contextual?.children.compactMap(\.movie) ?? [] { owner.setWatched(movie, watched: watched) }
+            guard let group = contextual else { return }
+            owner.setWatched(group.children.compactMap(\.movie), watched: watched)
         }
         @objc private func ungroup() {
             if let id = contextual?.group?.id { owner.ungroupSeason(id) }

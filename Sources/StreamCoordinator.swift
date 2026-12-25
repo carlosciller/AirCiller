@@ -908,27 +908,33 @@ final class StreamCoordinator {
     }
 
     func setWatched(_ item: QueueMediaItem, watched: Bool) {
-        guard !libraryNeedsRecovery else { return }
-        guard let index = queueItems.firstIndex(where: { $0.id == item.id }) else { return }
-        guard queueItems[index].watched != watched else { return }
-        registerWatchedUndo(
-            id: item.id, previous: queueItems[index].watched,
-            actionName: watched ? "Marcar como visto" : "Marcar como pendiente")
-        queueItems[index].watched = watched
-        HistoryStore.saveQueue(queueItems)
+        setWatched([item], watched: watched)
     }
 
-    private func registerWatchedUndo(id: String, previous: Bool?, actionName: String) {
-        libraryUndoManager?.registerUndo(withTarget: self) { coordinator in
-            MainActor.assumeIsolated {
-                guard let index = coordinator.queueItems.firstIndex(where: { $0.id == id }) else { return }
-                coordinator.registerWatchedUndo(
-                    id: id, previous: coordinator.queueItems[index].watched, actionName: actionName)
-                coordinator.queueItems[index].watched = previous
-                HistoryStore.saveQueue(coordinator.queueItems)
-            }
+    func setWatched(_ items: [QueueMediaItem], watched: Bool) {
+        let changes = Dictionary(items.map { ($0.id, Optional(watched)) }, uniquingKeysWith: { first, _ in first })
+        applyWatchStates(changes, actionName: watched ? "Marcar como visto" : "Marcar como pendiente")
+    }
+
+    // Undo only the edited flags. Playback can save newer positions before Undo.
+    private func applyWatchStates(_ changes: [String: Bool?], actionName: String) {
+        guard !libraryNeedsRecovery, !changes.isEmpty else { return }
+        var items = queueItems
+        var previous: [String: Bool?] = [:]
+        for index in items.indices {
+            let id = items[index].id
+            guard let value = changes[id], items[index].watched != value else { continue }
+            // An unset flag from an older library is distinct from an absent key.
+            previous.updateValue(items[index].watched, forKey: id)
+            items[index].watched = value
+        }
+        guard !previous.isEmpty else { return }
+        libraryUndoManager?.registerUndo(withTarget: self) { [previous] coordinator in
+            MainActor.assumeIsolated { coordinator.applyWatchStates(previous, actionName: actionName) }
         }
         libraryUndoManager?.setActionName(L10n.text(actionName))
+        queueItems = items
+        HistoryStore.saveQueue(items)
     }
 
     func removeSeason(_ id: String) {
