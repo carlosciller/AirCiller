@@ -807,6 +807,29 @@ struct LibraryCoordinatorSmokeTest {
             foldedTitle == episodes[0].displayTitle && foldedPause == foldedTitle
                 && expandedPause == L10n.text("En pausa") && groupAfterStop != foldedTitle,
             "a collapsed season identifies the active episode; expanding puts the status back on the episode")
+
+        let beforeSwitch = demo.queueItems
+        action(manager) { demo.removeQueueItem(movie) }
+        demo.libraryTab = .recent
+        let recentFocus = demo.focusedRecentItemID
+        manager.undo()
+        demo.focusQueueSeason(season)
+        try require(
+            demo.queueItems == beforeSwitch && demo.focusedRecentItemID == recentFocus
+                && demo.focusedQueueItemID == nil && demo.focusedQueueSeasonID == nil
+                && !demo.canMoveFocusedQueueItemUp && !demo.canMoveFocusedQueueItemDown
+                && !demo.moveFocusedQueueItem(by: -1) && !demo.moveQueueRow(.season(season), before: nil)
+                && HistoryStore.loadQueue() == beforeSwitch,
+            "Undo in Recents cannot arm a shortcut or accept a stale drop on the hidden playlist")
+        manager.redo()
+        manager.undo()
+        demo.libraryTab = .playlist
+        adapter.refresh(outline)
+        try require(
+            demo.queueItems == beforeSwitch && outline.selectedRow == -1 && !demo.canMoveFocusedQueueItemUp,
+            "returning to Playlist does not bring back a stale keyboard target")
+        demo.focusQueueItem(movie)
+        try require(demo.canMoveFocusedQueueItemUp, "a new visible selection re-enables keyboard ordering")
     }
 
     @MainActor

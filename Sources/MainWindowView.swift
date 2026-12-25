@@ -8,7 +8,6 @@ struct ContentView: View {
     @Bindable var coordinator: StreamCoordinator
     let appDelegate: AirCillerAppDelegate
     @Environment(\.undoManager) private var undoManager
-    @WindowState private var libraryTab: LibraryTab = .playlist
     @WindowState private var showingTracks = true
     @WindowState private var trackEditingID = UUID()
     @WindowState private var showingStreamInfo = false
@@ -19,12 +18,8 @@ struct ContentView: View {
 
     var body: some View {
         NavigationSplitView {
-            LibrarySidebar(
-                coordinator: coordinator,
-                selectedTab: $libraryTab,
-                selectedRecentID: $coordinator.focusedRecentItemID
-            )
-            .navigationSplitViewColumnWidth(min: 190, ideal: 225, max: 310)
+            LibrarySidebar(coordinator: coordinator)
+                .navigationSplitViewColumnWidth(min: 190, ideal: 225, max: 310)
         } detail: {
             mainContent
                 .background(.background)
@@ -549,14 +544,14 @@ struct ContentView: View {
 
     private var selectedLibraryURL: URL? {
         let selected =
-            libraryTab == .playlist
+            coordinator.libraryTab == .playlist
             ? coordinator.queueItems.first { $0.id == coordinator.focusedQueueItemID }?.url
             : coordinator.recentItems.first { $0.id == coordinator.focusedRecentItemID }?.url
         return selected == coordinator.selectedURL ? nil : selected
     }
 
     private var selectedSeason: SeasonFolder? {
-        guard libraryTab == .playlist, let id = coordinator.focusedQueueSeasonID else { return nil }
+        guard coordinator.libraryTab == .playlist, let id = coordinator.focusedQueueSeasonID else { return nil }
         return coordinator.seasonFolders.first { $0.id == id }
     }
 
@@ -619,7 +614,7 @@ struct ContentView: View {
 
     private func selectionButton(_ url: URL) -> some View {
         Button("Reproducir esta película") {
-            if libraryTab == .playlist,
+            if coordinator.libraryTab == .playlist,
                 let item = coordinator.queueItems.first(where: { $0.url == url })
             {
                 coordinator.playQueueItem(item)

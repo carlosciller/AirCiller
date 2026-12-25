@@ -391,22 +391,14 @@ struct PlaybackInformationRow: View {
     }
 }
 
-enum LibraryTab: String, CaseIterable, Identifiable {
-    case playlist = "Playlist"
-    case recent = "Recientes"
-    var id: String { rawValue }
-}
-
 struct LibrarySidebar: View {
-    var coordinator: StreamCoordinator
-    @Binding var selectedTab: LibraryTab
-    @Binding var selectedRecentID: String?
+    @Bindable var coordinator: StreamCoordinator
     @AirCillerState private var confirmingClearRecent = false
     @AirCillerState private var showingLibraryRecovery = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Picker("Tu biblioteca", selection: $selectedTab) {
+            Picker("Tu biblioteca", selection: $coordinator.libraryTab) {
                 ForEach(LibraryTab.allCases) { tab in
                     Text(L10n.text(tab.rawValue)).tag(tab)
                 }
@@ -426,7 +418,7 @@ struct LibrarySidebar: View {
                 .padding(.bottom, 8)
             }
             Group {
-                if selectedTab == .recent {
+                if coordinator.libraryTab == .recent {
                     recentList
                 } else {
                     playlistView
@@ -436,9 +428,6 @@ struct LibrarySidebar: View {
         }
         .sheet(isPresented: $showingLibraryRecovery) {
             LibraryRecoveryView(coordinator: coordinator)
-        }
-        .onChange(of: selectedTab) { _, tab in
-            if tab == .recent { coordinator.clearQueueFocus() }
         }
         .alert("¿Borrar el historial?", isPresented: $confirmingClearRecent) {
             Button("Cancelar", role: .cancel) {}
@@ -455,7 +444,7 @@ struct LibrarySidebar: View {
             if coordinator.recentItems.isEmpty {
                 LibraryEmptyView(symbol: "clock.arrow.circlepath", text: "Aquí aparecerán las películas que abras")
             } else {
-                List(selection: $selectedRecentID) {
+                List(selection: $coordinator.focusedRecentItemID) {
                     ForEach(coordinator.recentItems) { item in
                         recentRow(item)
                             .tag(item.id)

@@ -22,6 +22,12 @@ extension LibraryImportIssue {
     }
 }
 
+enum LibraryTab: String, CaseIterable, Identifiable {
+    case playlist = "Playlist"
+    case recent = "Recientes"
+    var id: String { rawValue }
+}
+
 @Observable
 @MainActor
 final class StreamCoordinator {
@@ -113,6 +119,13 @@ final class StreamCoordinator {
     @ObservationIgnored private var libraryImportTask: Task<Void, Never>?
     @ObservationIgnored private var libraryImportID: UUID?
     @ObservationIgnored private var pendingLibraryURLs: [URL] = []
+    // The sidebar and the app-wide Move commands must agree immediately,
+    // including when Undo restores items while Recents is visible.
+    var libraryTab: LibraryTab = .playlist {
+        didSet {
+            if libraryTab == .recent { clearQueueFocus() }
+        }
+    }
     private var focusedQueueRow: QueueOrdering.Row?
     var focusedQueueItemID: String? {
         guard case .item(let id) = focusedQueueRow else { return nil }
@@ -1620,6 +1633,7 @@ final class StreamCoordinator {
     // Folding a season isn't an undoable edit. Restore focus to the visible
     // parent if an episode was folded away since the edit.
     private func visibleQueueRow(_ row: QueueOrdering.Row?) -> QueueOrdering.Row? {
+        guard libraryTab == .playlist else { return nil }
         switch row {
         case .item(let id):
             guard let item = queueItems.first(where: { $0.id == id }) else { return nil }
@@ -1669,7 +1683,7 @@ final class StreamCoordinator {
     }
 
     private var focusedQueueOrder: QueueOrdering? {
-        guard !libraryNeedsRecovery, let focusedQueueRow else { return nil }
+        guard libraryTab == .playlist, !libraryNeedsRecovery, let focusedQueueRow else { return nil }
         return QueueOrdering(queueItems, row: focusedQueueRow)
     }
 
@@ -1683,7 +1697,7 @@ final class StreamCoordinator {
 
     @discardableResult
     func moveQueueRow(_ row: QueueOrdering.Row, before destinationID: String?) -> Bool {
-        guard !libraryNeedsRecovery else { return false }
+        guard libraryTab == .playlist, !libraryNeedsRecovery else { return false }
         return applyQueueOrder(QueueOrdering(queueItems, row: row)?.moving(before: destinationID))
     }
 
