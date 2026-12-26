@@ -103,6 +103,34 @@ cache deletion safeguards.
 These are local results with blank video and silent tracks. They do not
 establish picture quality, speaker routing or television subtitle rendering.
 
+### One minute with identifiable sound and picture
+
+A separate 60-second Main 10 test clip has six color bars, a moving
+marker, a clock and five Spanish WebVTT cues. It carries HDR10 metadata
+in the container. The unchanged frame analyzer read the clock and
+recognized the bars in seven frames decoded from the source, including
+the last frame. An earlier layout had put the bars outside the sampled
+area and split the clock label from its digits. Only the fixture changed.
+
+The four source tracks use different tones: Spanish DTS at 330 Hz,
+Spanish E-AC-3 stereo at 440 Hz, Spanish E-AC-3 5.1 at 880 Hz and
+English E-AC-3 at 1,100 Hz. The unattended fixture probe accepts a
+single-track MP4 control and rejects the DTS default in the MKV, as
+expected. The coordinator test makes the choice explicitly.
+
+Starting from the MKV, the coordinator offered the two Spanish E-AC-3
+tracks. Selecting 5.1 and later starting over from Recents at a simulated
+41 seconds both requested position zero. The audio and video packet
+hashes matched the chosen source. AVPlayer selected the full Spanish
+option. The five extracted cues matched across both attempts and the
+last one ended at the prepared duration of 60.005 seconds.
+
+On each attempt the loopback server returned the correct 32 KiB at
+the beginning, middle and end of the MP4, with status 206 and the
+expected byte ranges. These were scripted reads, not receiver requests.
+The source pattern, measured tones and extracted text do not prove
+that a television will render them.
+
 ## Where the Mac spent less time
 
 These medians compare the implementation immediately before each change
@@ -124,6 +152,48 @@ That does not measure disk writes. The title outputs were byte-identical.
 The same six subtitle records matched in both implementations. The packet
 test excludes reading the movie and running `ffprobe`. A separate comparison
 matched the old parser across 122,880 clean, malformed and partial rows.
+
+### Why the Mac reads a paused MP4
+
+The direct route checks the HTTP URL, duration and subtitle group, then
+gives that same URL to a paused local AVPlayer. A loopback experiment
+counted response bodies at the server's send-completion callbacks,
+including overlapping requests. It used the real server with a loopback
+restriction and counters, and a standalone player with external playback
+and sound disabled. It did not time AirPlay.
+
+Shrinking the 16 MiB MP4 reservation helped a one-minute example, but
+the effect did not hold across lengths. On two openings from zero of
+the two-hour sample, the server processed 442–462 MB with the original
+reservation and 450–453 MB with an 8 MiB reservation. The audio, video
+and subtitle packet hashes matched within the pair. Keep the existing
+reservation.
+
+The larger effect came from what the local player opened. A prototype
+still validated the receiver URL over HTTP but let the paused player
+read the same prepared file directly. Validating the two inputs in
+sequence added work before handoff. A second version checked them in
+parallel. Both methods below used the same two-hour, 482 MB synthetic
+MP4, three starts from zero and two resumes at the midpoint per method.
+These are medians, with MB in decimal units.
+
+| Local measurement | HTTP player | File player, parallel checks |
+| --- | ---: | ---: |
+| HTTP response bodies on the Mac | 465.0 MB | 12.1 MB |
+| Test process CPU time | 847 ms | 285 ms |
+| Time to the simulated handoff | 38.2 ms | 39.2 ms |
+
+The observation window ended 350 ms after the player was ready at the
+requested position. The local file reads are not part of the HTTP count.
+The sample repeats one minute of low-bitrate video and uses 5.1 E-AC-3
+and text subtitles. This is not a measure of disk reads, Wi-Fi traffic,
+system energy or time to first picture. Both methods selected full
+Spanish subtitles and paused at the expected position.
+
+The prototype stays outside the app. Before considering a change, check
+the CPU result at a representative movie bitrate and verify Stop during
+both loads, prepared-file lifetime, track selection and error handling.
+Keep the HTTP checks. There is no demonstrated startup gain.
 
 ## What remains unverified
 

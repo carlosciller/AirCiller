@@ -92,6 +92,11 @@ the directed digital replay checks pass. Do not claim that this proves the cause
 of the earlier timeout. Investigate further if it recurs with new evidence;
 there is no reason to repeat an unchanged passing batch now.
 
+The paused Mac player is one [measured source of extra local work](Docs/LIBRARY_REVIEW_2026_12.md#why-the-mac-reads-a-paused-mp4).
+Keep the HTTP checks and the current MP4 header reservation. Only pursue
+the file-backed player if a representative high-bitrate input confirms
+the CPU saving. No faster start has been demonstrated.
+
 Further work needs a concrete case from actual use: a repeated playback failure,
 a slow library query or a useful unsupported file. External artwork/metadata
 still needs a separate privacy, provider and cache decision.
