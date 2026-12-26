@@ -1197,7 +1197,7 @@ final class StreamCoordinator {
         let queued = queueItems.first(where: { $0.path == url.path })
         currentTime =
             requestedStart
-            ?? SeasonContinuation.resumePosition(
+            ?? LibraryProgress.resumePosition(
                 queued: queued, recent: recentItems.first(where: { $0.path == url.path }))
     }
 
@@ -1257,7 +1257,7 @@ final class StreamCoordinator {
                             self.automaticSubtitleTrack(in: info.subtitleTracks)?.id
                     }
                     self.duration = info.duration
-                    if self.currentTime >= max(0, info.duration - 30) {
+                    if LibraryProgress.restartsAtBeginning(self.currentTime, duration: info.duration) {
                         self.currentTime = 0
                     }
                     self.mediaDescription = info.displayDescription
@@ -1667,9 +1667,15 @@ final class StreamCoordinator {
         loadVideo(item.url, autoStart: true)
     }
 
+    var libraryAnalysis: LibraryProgress.Analysis? {
+        guard let selectedURL, let probeInfo else { return nil }
+        return .init(path: selectedURL.path, duration: probeInfo.duration)
+    }
+
     func continuation(forSeason id: String) -> SeasonContinuation? {
         guard seasonFolders.contains(where: { $0.id == id }) else { return nil }
-        return SeasonContinuation.target(seasonID: id, items: queueItems, recent: recentItems)
+        return SeasonContinuation.target(
+            seasonID: id, items: queueItems, recent: recentItems, analysis: libraryAnalysis)
     }
 
     var canContinueSeason: Bool {
@@ -2773,7 +2779,7 @@ final class StreamCoordinator {
     }
 
     private var recentPosition: Double {
-        moviePosition >= movieDuration - 30 ? 0 : moviePosition
+        LibraryProgress.restartsAtBeginning(moviePosition, duration: movieDuration) ? 0 : moviePosition
     }
 
     private func saveCurrentPosition(force: Bool) {

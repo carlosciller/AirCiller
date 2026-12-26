@@ -503,7 +503,11 @@ struct LibrarySidebar: View {
     }
 
     private func recentRow(_ item: RecentMediaItem) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        let queued = coordinator.queueItems.first { $0.id == item.id }
+        let progress = LibraryProgress(queued: queued, recent: item, analysis: coordinator.libraryAnalysis)
+        let duration = progress.duration
+        let start = progress.displayPosition
+        return VStack(alignment: .leading, spacing: 3) {
             Text(item.title.softWrappedFilename)
                 .font(.body)
                 .lineLimit(2)
@@ -515,16 +519,20 @@ struct LibrarySidebar: View {
                     Label(
                         L10n.text(coordinator.isPlaying ? "En reproducción" : "En pausa"),
                         systemImage: coordinator.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
-                } else if item.progress > 0 && item.progress < 1 {
+                } else if queued?.watched == true {
+                    Label("Visto", systemImage: "checkmark.circle")
+                } else if start > 0 {
                     HStack(spacing: 8) {
-                        Text(L10n.format("Continuar en %@", TimeFormatting.duration(item.lastPosition)))
+                        Text(L10n.format("Continuar en %@", TimeFormatting.duration(start)))
                             .layoutPriority(1)
-                        ProgressView(value: item.progress)
-                            .controlSize(.small)
-                            .frame(maxWidth: 48)
+                        if duration > 0 {
+                            ProgressView(value: start / duration)
+                                .controlSize(.small)
+                                .frame(maxWidth: 48)
+                        }
                     }
-                } else if item.duration > 0 {
-                    Text(TimeFormatting.duration(item.duration))
+                } else if duration > 0 {
+                    Text(TimeFormatting.duration(duration))
                 }
             }
             .font(.caption.monospacedDigit())

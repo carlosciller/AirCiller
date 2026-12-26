@@ -59,6 +59,8 @@ struct NativeSeasonOutline: NSViewRepresentable {
         private weak var outline: NSOutlineView?
         private var syncing = false
         private var lastItems: [QueueMediaItem] = []
+        private var lastRecent: [RecentMediaItem] = []
+        private var lastAnalysis: LibraryProgress.Analysis?
         private var lastGroups: [SeasonFolder] = []
         private var lastCurrent: String?
         private var lastPlaying = false
@@ -90,8 +92,13 @@ struct NativeSeasonOutline: NSViewRepresentable {
             let playing = current != nil && owner.isPlaying
             let selection = selectionID
             let items = owner.queueItems
+            // Legacy rows may need their time from Recents. The current row
+            // shows playback state; its advancing clock must not interrupt a drag.
+            let recent = current.map { id in owner.recentItems.filter { $0.id != id } } ?? owner.recentItems
+            let analysis = owner.libraryAnalysis
             let reload =
                 self.outline !== outline || lastGroups != owner.seasonFolders
+                || lastRecent != recent || lastAnalysis != analysis
                 || lastCurrent != current || lastPlaying != playing || lastUnavailable != owner.unavailableLibraryPaths
                 || (lastItems != items && !updatePlayingPosition(items, current: current))
             guard reload || selection != lastSelection else { return }
@@ -106,6 +113,8 @@ struct NativeSeasonOutline: NSViewRepresentable {
             if reload {
                 self.outline = outline
                 lastItems = items
+                lastRecent = recent
+                lastAnalysis = analysis
                 lastGroups = owner.seasonFolders
                 lastCurrent = current
                 lastPlaying = playing
@@ -235,6 +244,8 @@ struct NativeSeasonOutline: NSViewRepresentable {
                 cell.symbol.image = NSImage(
                     systemSymbolName: "folder", accessibilityDescription: L10n.text("Temporada"))
             } else if let movie = node.movie {
+                let progress = LibraryProgress(
+                    queued: movie, recent: lastRecent.first { $0.id == movie.id }, analysis: lastAnalysis)
                 cell.title.stringValue = movie.displayTitle
                 cell.title.toolTip = movie.url.lastPathComponent
                 if lastUnavailable.contains(movie.path) {
@@ -243,12 +254,12 @@ struct NativeSeasonOutline: NSViewRepresentable {
                     cell.showPlayback(playing: lastPlaying)
                 } else if movie.watched == true {
                     cell.showStatus("checkmark.circle", text: L10n.text("Visto"))
-                } else if movie.progress > 0 && movie.progress < 1 {
+                } else if progress.displayPosition > 0 {
                     cell.showStatus(
                         "play.circle",
-                        text: L10n.format("Continuar en %@", TimeFormatting.duration(movie.lastPosition ?? 0)))
+                        text: L10n.format("Continuar en %@", TimeFormatting.duration(progress.displayPosition)))
                 } else {
-                    let length = movie.duration.flatMap { $0.isFinite && $0 > 0 ? TimeFormatting.duration($0) : nil }
+                    let length = progress.duration > 0 ? TimeFormatting.duration(progress.duration) : nil
                     cell.showStatus(movie.seasonID == nil ? "film" : "tv", text: length)
                     cell.symbol.setAccessibilityLabel(L10n.text("Pendiente"))
                 }

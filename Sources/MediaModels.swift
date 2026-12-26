@@ -443,7 +443,6 @@ struct RecentMediaItem: Codable, Identifiable, Hashable {
     var duration: Double
 
     var url: URL { URL(filePath: path, directoryHint: .notDirectory) }
-    var progress: Double { duration > 0 ? min(max(lastPosition / duration, 0), 1) : 0 }
 }
 
 struct SeasonFolder: Codable, Identifiable, Hashable, Sendable {

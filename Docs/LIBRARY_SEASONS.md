@@ -1,6 +1,6 @@
 # Library admission and season folders
 
-## Playlist and Recents in 0.20.1
+## Playlist and Recents
 
 Collapse a season while an episode is playing. The folder shows its title
 and a speaker or pause symbol. Expand the season to see the status on the
@@ -10,6 +10,13 @@ without changing what's playing.
 An unplayed title shows its length when known. Hover over the title for
 the original filename. Recents only shows a progress bar for a partially
 played item. The active item shows its playback state instead.
+
+Playlist, Recents and **Continue Season** use the same resume point.
+Playlist takes precedence, including an explicit start at zero. Older
+entries with no saved position can use their time from Recents. A watched
+item starts over. The final 30 seconds also count as a restart, so the
+lists do not offer a timestamp there. Opening a longer copy can make a
+saved position usable again once AirCiller reads the new duration.
 
 Drag an episode or use **Move Up** and **Move Down** (⌥⌘↑ and ⌥⌘↓).
 Only episodes in that season exchange places. For example, if an older

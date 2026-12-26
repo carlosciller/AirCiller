@@ -561,8 +561,8 @@ struct ContentView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                 Text(
-                    target.position > 0
-                        ? L10n.format("Continuar en %@", TimeFormatting.duration(target.position))
+                    target.displayPosition > 0
+                        ? L10n.format("Continuar en %@", TimeFormatting.duration(target.displayPosition))
                         : L10n.text("Desde el principio")
                 )
                 .font(.subheadline).foregroundStyle(.secondary)
