@@ -36,14 +36,20 @@ control are already available.
 
 ## Next
 
-1. Review native swipe reveal and cancellation on a trackpad, including
-   subsequent drag and vertical scrolling. Verify keyboard focus through
-   the inspector and popover with Keyboard Navigation enabled.
-2. For continuity, qualify a loss of control after two quick seeks if
-   receiver evidence is needed. Reuse unaffected playback checks.
-3. Exercise a complete downgrade with an isolated library. The earlier
-   compatibility check covered the data readers only. Keep the latest
-   library and preferences when restoring the previous application.
+The [December review](Docs/LIBRARY_REVIEW_2026_12.md) records the local
+results. Three checks still need a different environment:
+
+1. **On the receiver:** use one short example per route. Check the external
+   subtitle, approved audio, automatic advance and Stop/replay. Include
+   two quick seeks before Stop. Local tests already cover loss of control;
+   qualify an actual disconnect only if recovery remains uncertain.
+2. **At the keyboard and trackpad:** verify inspector and popover focus
+   with Keyboard Navigation on. Reveal and cancel a row action, then drag
+   and scroll. The native outline tests do not establish physical gestures.
+3. **In an isolated account:** launch the older app and return to the
+   newer one without losing library edits or preferences. The [package
+   swap and data round trip](Docs/INTERRUPTED_SEEK_AND_LIBRARY_ROLLBACK.md#package-and-library-round-trip)
+   passed separately. They do not prove a running downgrade.
 
 ## Closed or conditional
 

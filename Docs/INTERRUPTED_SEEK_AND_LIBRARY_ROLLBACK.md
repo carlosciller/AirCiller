@@ -36,9 +36,9 @@ also does not establish whether the TV stopped showing pictures. History
 written before a crash or force-quit is not covered by the handled-error path.
 
 Stop and episode replacement already reject output from retired helper sessions
-by session ID. Equivalent conversion consent is in-memory and checks the source
-treatment and output eligibility; a compatible next audio track does not inherit
-conversion. Neither the packagers nor this consent policy changed.
+by session ID. The seek repair did not change conversion eligibility. The
+[later playback review](LIBRARY_REVIEW_2026_12.md) covers the separate issue
+of an approved output surviving Stop on the same loaded title.
 
 ## Stop with an unconfirmed seek
 
@@ -75,6 +75,28 @@ Sparkle downgrade. Both production bundles use the same preferences domain.
 Launching a second copy in the daily account is not isolation. The isolated
 test build is not the official binary. No official app was opened for this
 exercise.
+
+## Package and library round trip
+
+Two separate exercises on 26 December tested parts of the rollback path:
+
+- **Package only.** Verified local archives and feed signatures for
+  0.20.0 (81) and 0.20.1 (82). Staged 81 → 82 → 81 → 82 in scratch.
+  Each step passed strict, deep code signature verification and the
+  executable hash matched the previous copy of that build. No app launched.
+- **Library only.** Isolated readers and writers from those releases and
+  the recovery revision `64c9b0e` passed two rounds through all three
+  versions in a fresh preferences domain. The later edit at 389.5 seconds
+  won over the earlier 245-second bookmark. The episode order, watched
+  state, folded group, corrected title, languages, SDH and cache preference
+  survived. The shell cleanup hook failed after all six stages;
+  the disposable domain was then removed and checked separately.
+
+Neither exercise verifies a launched, signed app or the Sparkle downgrade.
+A real downgrade still requires a separate account or equivalent isolation,
+with no access to the daily library.
+
+## Full-movie continuity
 
 For full-movie continuity, record just the version, route, whether credits were
 reached and whether playback required intervention during ordinary viewing.
