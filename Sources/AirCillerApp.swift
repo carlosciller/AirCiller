@@ -134,11 +134,9 @@ final class AirCillerAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Let AppKit honor the launcher's activation choice, including the
+        // private controller's explicit request to open without taking focus.
         undoCommands.start()
-        #if !AIRCILLER_PLAYBACK_CHECKS
-            NSApplication.shared.setActivationPolicy(.regular)
-            NSApplication.shared.activate(ignoringOtherApps: true)
-        #endif
         #if !AIRCILLER_PLAYBACK_CHECKS && !AIRCILLER_UI_CHECKS
             updateController.start()
         #endif
