@@ -93,42 +93,25 @@ struct ContentView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .sheet(isPresented: $coordinator.showConversionAlert) {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Opciones para reproducir el audio").font(.headline)
-                Text(L10n.text(coordinator.conversionReason))
-                    .fixedSize(horizontal: false, vertical: true)
-                let tracks = coordinator.selectedAudio?.originalAlternatives(in: coordinator.audioTracks) ?? []
-                if !tracks.isEmpty {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(tracks) { track in
-                                Button(
-                                    L10n.format(
-                                        "Usar %@ sin convertir",
-                                        "#\(track.streamIndex) · " + track.displayName + " · "
-                                            + track.technicalDescription)
-                                ) {
-                                    coordinator.useOriginalAlternative(track)
-                                }
-                            }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(height: CGFloat(min(tracks.count, 5)) * 36)
-                }
-                Divider()
-                HStack {
-                    Button("Cancelar", role: .cancel) { coordinator.cancelAudioConversion() }
-                        .keyboardShortcut(.cancelAction)
-                    Spacer()
-                    if coordinator.canOfferLosslessAudioConversion {
-                        Button("Convertir a FLAC sin pérdida") { coordinator.confirmAudioConversion(to: .losslessFLAC) }
-                    }
-                    Button("Convertir a E-AC-3 (hasta 5.1)") { coordinator.confirmAudioConversion() }
+            let request = coordinator.remoteConversionDecisionID
+            let selected = coordinator.selectedAudio
+            AudioPlaybackOptions(
+                reason: coordinator.conversionReason,
+                alternatives: selected?.originalAlternatives(in: coordinator.audioTracks) ?? [],
+                offersFLAC: coordinator.canOfferLosslessAudioConversion
+            ) { choice in
+                guard request != nil, request == coordinator.remoteConversionDecisionID else { return }
+                switch choice {
+                case .cancel:
+                    coordinator.cancelAudioConversion()
+                case .use(let track):
+                    guard selected == coordinator.selectedAudio else { return }
+                    coordinator.useOriginalAlternative(track)
+                case .convert(let mode):
+                    guard selected == coordinator.selectedAudio else { return }
+                    coordinator.confirmAudioConversion(to: mode)
                 }
             }
-            .padding(20)
-            .frame(width: 540)
-            .interactiveDismissDisabled()
         }
         .sheet(
             isPresented: Binding(
@@ -636,5 +619,89 @@ struct ContentView: View {
 
     private var streamNeedsAttention: Bool {
         [.tight, .insufficient, .error].contains(coordinator.streamHealthLevel)
+    }
+}
+
+/// A pending decision is never an implicit conversion. Keep the action
+/// visible even when the file supplies very long track names.
+struct AudioPlaybackOptions: View {
+    enum Choice {
+        case use(AudioTrack)
+        case convert(AudioOutputMode)
+        case cancel
+    }
+
+    let reason: String
+    let alternatives: [AudioTrack]
+    let offersFLAC: Bool
+    let choose: (Choice) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Opciones para reproducir el audio").font(.headline)
+            Text(reason).fixedSize(horizontal: false, vertical: true)
+            if !alternatives.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(
+                        alternatives.count == 1
+                            ? L10n.text("Otra pista del mismo idioma")
+                            : L10n.format("Otras pistas del mismo idioma (%lld)", Int64(alternatives.count))
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    ViewThatFits(in: .vertical) {
+                        rows.fixedSize(horizontal: false, vertical: true)
+                        ScrollView { rows }
+                    }
+                    .frame(maxHeight: 200)
+                }
+            }
+            Divider()
+            Text(
+                "Si conviertes el audio, se aplicará la misma opción a los episodios equivalentes de esta sesión. El permiso termina al detener o elegir otra reproducción."
+            )
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Cancelar", role: .cancel) { choose(.cancel) }
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                if offersFLAC {
+                    Button("Convertir a FLAC sin pérdida") { choose(.convert(.losslessFLAC)) }
+                }
+                Button("Convertir a E-AC-3 (hasta 5.1)") { choose(.convert(.compatible)) }
+            }
+        }
+        .padding(20)
+        .frame(width: 540)
+        .interactiveDismissDisabled()
+    }
+
+    private var rows: some View {
+        VStack(spacing: 0) {
+            ForEach(alternatives) { track in
+                if track.id != alternatives.first?.id { Divider() }
+                let format = "#\(track.streamIndex) · \(track.interpretedName) · \(track.technicalDescription)"
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(format).fontWeight(.medium)
+                        if let name = track.title?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                            Text(name)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(track.displayName)
+                    Spacer(minLength: 0)
+                    Button("Usar sin convertir") { choose(.use(track)) }
+                        .fixedSize()
+                        .accessibilityLabel(L10n.format("Usar %@ sin convertir", format + " · " + track.displayName))
+                }
+                .padding(.vertical, 7)
+            }
+        }
     }
 }

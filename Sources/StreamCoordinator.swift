@@ -1361,7 +1361,7 @@ final class StreamCoordinator {
         {
             pendingStartTime = requestedTime
             conversionReason = L10n.format(
-                "Esta pista %@ no se puede enviar sin convertir. Puedes convertir solo el audio a E-AC-3. El vídeo no cambiará.",
+                "La pista %@ necesita conversión. E-AC-3 tiene pérdida y admite hasta 5.1 canales. El vídeo y el archivo original no cambian.",
                 audio.codec.uppercased())
             if canOfferLosslessAudioConversion {
                 conversionReason = L10n.text(
@@ -1379,11 +1379,7 @@ final class StreamCoordinator {
             transitionPower.begin()
             status = "Esperando autorización de audio"
             detail = "Autoriza la conversión en el Mac para continuar la playlist."
-            conversionReason +=
-                "\n\n"
-                + L10n.text(
-                    "La autorización se aplicará a los siguientes episodios de esta sesión que necesiten la misma conversión. Se borrará al detener o elegir otra reproducción."
-                )
+
             showConversionAlert = true
             return
         }

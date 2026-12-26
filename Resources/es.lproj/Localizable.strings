@@ -665,7 +665,7 @@
 "No se pudo abrir la configuración privada. Reinstala la conexión; no cambies los permisos del Llavero." = "No se pudo abrir la configuración privada. Reinstala la conexión; no cambies los permisos del Llavero.";
 "Conexión no disponible" = "Conexión no disponible";
 "Autoriza la conversión en el Mac para continuar la playlist." = "Autoriza la conversión en el Mac para continuar la playlist.";
-"La autorización se aplicará a los siguientes episodios de esta sesión que necesiten la misma conversión. Se borrará al detener o elegir otra reproducción." = "La autorización se aplicará a los siguientes episodios de esta sesión que necesiten la misma conversión. Se borrará al detener o elegir otra reproducción.";
+"Si conviertes el audio, se aplicará la misma opción a los episodios equivalentes de esta sesión. El permiso termina al detener o elegir otra reproducción." = "Si conviertes el audio, se aplicará la misma opción a los episodios equivalentes de esta sesión. El permiso termina al detener o elegir otra reproducción.";
 /* Local library recovery */
 "Temporadas" = "Temporadas";
 "Recuperación de biblioteca" = "Recuperación de biblioteca";
@@ -738,6 +738,9 @@
 "Marcador del archivo: %@. Saltar a %@." = "Marcador del archivo: %@. Saltar a %@.";
 "Opciones para reproducir el audio" = "Opciones para reproducir el audio";
 "Usar %@ sin convertir" = "Usar %@ sin convertir";
+"Otra pista del mismo idioma" = "Otra pista del mismo idioma";
+"Usar sin convertir" = "Usar sin convertir";
+"Otras pistas del mismo idioma (%lld)" = "Otras pistas del mismo idioma (%lld)";
 "Reintentar búsqueda" = "Reintentar búsqueda";
 "Vaciar playlist…" = "Vaciar playlist…";
 "Desplegado" = "Desplegado";
@@ -801,7 +804,7 @@
 "%lld aviso" = "%lld aviso";
 "%lld avisos" = "%lld avisos";
 "Conecta el Mac y el receptor a la misma red y vuelve a intentarlo." = "Conecta el Mac y el receptor a la misma red y vuelve a intentarlo.";
-"Esta pista %@ no se puede enviar sin convertir. Puedes convertir solo el audio a E-AC-3. El vídeo no cambiará." = "Esta pista %@ no se puede enviar sin convertir. Puedes convertir solo el audio a E-AC-3. El vídeo no cambiará.";
+"La pista %@ necesita conversión. E-AC-3 tiene pérdida y admite hasta 5.1 canales. El vídeo y el archivo original no cambian." = "La pista %@ necesita conversión. E-AC-3 tiene pérdida y admite hasta 5.1 canales. El vídeo y el archivo original no cambian.";
 "Comprobando autorización con %@…" = "Comprobando autorización con %@…";
 "Se comprueba el acceso antes de preparar la película." = "Se comprueba el acceso antes de preparar la película.";
 "Pausando en %@…" = "Pausando en %@…";

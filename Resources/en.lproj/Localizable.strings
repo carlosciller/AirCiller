@@ -665,7 +665,7 @@
 "No se pudo abrir la configuración privada. Reinstala la conexión; no cambies los permisos del Llavero." = "The private configuration could not be opened. Reinstall the connection; do not change Keychain permissions.";
 "Conexión no disponible" = "Connection unavailable";
 "Autoriza la conversión en el Mac para continuar la playlist." = "Approve the audio conversion on your Mac to continue the playlist.";
-"La autorización se aplicará a los siguientes episodios de esta sesión que necesiten la misma conversión. Se borrará al detener o elegir otra reproducción." = "Your approval also covers later episodes in this session that need the same conversion. It ends when you stop or choose another title.";
+"Si conviertes el audio, se aplicará la misma opción a los episodios equivalentes de esta sesión. El permiso termina al detener o elegir otra reproducción." = "If you convert the audio, the same choice applies to matching episodes in this session. Approval ends when you stop or choose another title.";
 /* Local library recovery */
 "Temporadas" = "Seasons";
 "Recuperación de biblioteca" = "Library Recovery";
@@ -738,6 +738,9 @@
 "Marcador del archivo: %@. Saltar a %@." = "File marker: %@. Seek to %@.";
 "Opciones para reproducir el audio" = "Audio playback options";
 "Usar %@ sin convertir" = "Use %@ without conversion";
+"Otra pista del mismo idioma" = "Another track in the same language";
+"Usar sin convertir" = "Use Without Converting";
+"Otras pistas del mismo idioma (%lld)" = "Other tracks in the same language (%lld)";
 "Reintentar búsqueda" = "Search again";
 "Vaciar playlist…" = "Clear Playlist…";
 "Desplegado" = "Expanded";
@@ -801,7 +804,7 @@
 "%lld aviso" = "%lld notice";
 "%lld avisos" = "%lld notices";
 "Conecta el Mac y el receptor a la misma red y vuelve a intentarlo." = "Connect this Mac and the receiver to the same network and try again.";
-"Esta pista %@ no se puede enviar sin convertir. Puedes convertir solo el audio a E-AC-3. El vídeo no cambiará." = "This %@ track needs conversion for playback. You can convert just the audio to E-AC-3. The video stays unchanged.";
+"La pista %@ necesita conversión. E-AC-3 tiene pérdida y admite hasta 5.1 canales. El vídeo y el archivo original no cambian." = "This %@ track needs conversion. E-AC-3 uses lossy compression and supports up to 5.1 channels. The video and the original file stay unchanged.";
 "Comprobando autorización con %@…" = "Checking authorization with %@…";
 "Se comprueba el acceso antes de preparar la película." = "Checking access before preparing the movie.";
 "Pausando en %@…" = "Pausing on %@…";
