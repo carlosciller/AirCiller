@@ -19,6 +19,10 @@ struct LibraryCoordinatorSmokeTest {
             throw Failure(message: "Refusing to overwrite an existing preferences domain")
         }
         defer { defaults.removePersistentDomain(forName: domain) }
+        if CommandLine.arguments.contains("--authorization-reset-only") {
+            try await AuthorizationResetCheck.run()
+            return
+        }
         if CommandLine.arguments.contains("--remote-settings-only") {
             try checkUnchangedRemoteSettings()
             return
@@ -44,6 +48,7 @@ struct LibraryCoordinatorSmokeTest {
         try checkInterruptedSeek()
         try checkReceiverPresentation()
         try await checkDiscoveryStart()
+        try await AuthorizationResetCheck.run()
         try SubtitlePreferenceCoordinatorCheck.run()
         try await DirectStartupCancellationCheck.run()
         try SeasonContinuationCoordinatorCheck.run()

@@ -54,6 +54,7 @@ xcrun swiftc \
   -framework Security -framework UniformTypeIdentifiers \
   -Xlinker -rpath -Xlinker "$sparkle_distribution" \
   "${check_sources[@]}" \
+  "$project_dir/Tests/AuthorizationResetCheck.swift" \
   "$project_dir/Tests/DirectStartupCancellationCheck.swift" \
   "$project_dir/Tests/SubtitlePreferenceCoordinatorCheck.swift" \
   "$project_dir/Tests/SeasonContinuationCoordinatorCheck.swift" \

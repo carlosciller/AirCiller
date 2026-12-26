@@ -158,6 +158,7 @@ final class AirPlayController {
     var isPairingPresented = false
     private(set) var pairingState: AirPlayPairingState = .idle
     private(set) var authorizationState: AirPlayAuthorizationState = .unknown
+    private(set) var isResettingAuthorization = false
 
     @ObservationIgnored var onPlaybackUpdate: ((Double, Double, Bool) -> Void)?
     @ObservationIgnored var onReceiverPlaybackUpdate: ((AirPlayReceiverObservation) -> Void)?
@@ -288,9 +289,13 @@ final class AirPlayController {
     @ObservationIgnored private var pairingWasCancelled = false
     @ObservationIgnored private var successfulPairingSessionID: UUID?
     @ObservationIgnored private var pairingLifecycle = AirPlayPairingLifecycle()
-    @ObservationIgnored private let credentialStore = AirPlayCredentialStore()
+    @ObservationIgnored private let credentialStore: AirPlayCredentialStore
     @ObservationIgnored private var credentialCache: [String: String] = [:]
     @ObservationIgnored private var validatedAuthorizationDeviceID: String?
+
+    init(credentialStore: AirPlayCredentialStore = AirPlayCredentialStore()) {
+        self.credentialStore = credentialStore
+    }
 
     func refreshDevices() async {
         guard !isScanning, playbackProcess == nil else { return }
@@ -394,20 +399,26 @@ final class AirPlayController {
         }
     }
 
-    func resetSelectedDeviceAuthorization() async throws {
-        guard let device = selectedDevice else { throw DirectAirPlayError.noDevice }
-        guard playbackProcess == nil else {
+    func resetAuthorization(for deviceID: String) async throws {
+        guard selectedDevice?.id == deviceID else {
+            throw DirectAirPlayError.helperFailed(L10n.text("El receptor ha cambiado. Vuelve a confirmar la acción."))
+        }
+        guard playbackProcess == nil, pairingSessionID == nil, !isPairingPresented, !isScanning,
+            !isResettingAuthorization, authorizationState != .checking
+        else {
             throw DirectAirPlayError.helperFailed(
                 L10n.text("Detén la reproducción antes de restablecer la autorización.")
             )
         }
 
-        cancelPairing()
-        let deviceID = device.id
+        isResettingAuthorization = true
+        defer { isResettingAuthorization = false }
         try await credentialStore.removeCredential(for: deviceID)
 
         credentialCache.removeValue(forKey: deviceID)
-        validatedAuthorizationDeviceID = nil
+        if validatedAuthorizationDeviceID == deviceID { validatedAuthorizationDeviceID = nil }
+        // The user can select another destination while the store is busy.
+        guard let device = selectedDevice, device.id == deviceID else { return }
         authorizationState = device.pairing == "Mandatory" ? .required : .authorized
         status = L10n.text("Autorización restablecida")
     }

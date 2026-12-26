@@ -48,25 +48,32 @@ struct AirCillerSettingsView: View {
 struct SupportSettingsView: View {
     @Bindable var coordinator: StreamCoordinator
     @Bindable var components: ComponentManager
-    @AirCillerState private var showingResetConfirmation = false
-    @AirCillerState private var operationMessage: String?
+    @AirCillerState private var resetTarget: AirPlayDevice?
+    @AirCillerState private var authorizationMessage: String?
+    @AirCillerState private var exportMessage: String?
 
-    private var playbackIsBusy: Bool {
-        coordinator.isPreparing || coordinator.isStreaming
+    private var canReset: Bool {
+        coordinator.airPlay.selectedDevice != nil && !coordinator.commandAvailability.canStop
+            && !coordinator.airPlay.isScanning && !coordinator.airPlay.isResettingAuthorization
     }
 
     var body: some View {
         Form {
-            Section("Informe local") {
-                Text(
-                    "Crea un archivo de texto sin nombres de películas, rutas personales, nombres o direcciones de receptores ni credenciales. No se envía automáticamente."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
+            Section {
                 Button("Exportar diagnóstico…") {
                     exportDiagnostics()
                 }
+                .disabled(!components.hasRefreshed)
+                if let exportMessage {
+                    Text(exportMessage).font(.caption).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Informe local")
+            } footer: {
+                Text(
+                    "Crea un archivo de texto sin nombres de películas, rutas personales, nombres o direcciones de receptores ni credenciales. No se envía automáticamente."
+                )
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             Section {
@@ -108,12 +115,13 @@ struct SupportSettingsView: View {
                 }
 
                 Button("Restablecer autorización…", role: .destructive) {
-                    showingResetConfirmation = true
+                    guard canReset else { return }
+                    resetTarget = coordinator.airPlay.selectedDevice
                 }
-                .disabled(coordinator.airPlay.selectedDevice == nil || playbackIsBusy)
+                .disabled(!canReset)
 
-                if let operationMessage {
-                    Text(operationMessage)
+                if let authorizationMessage {
+                    Text(authorizationMessage)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -129,16 +137,25 @@ struct SupportSettingsView: View {
         .disclosureGroupStyle(SectionDisclosureStyle())
         .padding(16)
         .confirmationDialog(
-            L10n.format("¿Restablecer la autorización de %@?", coordinator.airPlay.selectedDevice?.name ?? "AirPlay"),
-            isPresented: $showingResetConfirmation,
-            titleVisibility: .visible
-        ) {
+            L10n.format("¿Restablecer la autorización de %@?", resetTarget?.name ?? "AirPlay"),
+            isPresented: Binding(
+                get: { resetTarget != nil },
+                set: { if !$0 { resetTarget = nil } }),
+            titleVisibility: .visible, presenting: resetTarget
+        ) { target in
             Button("Restablecer autorización", role: .destructive) {
-                Task { await resetAuthorization() }
+                Task { await resetAuthorization(for: target.id) }
             }
             Button("Cancelar", role: .cancel) {}
-        } message: {
+        } message: { _ in
             Text("Puede que el receptor pida un código al volver a reproducir.")
+        }
+        .onChange(of: coordinator.airPlay.selectedDevice?.id) { _, _ in
+            resetTarget = nil
+            authorizationMessage = nil
+        }
+        .onChange(of: canReset) { _, enabled in
+            if !enabled { resetTarget = nil }
         }
         .task {
             await components.refresh()
@@ -165,13 +182,17 @@ struct SupportSettingsView: View {
         }
     }
 
-    private func resetAuthorization() async {
+    private func resetAuthorization(for deviceID: String) async {
+        guard canReset, coordinator.airPlay.selectedDevice?.id == deviceID else { return }
+        let result: String
         do {
-            try await coordinator.airPlay.resetSelectedDeviceAuthorization()
-            operationMessage = L10n.text("La autorización se ha eliminado correctamente.")
+            try await coordinator.airPlay.resetAuthorization(for: deviceID)
+            result = L10n.text("La autorización se ha eliminado correctamente.")
         } catch {
-            operationMessage = L10n.format("No se pudo restablecer la autorización: %@", error.localizedDescription)
+            result = L10n.format("No se pudo restablecer la autorización: %@", error.localizedDescription)
         }
+        guard coordinator.airPlay.selectedDevice?.id == deviceID else { return }
+        authorizationMessage = result
     }
 
     private func exportDiagnostics() {
@@ -184,9 +205,9 @@ struct SupportSettingsView: View {
 
         do {
             try diagnosticsReport.write(to: url, atomically: true, encoding: .utf8)
-            operationMessage = L10n.text("Diagnóstico guardado.")
+            exportMessage = L10n.text("Diagnóstico guardado.")
         } catch {
-            operationMessage = L10n.format("No se pudo guardar el diagnóstico: %@", error.localizedDescription)
+            exportMessage = L10n.format("No se pudo guardar el diagnóstico: %@", error.localizedDescription)
         }
     }
 
