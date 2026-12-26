@@ -214,15 +214,28 @@ struct ContentView: View {
             let title =
                 coordinator.unavailableSessionItem?.displayTitle
                 ?? coordinator.selectedURL?.deletingPathExtension().lastPathComponent ?? ""
-            Text(title.softWrappedFilename)
-                .font(.title.weight(.semibold))
-                .lineLimit(3)
-                .truncationMode(.middle)
-                .help(filename)
-                .accessibilityLabel(filename)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-                .accessibilityAddTraits(.isHeader)
+            Group {
+                if let episode = sessionEpisode {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: episode.series)
+                            .font(.title.weight(.semibold)).lineLimit(2)
+                        Text(verbatim: episode.episode)
+                            .font(.headline).lineLimit(3)
+                    }
+                    .textSelection(.enabled)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue(filename)
+                } else {
+                    Text.selectableFilename(title)
+                        .font(.title.weight(.semibold))
+                        .lineLimit(3)
+                        .truncationMode(.middle)
+                        .accessibilityLabel(filename)
+                }
+            }
+            .help(filename)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
             if coordinator.probeInfo != nil {
                 Text(sessionMetadata)
                     .font(.callout).foregroundStyle(.secondary)
@@ -236,6 +249,16 @@ struct ContentView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private var sessionEpisode: (series: String, episode: String)? {
+        guard let url = coordinator.selectedURL, coordinator.unavailableSessionItem == nil else { return nil }
+        let name = url.deletingPathExtension().lastPathComponent
+        guard let episode = EpisodePresentation.sessionTitle(from: name) else { return nil }
+        let path = url.path
+        guard coordinator.queueItems.contains(where: { $0.seasonID != nil && $0.path == path && $0.title == name })
+        else { return nil }
+        return episode
     }
 
     private var sessionEyebrow: String {
@@ -571,7 +594,7 @@ struct ContentView: View {
                 .accessibilityLabel(season.title)
                 .fixedSize(horizontal: false, vertical: true)
             if let target {
-                Text(target.item.displayTitle.softWrappedFilename)
+                Text.selectableFilename(target.item.displayTitle)
                     .font(.subheadline)
                     .lineLimit(2)
                     .truncationMode(.middle)
@@ -579,7 +602,6 @@ struct ContentView: View {
                     .accessibilityLabel(target.item.displayTitle)
                     .accessibilityValue(target.item.url.lastPathComponent)
                     .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
                 Text(
                     target.displayPosition > 0
                         ? L10n.format("Continuar en %@", TimeFormatting.duration(target.displayPosition))
@@ -626,12 +648,11 @@ struct ContentView: View {
         let title = VStack(alignment: .leading, spacing: 4) {
             Text("Selección en la biblioteca")
                 .font(.caption).foregroundStyle(.secondary)
-            Text(preview.title.softWrappedFilename)
+            Text.selectableFilename(preview.title)
                 .font(.subheadline.weight(.medium))
                 .lineLimit(3)
                 .truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
                 .help(filename)
                 .accessibilityLabel(preview.title)
                 .accessibilityValue(filename)

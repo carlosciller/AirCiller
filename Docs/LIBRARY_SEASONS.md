@@ -7,6 +7,12 @@ and a speaker or pause symbol. Expand the season to see the status on the
 episode instead. Selection is independent: you can browse other titles
 without changing what's playing.
 
+For a [recognized episode filename](EPISODE_PRESENTATION.md), the player shows
+the series above the episode number and title. A Playlist nickname stays in
+the list. Hover over the heading or open **File and Tracks** in the connection
+details to read the original filename. Selectable filenames don't add
+invisible line-break characters to the text.
+
 An unplayed title shows its length when known. Hover over the title for
 the original filename. Recents only shows a progress bar for a partially
 played item. The active item shows its playback state instead.

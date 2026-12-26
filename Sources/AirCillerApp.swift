@@ -698,11 +698,10 @@ struct TrackSettingsView: View {
             .padding(.top, 21)
             .padding(.bottom, 7)
             if let videoURL {
-                Text(videoURL.lastPathComponent.softWrappedFilename)
+                Text.selectableFilename(videoURL.lastPathComponent)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
-                    .textSelection(.enabled)
                     .help(videoURL.lastPathComponent)
                     .accessibilityLabel(videoURL.lastPathComponent)
                     .padding(.horizontal, 18)
@@ -1187,6 +1186,16 @@ struct AirPlayPairingView: View {
 
 extension Color {
     static let airCillerYellow = Color(nsColor: .systemYellow)
+}
+
+extension Text {
+    // Keep copyable text verbatim. Filenames are identifiers, so don't use
+    // dictionary hyphenation or insert invisible characters to break lines.
+    static func selectableFilename(_ name: String) -> some View {
+        Text(verbatim: name)
+            .typesettingLanguage(Locale.Language(identifier: "zxx"))
+            .textSelection(.enabled)
+    }
 }
 
 extension String {

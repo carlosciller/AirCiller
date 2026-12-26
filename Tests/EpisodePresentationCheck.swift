@@ -5,6 +5,10 @@ enum EpisodePresentationCheck {
         let filename = "Example.Show.S01E01.Let.You.Down.1080p.BluRay.Remux.DTS-HD.MA.5.1.mkv"
         let base = URL(fileURLWithPath: filename).deletingPathExtension().lastPathComponent
         precondition(EpisodePresentation.title(from: base) == "S01E01 · Let You Down")
+        let session = EpisodePresentation.sessionTitle(from: base)
+        precondition(session?.series == "Example Show" && session?.episode == "S01E01 · Let You Down")
+        precondition(EpisodePresentation.sessionTitle(from: "Show.S01E01E02.Double.1080p.BluRay") == nil)
+        precondition(EpisodePresentation.sessionTitle(from: "Series_S02E04_Name_2160p_WEB-DL")?.series == "Series")
         precondition(
             EpisodePresentation.title(from: "Example.Show.S01E02.Like.a.Boy.1080p.BluRay") == "S01E02 · Like a Boy")
         precondition(
