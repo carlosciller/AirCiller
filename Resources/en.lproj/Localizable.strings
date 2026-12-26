@@ -61,15 +61,15 @@
 "Revisa la reproducción" = "Check Playback";
 
 /* Stream information */
-"Necesita" = "Required";
-"Disponible" = "Available";
+"Pico medido" = "Measured Peak";
+"Velocidad observada" = "Observed Speed";
 "Margen" = "Headroom";
 "Detalles técnicos" = "Technical Details";
-"Media del archivo" = "File Average";
-"Objetivo seguro" = "Safe Target";
+"Caudal medio" = "Average Bitrate";
+"Caudal recomendado" = "Recommended Speed";
 "Caudal activo" = "Current Throughput";
 "Datos enviados" = "Data Sent";
-"Transferencias" = "Transfers";
+"Transferencias completadas" = "Completed Transfers";
 "Esperas" = "Stalls";
 "Vídeo" = "Video";
 "Audio" = "Audio";
@@ -79,12 +79,10 @@
 "Margen justo" = "Limited Headroom";
 "Error de entrega" = "Delivery Error";
 "Analizando…" = "Analyzing…";
-"%@ en el pico" = "%@ at Peak";
-"%@ de pico estimado" = "%@ Estimated Peak";
-"Pico no disponible" = "Peak Unavailable";
+"%@ a partir de %@" = "%@ starting at %@";
+"Pico estimado" = "Estimated Peak";
 "Se medirá al reproducir" = "Measured During Playback";
 "Pendiente" = "Pending";
-"%lld completadas" = "%lld Completed";
 
 /* Library */
 "Tu biblioteca" = "Your Library";
@@ -724,7 +722,7 @@
 "Convertido a FLAC sin pérdida; no conserva objetos Atmos" = "Converted to lossless FLAC; Atmos objects are not retained";
 "Texto seleccionable en MP4" = "Selectable text in MP4";
 "WebVTT seleccionable" = "Selectable WebVTT";
-"Formato del archivo original" = "Original File Format";
+"Archivo y pistas" = "File and Tracks";
 "Preparación elegida" = "Selected Preparation";
 "Preparación completada en este Mac" = "Preparation Completed on This Mac";
 "Paquete" = "Package";

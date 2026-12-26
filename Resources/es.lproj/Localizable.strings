@@ -63,15 +63,15 @@
 "Revisa la reproducción" = "Revisa la reproducción";
 
 /* Stream information */
-"Necesita" = "Necesita";
-"Disponible" = "Disponible";
+"Pico medido" = "Pico medido";
+"Velocidad observada" = "Velocidad observada";
 "Margen" = "Margen";
 "Detalles técnicos" = "Detalles técnicos";
-"Media del archivo" = "Media del archivo";
-"Objetivo seguro" = "Objetivo seguro";
+"Caudal medio" = "Caudal medio";
+"Caudal recomendado" = "Caudal recomendado";
 "Caudal activo" = "Caudal activo";
 "Datos enviados" = "Datos enviados";
-"Transferencias" = "Transferencias";
+"Transferencias completadas" = "Transferencias completadas";
 "Esperas" = "Esperas";
 "Vídeo" = "Vídeo";
 "Audio" = "Audio";
@@ -81,12 +81,10 @@
 "Margen justo" = "Margen justo";
 "Error de entrega" = "Error de entrega";
 "Analizando…" = "Analizando…";
-"%@ en el pico" = "%@ en el pico";
-"%@ de pico estimado" = "%@ de pico estimado";
-"Pico no disponible" = "Pico no disponible";
+"%@ a partir de %@" = "%@ a partir de %@";
+"Pico estimado" = "Pico estimado";
 "Se medirá al reproducir" = "Se medirá al reproducir";
 "Pendiente" = "Pendiente";
-"%lld completadas" = "%lld completadas";
 
 /* Library */
 "Tu biblioteca" = "Tu biblioteca";
@@ -724,7 +722,7 @@
 "Convertido a FLAC sin pérdida; no conserva objetos Atmos" = "Convertido a FLAC sin pérdida; no conserva objetos Atmos";
 "Texto seleccionable en MP4" = "Texto seleccionable en MP4";
 "WebVTT seleccionable" = "WebVTT seleccionable";
-"Formato del archivo original" = "Formato del archivo original";
+"Archivo y pistas" = "Archivo y pistas";
 "Preparación elegida" = "Preparación elegida";
 "Preparación completada en este Mac" = "Preparación completada en este Mac";
 "Paquete" = "Paquete";

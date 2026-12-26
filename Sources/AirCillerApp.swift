@@ -222,37 +222,24 @@ struct PlaybackInformationView: View {
             DisclosureGroup("Detalles técnicos", isExpanded: $showingTechnicalDetails) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 9) {
-                        PlaybackInformationRow(title: "Necesita", value: demandText(demand))
-                        PlaybackInformationRow(
-                            title: "Disponible",
-                            value: capacity == nil ? L10n.text("Se medirá al reproducir") : bitrate(capacity))
-                        PlaybackInformationRow(title: "Margen", value: marginText(demand, capacity: capacity))
-                        Text("Estimación de la red local durante el envío, no de la velocidad de Internet.")
-                            .font(.callout).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        demandRows(demand, capacity: capacity)
+                        if coordinator.isStreaming || coordinator.streamTelemetry != .empty {
+                            transferRows
+                        }
                         Divider()
-
-                        Text("Formato del archivo original")
-                            .font(.headline)
+                        Text("Archivo y pistas").font(.headline)
+                        if let filename = coordinator.selectedURL?.lastPathComponent {
+                            Text(verbatim: filename)
+                                .font(.callout)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
                         ForEach(coordinator.mediaBadges) { badge in
                             PlaybackInformationRow(
                                 title: badge.label,
                                 value: "\(L10n.text(badge.value)) · \(L10n.text(badge.detail))"
                             )
                         }
-                        Divider()
-                        PlaybackInformationRow(title: "Media del archivo", value: bitrate(demand?.averageBitsPerSecond))
-                        PlaybackInformationRow(
-                            title: "Objetivo seguro", value: bitrate(demand?.safeTargetBitsPerSecond))
-                        PlaybackInformationRow(
-                            title: "Caudal activo", value: bitrate(coordinator.streamTelemetry.activeBitsPerSecond))
-                        PlaybackInformationRow(
-                            title: "Datos enviados", value: byteCount(coordinator.streamTelemetry.totalBytesSent))
-                        PlaybackInformationRow(
-                            title: "Transferencias",
-                            value: L10n.format(
-                                "%lld completadas", Int64(coordinator.streamTelemetry.completedTransfers)))
-                        PlaybackInformationRow(title: "Esperas", value: "\(coordinator.rebufferEvents)")
                         Divider()
                         Text("Preparación elegida")
                             .font(.headline)
@@ -269,12 +256,14 @@ struct PlaybackInformationView: View {
                             PlaybackInformationRow(title: "Audio preparado", value: prepared.audio)
                             PlaybackInformationRow(title: "Subtítulo preparado", value: prepared.subtitles)
                         }
-                        Divider()
-                        PlaybackInformationRow(
-                            title: "Estado del receptor",
-                            value: (coordinator.isStreaming ? coordinator.remoteReceiverObservation : nil).map {
-                                L10n.text($0.playing ? "Comunica reproducción" : "Comunica pausa")
-                            } ?? L10n.text("Sin confirmación de estado"))
+                        if coordinator.isStreaming {
+                            Divider()
+                            PlaybackInformationRow(
+                                title: "Estado del receptor",
+                                value: coordinator.remoteReceiverObservation.map {
+                                    L10n.text($0.playing ? "Comunica reproducción" : "Comunica pausa")
+                                } ?? L10n.text("Sin confirmación de estado"))
+                        }
                         Text(
                             "El archivo y la preparación en el Mac no confirman la salida de vídeo o audio del receptor."
                         )
@@ -315,7 +304,7 @@ struct PlaybackInformationView: View {
         case .excellent, .good:
             return (
                 "Conexión con margen",
-                demand?.isMeasured == true
+                demand?.measuredPeakStart != nil
                     ? "La velocidad observada supera los picos medidos en la película."
                     : "La velocidad parece suficiente. Los picos de la película son estimados.",
                 "checkmark.circle", .green
@@ -342,9 +331,42 @@ struct PlaybackInformationView: View {
         }
     }
 
-    private func demandText(_ demand: StreamDemandProfile?) -> String {
-        guard let demand, let peak = demand.peakBitsPerSecond else { return L10n.text("Pico no disponible") }
-        return L10n.format(demand.isMeasured ? "%@ en el pico" : "%@ de pico estimado", bitrate(peak))
+    @ViewBuilder
+    private func demandRows(_ demand: StreamDemandProfile?, capacity: Double?) -> some View {
+        PlaybackInformationRow(title: "Caudal medio", value: bitrate(demand?.averageBitsPerSecond))
+        if let start = demand?.measuredPeakStart {
+            PlaybackInformationRow(
+                title: "Pico medido",
+                value: L10n.format(
+                    "%@ a partir de %@", bitrate(demand?.peakBitsPerSecond), TimeFormatting.duration(start))
+            )
+        } else if let peak = demand?.peakBitsPerSecond {
+            PlaybackInformationRow(title: "Pico estimado", value: bitrate(peak))
+        }
+        if let target = demand?.safeTargetBitsPerSecond {
+            PlaybackInformationRow(title: "Caudal recomendado", value: bitrate(target))
+        }
+        let pending = coordinator.isStreaming ? "Pendiente" : "Se medirá al reproducir"
+        PlaybackInformationRow(
+            title: "Velocidad observada", value: capacity == nil ? L10n.text(pending) : bitrate(capacity))
+        if capacity != nil, demand?.peakBitsPerSecond != nil {
+            PlaybackInformationRow(title: "Margen", value: marginText(demand, capacity: capacity))
+        }
+        Text("Estimación de la red local durante el envío, no de la velocidad de Internet.")
+            .font(.callout).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private var transferRows: some View {
+        let telemetry = coordinator.streamTelemetry
+        Divider()
+        if let activeRate = telemetry.activeBitsPerSecond {
+            PlaybackInformationRow(title: "Caudal activo", value: bitrate(activeRate))
+        }
+        PlaybackInformationRow(title: "Datos enviados", value: byteCount(telemetry.totalBytesSent))
+        PlaybackInformationRow(title: "Transferencias completadas", value: "\(telemetry.completedTransfers)")
+        PlaybackInformationRow(title: "Esperas", value: "\(coordinator.rebufferEvents)")
     }
 
     private func marginText(_ demand: StreamDemandProfile?, capacity: Double?) -> String {

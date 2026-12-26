@@ -7,6 +7,15 @@ struct StreamDemandProfile: Sendable, Equatable {
     let windowDuration: Double
     let isMeasured: Bool
 
+    /// Direct MP4 can use a measured source ratio to estimate the output
+    /// peak. Only an observed time window locates a peak in this profile.
+    var measuredPeakStart: Double? {
+        guard isMeasured, let peakTime, peakTime.isFinite, peakTime >= 0,
+            let peakBitsPerSecond, peakBitsPerSecond.isFinite, peakBitsPerSecond > 0
+        else { return nil }
+        return peakTime
+    }
+
     var safeTargetBitsPerSecond: Double? {
         peakBitsPerSecond.map { $0 * 1.5 }
     }

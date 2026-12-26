@@ -104,7 +104,8 @@ struct StreamDiagnosticsSmokeTest {
         let estimated = try StreamDemandAnalyzer.directFileProfile(fileURL: preparedFile, duration: 6, peakRatio: nil)
         let measured = try StreamDemandAnalyzer.directFileProfile(fileURL: preparedFile, duration: 6, peakRatio: 2)
         guard !estimated.isMeasured, estimated.peakTime == nil, estimated.peakBitsPerSecond == 12_000,
-            measured.isMeasured, measured.peakBitsPerSecond == 16_000
+            measured.isMeasured, measured.peakBitsPerSecond == 16_000,
+            estimated.measuredPeakStart == nil, measured.measuredPeakStart == nil
         else { throw NSError(domain: "StreamDiagnosticsSmokeTest.EstimateProvenance", code: 15) }
         let analysis = MediaDemandAnalysis(
             duration: 18,
@@ -125,7 +126,7 @@ struct StreamDiagnosticsSmokeTest {
         }
         guard abs(profile.averageBitsPerSecond - 17_973_333.333) < 1,
             abs((profile.peakBitsPerSecond ?? 0) - 24_640_000) < 1,
-            profile.peakTime == 6,
+            profile.peakTime == 6, profile.measuredPeakStart == 6,
             abs((profile.safeTargetBitsPerSecond ?? 0) - 36_960_000) < 1
         else {
             throw NSError(domain: "StreamDiagnosticsSmokeTest.Measurement", code: 2)
@@ -146,7 +147,9 @@ struct StreamDiagnosticsSmokeTest {
             bytesByStreamAndWindow: [0: [0: 600, 1_000_000_000: 600]],
             totalBytesByStream: [0: 1200]
         )
-        guard sparse.profile(videoStreamIndex: 0, audioStreamIndex: nil)?.peakTime == 0 else {
+        guard let sparseProfile = sparse.profile(videoStreamIndex: 0, audioStreamIndex: nil),
+            sparseProfile.peakTime == 0, sparseProfile.measuredPeakStart == 0
+        else {
             throw NSError(domain: "StreamDiagnosticsSmokeTest.SparseTimestamps", code: 5)
         }
         let accumulator = PacketDemandAccumulator(duration: 18, windowDuration: 6)
