@@ -322,6 +322,7 @@ final class StreamCoordinator {
     @ObservationIgnored private var itemStatusObservation: NSKeyValueObservation?
     @ObservationIgnored private var pendingStartTime: Double = 0
     @ObservationIgnored private var lastHistorySave = Date.distantPast
+    @ObservationIgnored private var removedCurrentRecent = false
     @ObservationIgnored private var activeSessionID: UUID?
     @ObservationIgnored private var lastRebufferEvent = Date.distantPast
 
@@ -1158,6 +1159,7 @@ final class StreamCoordinator {
     // Play command attached to the new error. Do not mark the successor as opened.
     private func selectUnpreparedMovie(_ url: URL, startingAt requestedStart: Double? = nil) {
         selectedURL = url
+        removedCurrentRecent = false
         probeInfo = nil
         audioTracks = []
         subtitleTracks = []
@@ -1736,6 +1738,20 @@ final class StreamCoordinator {
         registerRecentUndo(edit.inverse(in: recentItems), focus: focusedRecentItemID, actionName: actionName)
         recentItems = edit.applying(to: recentItems, maximumCount: HistoryStore.maximumRecentItems)
         focusedRecentItemID = focus.flatMap { id in recentItems.contains { $0.id == id } ? id : nil }
+        saveEditedRecents()
+    }
+
+    // Removing the current entry lasts for this opening, including late
+    // analysis and Stop. Undo restores the latest position, not a stale one.
+    private func saveEditedRecents() {
+        if let selectedURL {
+            let current = recentItems.firstIndex { $0.path == selectedURL.path }
+            if removedCurrentRecent, let current, movieDuration > 0 {
+                recentItems[current].lastPosition = recentPosition
+                recentItems[current].duration = movieDuration
+            }
+            removedCurrentRecent = current == nil
+        }
         HistoryStore.saveRecent(recentItems)
     }
 
@@ -1842,7 +1858,7 @@ final class StreamCoordinator {
             focusedRecentItemID =
                 recentItems.indices.contains(replacementIndex) ? recentItems[replacementIndex].id : nil
         }
-        HistoryStore.saveRecent(recentItems)
+        saveEditedRecents()
         registerRecentUndo(before: previousItems, focus: previousFocus, actionName: "Quitar de Recientes")
     }
 
@@ -1852,7 +1868,7 @@ final class StreamCoordinator {
         let previousFocus = focusedRecentItemID
         recentItems.removeAll()
         focusedRecentItemID = nil
-        HistoryStore.saveRecent(recentItems)
+        saveEditedRecents()
         registerRecentUndo(before: previousItems, focus: previousFocus, actionName: "Borrar historial")
     }
 
@@ -2702,6 +2718,7 @@ final class StreamCoordinator {
     }
 
     private func touchRecent(url: URL, duration: Double, position: Double) {
+        guard !removedCurrentRecent else { return }
         if let index = recentItems.firstIndex(where: { $0.path == url.path }) {
             recentItems[index].title = url.deletingPathExtension().lastPathComponent
             recentItems[index].lastOpened = Date()
@@ -2726,13 +2743,17 @@ final class StreamCoordinator {
         HistoryStore.saveRecent(recentItems)
     }
 
+    private var recentPosition: Double {
+        moviePosition >= movieDuration - 30 ? 0 : moviePosition
+    }
+
     private func saveCurrentPosition(force: Bool) {
         guard let selectedURL, duration > 0 else { return }
         if !force, Date().timeIntervalSince(lastHistorySave) < 5 { return }
         lastHistorySave = Date()
         let position = moviePosition
         let originalDuration = movieDuration
-        let storedPosition = position >= originalDuration - 30 ? 0 : position
+        let storedPosition = recentPosition
         if let index = queueItems.firstIndex(where: { $0.path == selectedURL.path }) {
             queueItems[index].lastPosition = position
             queueItems[index].duration = originalDuration

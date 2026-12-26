@@ -31,6 +31,10 @@ struct LibraryCoordinatorSmokeTest {
             try verifyRecoveryIntegration()
             return
         }
+        if CommandLine.arguments.contains("--recent-history-only") {
+            RecentHistoryCoordinatorCheck.run()
+            return
+        }
         if CommandLine.arguments.contains("--season-continuation-only") {
             try SeasonContinuationCoordinatorCheck.run()
             return
@@ -43,6 +47,7 @@ struct LibraryCoordinatorSmokeTest {
         try SubtitlePreferenceCoordinatorCheck.run()
         try await DirectStartupCancellationCheck.run()
         try SeasonContinuationCoordinatorCheck.run()
+        RecentHistoryCoordinatorCheck.run()
         ChapterSkipCoordinatorCheck.run()
         PreparedPlaybackInformationCheck.run()
         try EpisodePresentationCheck.run()
