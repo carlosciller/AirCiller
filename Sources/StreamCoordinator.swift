@@ -904,12 +904,15 @@ final class StreamCoordinator {
         var videos: [URL] = []
         var folders: [URL] = []
         var firstReadable: URL?
+        var requested = Set<URL>()
         for raw in urls {
             guard raw.isFileURL else {
                 libraryImportIssues.append(LibraryImportIssue(url: raw, reason: .unsupported).message)
                 continue
             }
             let url = raw.standardizedFileURL
+            // Only deduplicate this delivery. A later drop may find new files.
+            guard requested.insert(url).inserted else { continue }
             do {
                 let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
                 if values.isDirectory == true {

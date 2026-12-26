@@ -606,6 +606,14 @@ struct LibraryCoordinatorSmokeTest {
         try verifyFolderCorrections(demo, undo: undo, season: season, movie: url)
         try await add(empty)
         let emptyMessage = demo.libraryImportMessage
+        let art = film.appendingPathComponent("cover.jpg")
+        let alias = root.appendingPathComponent("Harbour/../Empty", isDirectory: true)
+        demo.handleURLs([empty, art, alias, empty, art], analyzeFirst: false)
+        try await finish(demo)
+        try require(
+            demo.libraryImportIssues.count == 2 && demo.libraryImportIssues.contains(emptyMessage)
+                && demo.libraryImportIssues.contains { $0.contains("cover.jpg") },
+            "a single request reports each standardized location only once")
         try Data().write(to: empty.appendingPathComponent("cover.jpg"))
         try await add(empty)
         try require(
