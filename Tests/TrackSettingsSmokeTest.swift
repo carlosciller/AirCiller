@@ -27,6 +27,17 @@ struct TrackSettingsSmokeTest {
         precondition(draft.conflicts(replacing: original, current: current))
         precondition(!original.conflicts(replacing: original, current: current))
         precondition(!draft.conflicts(replacing: original, current: original))
+        precondition(draft.editorRefresh(replacing: original, current: current) == nil)
+        precondition(draft.editorRefresh(replacing: original, current: original) == nil)
+        // The last local edit was undone. Show what is now selected, without applying it again.
+        precondition(original.editorRefresh(replacing: original, current: current) == current)
+        precondition(current.editorRefresh(replacing: original, current: current) == current)
+        precondition(!current.conflicts(replacing: original, current: current))
+        precondition(!current.canApply(replacing: original, current: current, sameMedia: true, controlsEnabled: true))
+        var next = current
+        next.subtitleDelay = 0.1
+        precondition(next.canApply(replacing: current, current: current, sameMedia: true, controlsEnabled: true))
+        precondition(next.editorRefresh(replacing: original, current: current) == nil)
         let reloaded = current
         precondition(!reloaded.conflicts(replacing: current, current: current))
         precondition(!reloaded.canApply(replacing: current, current: current, sameMedia: true, controlsEnabled: true))

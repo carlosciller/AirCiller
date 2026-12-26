@@ -42,12 +42,20 @@ struct TrackSettings: Equatable {
             )
     }
 
-    /// An unchanged or stale inspector must never restart playback or overwrite
-    /// settings applied elsewhere after the inspector was opened.
+    /// There is nothing to merge when another control chose the same values.
     func conflicts(replacing original: Self, current: Self) -> Bool {
-        self != original && current != original
+        self != original && current != original && self != current
     }
 
+    /// Refresh the editor only, also when the user undoes their last edit
+    /// after a change elsewhere. Never overwrite a distinct draft.
+    func editorRefresh(replacing original: Self, current: Self) -> Self? {
+        guard current != original, !conflicts(replacing: original, current: current) else { return nil }
+        return current
+    }
+
+    /// An unchanged or stale inspector must never restart playback or overwrite
+    /// settings applied elsewhere after the inspector was opened.
     func canApply(
         replacing original: Self,
         current: Self,

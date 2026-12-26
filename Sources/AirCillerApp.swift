@@ -650,10 +650,8 @@ struct TrackSettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .onChange(of: coordinator.trackSettings) { _, current in
-            // A playback alert can choose an output while this inspector stays
-            // open. Refresh an untouched draft without discarding user edits.
-            guard draft == original else { return }
+        .onChange(of: draft.editorRefresh(replacing: original, current: coordinator.trackSettings)) { _, current in
+            guard let current, videoURL == coordinator.selectedURL else { return }
             draft = current
             original = current
         }
