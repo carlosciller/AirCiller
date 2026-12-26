@@ -597,6 +597,14 @@ struct LibraryCoordinatorSmokeTest {
         try require(
             !emptyMessage.isEmpty && demo.libraryImportMessage != emptyMessage
                 && demo.libraryImportIssues.count == 1, "empty and non-video folders have different explanations")
+        let beforeDismissal = demo.queueItems
+        demo.libraryTab = .recent
+        demo.dismissImportReceipt()
+        try require(
+            demo.libraryImportMessage.isEmpty && demo.libraryImportIssues.isEmpty
+                && demo.libraryTab == .recent && demo.queueItems == beforeDismissal,
+            "dismissing the import notice in Recents does not remove titles or change tabs")
+        demo.libraryTab = .playlist
         demo.focusQueueItem(saved[0])
         let missing = film.appendingPathComponent("gone.mkv")
         demo.handleURLs([missing])
@@ -677,14 +685,28 @@ struct LibraryCoordinatorSmokeTest {
             moved.queueItems.map(\.url) == [url, episodes[1], episodes[0], episodes[2]]
                 && moved.queueItems[1].seasonID == nil, "scan does not override a manual move")
         let cancelled = beginOverlap()
+        cancelled.libraryTab = .recent
+        cancelled.dismissImportReceipt()
+        try require(
+            cancelled.isImportingLibrary && !cancelled.libraryImportMessage.isEmpty,
+            "an older close action cannot dismiss an active import or hide Cancel")
         cancelled.cancelLibraryImport()
-        try await finish(cancelled)
+        // Let the already scheduled folder task run after it has been cancelled.
+        await Task.yield()
         try require(cancelled.queueItems.map(\.url) == [episodes[1], url], "cancel keeps explicitly dropped files")
+        try require(
+            !cancelled.isImportingLibrary && cancelled.libraryTab == .recent
+                && cancelled.libraryImportMessage.contains(L10n.text("Importación cancelada"))
+                && cancelled.libraryImportMessage.contains(L10n.format("%lld archivos añadidos", Int64(2))),
+            "an early cancel preserves the active tab and reports the two files already added")
         cancelled.handleURLs([season, episodes[1]], analyzeFirst: false)
         try await finish(cancelled)
         try require(
             cancelled.queueItems[0].seasonID == nil && cancelled.importedFileCount == 2,
             "later folder import does not regroup a pre-existing file")
+        let latestResult = cancelled.libraryImportMessage
+        cancelled.cancelLibraryImport()
+        try require(cancelled.libraryImportMessage == latestResult, "late cancel cannot replace a finished receipt")
         print("Movie/episode classification, append, identity, Undo, unavailable import and native actions: OK")
     }
 
@@ -1188,7 +1210,8 @@ struct LibraryCoordinatorSmokeTest {
         coordinator.cancelLibraryImport()
         try await Task.sleep(for: .milliseconds(50))
         try require(
-            !coordinator.isImportingLibrary && coordinator.queueItems == beforeCancellation,
+            !coordinator.isImportingLibrary && coordinator.queueItems == beforeCancellation
+                && coordinator.libraryImportMessage == L10n.text("Importación cancelada"),
             "cancelling queued imports prevents delayed admission and retains existing items")
         coordinator.handleURLs([queuedFolder], analyzeFirst: false)
         let retryDeadline = ContinuousClock.now.advanced(by: .seconds(10))

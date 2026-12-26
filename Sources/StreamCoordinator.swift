@@ -934,30 +934,42 @@ final class StreamCoordinator {
         loadVideo(firstReadable, autoStart: false)
     }
 
-    private func finishImportReceipt() {
-        if importedFileCount == 0, libraryImportIssues.count == 1 {
+    private func finishImportReceipt(cancelled: Bool = false) {
+        if !cancelled, importedFileCount == 0, libraryImportIssues.count == 1 {
             libraryImportMessage = libraryImportIssues[0]
             return
         }
-        let count = L10n.format(
-            importedFileCount == 1 ? "%lld archivo añadido" : "%lld archivos añadidos", Int64(importedFileCount))
-        if libraryImportIssues.isEmpty {
-            libraryImportMessage = importedFileCount == 0 ? L10n.text("No hay archivos nuevos que añadir") : count
-        } else {
-            libraryImportMessage =
-                count + " · "
-                + L10n.format(
-                    libraryImportIssues.count == 1 ? "%lld aviso" : "%lld avisos", Int64(libraryImportIssues.count))
+        var parts: [String] = []
+        if cancelled { parts.append(L10n.text("Importación cancelada")) }
+        if importedFileCount > 0 || (!cancelled && !libraryImportIssues.isEmpty) {
+            parts.append(
+                L10n.format(
+                    importedFileCount == 1 ? "%lld archivo añadido" : "%lld archivos añadidos", Int64(importedFileCount)
+                ))
         }
+        if !libraryImportIssues.isEmpty {
+            parts.append(
+                L10n.format(
+                    libraryImportIssues.count == 1 ? "%lld aviso" : "%lld avisos", Int64(libraryImportIssues.count)))
+        }
+        libraryImportMessage =
+            parts.isEmpty ? L10n.text("No hay archivos nuevos que añadir") : parts.joined(separator: " · ")
+    }
+
+    func dismissImportReceipt() {
+        guard !isImportingLibrary else { return }
+        libraryImportMessage = ""
+        libraryImportIssues.removeAll()
     }
 
     func cancelLibraryImport() {
+        guard isImportingLibrary else { return }
         pendingFolders.removeAll()
         libraryImportID = nil
         libraryImportTask?.cancel()
         libraryImportTask = nil
         isImportingLibrary = false
-        libraryImportMessage = L10n.text("Importación cancelada")
+        finishImportReceipt(cancelled: true)
     }
 
     private func importLibraryFolders() {
@@ -1007,6 +1019,8 @@ final class StreamCoordinator {
                         LibraryImportIssue.failure(error, at: url, directory: true).message)
                 }
             }
+            // Cancel can run before this task even begins, leaving the loop empty.
+            guard self.libraryImportID == importID else { return }
             self.finishImportReceipt()
         }
     }

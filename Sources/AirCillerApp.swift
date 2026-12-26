@@ -489,6 +489,9 @@ struct LibrarySidebar: View {
                         coordinator.playRecent(item)
                     }
                 }
+            }
+            importStatus
+            if !coordinator.recentItems.isEmpty {
                 Button("Borrar historial", role: .destructive) { confirmingClearRecent = true }
                     .font(.caption)
                     .buttonStyle(.plain)
@@ -531,6 +534,74 @@ struct LibrarySidebar: View {
         .frame(minHeight: 44, alignment: .leading)
     }
 
+    @ViewBuilder
+    private var importStatus: some View {
+        let message = coordinator.libraryImportMessage
+        let issues = coordinator.libraryImportIssues
+        if coordinator.isImportingLibrary {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(message).font(.caption).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Cancelar") { coordinator.cancelLibraryImport() }
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+        } else if !message.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 4) {
+                    if !issues.isEmpty && issues != [message] {
+                        DisclosureGroup {
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 6) {
+                                    ForEach(issues.indices, id: \.self) { index in
+                                        Text(verbatim: issues[index])
+                                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }.padding(.trailing, 8)
+                            }
+                            .frame(maxHeight: 120)
+                        } label: {
+                            Text(message).help("Detalles de importación")
+                        }
+                        .disclosureGroupStyle(SectionDisclosureStyle())
+                    } else if issues.isEmpty {
+                        Text(message)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                    } else {
+                        let detail = Text(verbatim: message)
+                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            .help(message)
+                        ViewThatFits(in: .vertical) {
+                            detail
+                            ScrollView { detail.padding(.trailing, 8) }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 24, maxHeight: 88, alignment: .topLeading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button {
+                        coordinator.dismissImportReceipt()
+                    } label: {
+                        Label("Cerrar aviso de importación", systemImage: "xmark")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Cerrar aviso de importación")
+                }
+                if coordinator.libraryTab == .recent, coordinator.importedFileCount > 0 {
+                    Button("Ver playlist") { coordinator.libraryTab = .playlist }
+                        .buttonStyle(.link)
+                }
+            }
+            .font(.callout)
+            .padding(.horizontal, 12)
+        }
+    }
+
     private var playlistView: some View {
         VStack(spacing: 8) {
             if coordinator.queueItems.isEmpty {
@@ -540,40 +611,7 @@ struct LibrarySidebar: View {
             } else {
                 NativeSeasonOutline(streamCoordinator: coordinator)
             }
-            if coordinator.isImportingLibrary {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(coordinator.libraryImportMessage).font(.caption)
-                    Button("Cancelar") { coordinator.cancelLibraryImport() }
-                }.padding(.horizontal, 12)
-            } else if !coordinator.libraryImportIssues.isEmpty,
-                coordinator.libraryImportIssues != [coordinator.libraryImportMessage]
-            {
-                let issues = coordinator.libraryImportIssues
-                DisclosureGroup {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 6) {
-                            ForEach(issues.indices, id: \.self) { index in
-                                Text(issues[index].softWrappedFilename)
-                                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }.padding(.trailing, 8)
-                    }
-                    .frame(maxHeight: 120)
-                } label: {
-                    Text(coordinator.libraryImportMessage)
-                        .help("Detalles de importación")
-                }
-                .disclosureGroupStyle(SectionDisclosureStyle())
-                .font(.callout).padding(.horizontal, 12)
-            } else if !coordinator.libraryImportMessage.isEmpty {
-                Text(coordinator.libraryImportMessage.softWrappedFilename)
-                    .font(.callout).foregroundStyle(.secondary)
-                    .lineLimit(3).truncationMode(.middle)
-                    .help(coordinator.libraryImportMessage)
-                    .accessibilityLabel(coordinator.libraryImportMessage)
-                    .padding(.horizontal, 12)
-            }
+            importStatus
             Button {
                 coordinator.addToQueue()
             } label: {
