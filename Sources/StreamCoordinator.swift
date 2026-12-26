@@ -2292,7 +2292,8 @@ final class StreamCoordinator {
                         if info.colorTransfer?.lowercased() == "smpte2084"
                             && (!info.isDolbyVision || isHDR10CompatibleDolbyVision)
                         {
-                            try HDRConfigurationInjector.injectStaticMetadataIntoDirectFile(outputURL)
+                            try HDRConfigurationInjector.injectStaticMetadataIntoDirectFile(
+                                outputURL, allowHDR10Boxes: !info.isDolbyVision)
                         }
                     },
                     validate: {
