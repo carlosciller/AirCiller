@@ -425,28 +425,22 @@ struct StorageSettingsView: View {
     @AirCillerState private var changingPreparedCache = false
     @AirCillerState private var subtitleCacheError: String?
     @AirCillerState private var temporaryMediaError: String?
-    @AirCillerState private var snapshot = AirCillerStorage.snapshot()
+    @AirCillerState private var snapshot: AirCillerStorageSnapshot?
+    @AirCillerState private var storageRevision = 0
 
     private var playbackIsBusy: Bool { coordinator.isPreparing || coordinator.isStreaming }
 
     var body: some View {
         Form {
-            Section("Películas en caché") {
-                LabeledContent("Caché local") {
-                    if let preparedCacheBytes = preparedCacheState.sizeBytes {
-                        Text(
-                            L10n.format(
-                                "%@ de %@",
-                                preparedByteCount(preparedCacheBytes),
-                                preparedByteCount(Int64(preparedCacheLimitGiB) * 1_024 * 1_024 * 1_024)
-                            )
-                        )
-                        .monospacedDigit()
-                    } else {
-                        Text("Pendiente")
-                            .foregroundStyle(.secondary)
-                    }
-                }
+            if playbackIsBusy {
+                Text("Los tamaños y los controles se actualizarán al detener la reproducción.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Section {
+                usageRow(
+                    bytes: preparedCacheState.sizeBytes,
+                    limit: Int64(preparedCacheLimitGiB) * 1_024 * 1_024 * 1_024,
+                    pending: !preparedCacheState.sizeReadFailed)
                 Picker(
                     "Límite",
                     selection: Binding(
@@ -458,22 +452,11 @@ struct StorageSettingsView: View {
                         if gibibytes == 0 {
                             Text("Desactivada").tag(gibibytes)
                         } else {
-                            Text(preparedByteCount(Int64(gibibytes) * 1_024 * 1_024 * 1_024)).tag(gibibytes)
+                            Text(byteCount(Int64(gibibytes) * 1_024 * 1_024 * 1_024)).tag(gibibytes)
                         }
                     }
                 }
                 .disabled(playbackIsBusy || changingPreparedCache)
-
-                Text(
-                    "Guarda películas ya preparadas para que arranquen antes. Cambiar las pistas puede requerir una nueva preparación."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                Text(
-                    "Si falta espacio, se retiran las copias menos recientes. Una película mayor que el límite no se guarda."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
 
                 HStack {
                     Button("Vaciar caché de películas", role: .destructive) {
@@ -495,19 +478,23 @@ struct StorageSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
+            } header: {
+                Text("Películas en caché")
+            } footer: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(
+                        "Con las mismas pistas, AirCiller puede reutilizar la copia preparada. Si falta espacio, retira primero las menos recientes."
+                    )
+                    Text("Las copias que superan el límite no se guardan.")
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
 
-            Section("Subtítulos en caché") {
-                LabeledContent("Caché local") {
-                    Text(
-                        L10n.format(
-                            "%@ de %@",
-                            byteCount(snapshot.subtitleCacheBytes),
-                            byteCount(snapshot.subtitleCacheLimitBytes)
-                        )
-                    )
-                    .monospacedDigit()
-                }
+            Section {
+                usageRow(
+                    bytes: snapshot?.subtitleCacheBytes,
+                    limit: Int64(cacheLimitMB) * 1_024 * 1_024,
+                    pending: snapshot == nil)
 
                 Picker("Límite", selection: $cacheLimitMB) {
                     ForEach(AirCillerStorage.subtitleCacheLimitOptionsMB, id: \.self) { megabytes in
@@ -524,21 +511,15 @@ struct StorageSettingsView: View {
                             "El límite se ha guardado, pero no se pudo completar la limpieza de la caché."
                         )
                     }
-                    refresh()
+                    storageRevision += 1
                 }
-
-                Text(
-                    "Incluye los subtítulos reconocidos en el Mac y los que hayas descargado. Vaciar la caché no modifica los originales."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
 
                 Button("Vaciar caché de subtítulos", role: .destructive) {
                     clearSubtitleCache()
                 }
                 .disabled(
                     !CacheCleanupAvailability.canClear(
-                        reportedBytes: snapshot.subtitleCacheBytes,
+                        reportedBytes: snapshot?.subtitleCacheBytes,
                         previousFailure: subtitleCacheError != nil,
                         busy: playbackIsBusy || changingPreparedCache
                     )
@@ -548,25 +529,21 @@ struct StorageSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
+            } header: {
+                Text("Subtítulos en caché")
+            } footer: {
+                Text("Incluye los subtítulos descargados y los que ha reconocido el Mac. Los originales se conservan.")
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            Section("Preparación de películas") {
-                LabeledContent("Restos temporales") {
-                    Text(byteCount(snapshot.preparedMediaBytes))
-                        .monospacedDigit()
-                }
-                Text(
-                    "La sesión de reproducción se elimina al detener. Aquí puedes borrar restos de un cierre inesperado; la caché de películas se gestiona por separado."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-                Button("Eliminar restos temporales", role: .destructive) {
+            Section {
+                usageRow(bytes: snapshot?.preparedMediaBytes, pending: snapshot == nil)
+                Button("Eliminar archivos temporales", role: .destructive) {
                     clearTemporaryMedia()
                 }
                 .disabled(
                     !CacheCleanupAvailability.canClear(
-                        reportedBytes: snapshot.preparedMediaBytes,
+                        reportedBytes: snapshot?.preparedMediaBytes,
                         previousFailure: temporaryMediaError != nil,
                         busy: playbackIsBusy || changingPreparedCache
                     )
@@ -576,40 +553,51 @@ struct StorageSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
+            } header: {
+                Text("Archivos temporales")
+            } footer: {
+                Text(
+                    "AirCiller los elimina al detener la reproducción. Si la app se cerró de forma inesperada, puedes borrarlos aquí."
+                ).fixedSize(horizontal: false, vertical: true)
             }
         }
         .formStyle(.grouped)
         .padding(16)
-        .task {
-            refresh()
-            await refreshPreparedCache()
+        .task(id: playbackIsBusy ? nil : storageRevision) {
+            guard !playbackIsBusy else { return }
+            // Read only while this tab is visible. The child task measures
+            // outside the main actor and inherits cancellation from the view.
+            let active = coordinator.activePreparedDirectory
+            async let measurement = AirCillerStorage.snapshot(excluding: active)
+            let result = await measurement
+            guard !Task.isCancelled, !playbackIsBusy else { return }
+            snapshot = result
         }
-        .onChange(of: playbackIsBusy) { _, busy in
-            if !busy {
-                Task {
-                    refresh()
-                    await refreshPreparedCache()
-                }
-            }
+        .task(id: playbackIsBusy) {
+            if !playbackIsBusy { await refreshPreparedCache() }
         }
     }
 
-    private func refresh() {
-        snapshot = AirCillerStorage.snapshot(
-            excluding: coordinator.activePreparedDirectory
-        )
+    private func usageRow(
+        bytes: Int64?, limit: Int64? = nil, pending: Bool
+    ) -> some View {
+        LabeledContent("Espacio usado") {
+            if let bytes {
+                if let limit, limit > 0 {
+                    Text(L10n.format("%@ de %@", byteCount(bytes), byteCount(limit)))
+                } else {
+                    Text(byteCount(bytes))
+                }
+            } else {
+                Text(L10n.text(pending ? "Pendiente" : "No disponible"))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .monospacedDigit()
     }
 
     private func byteCount(_ bytes: Int64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        return formatter.string(fromByteCount: bytes)
-    }
-
-    private func preparedByteCount(_ bytes: Int64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .binary
-        return formatter.string(fromByteCount: bytes)
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary)
     }
 
     private func refreshPreparedCache() async {
@@ -676,7 +664,7 @@ struct StorageSettingsView: View {
         } catch {
             subtitleCacheError = L10n.text("No se pudo vaciar la caché de subtítulos. Vuelve a intentarlo.")
         }
-        refresh()
+        storageRevision += 1
     }
 
     private func clearTemporaryMedia() {
@@ -687,6 +675,6 @@ struct StorageSettingsView: View {
         } catch {
             temporaryMediaError = L10n.text("No se pudieron eliminar todos los restos temporales. Vuelve a intentarlo.")
         }
-        refresh()
+        storageRevision += 1
     }
 }

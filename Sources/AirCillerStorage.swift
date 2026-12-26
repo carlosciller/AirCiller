@@ -1,9 +1,9 @@
 import Foundation
 
 struct AirCillerStorageSnapshot: Equatable, Sendable {
-    let subtitleCacheBytes: Int64
-    let preparedMediaBytes: Int64
-    let subtitleCacheLimitBytes: Int64
+    // Missing folders are empty. Unreadable folders have no reliable count.
+    let subtitleCacheBytes: Int64?
+    let preparedMediaBytes: Int64?
 }
 
 enum AirCillerStorage {
@@ -85,18 +85,20 @@ enum AirCillerStorage {
     }
 
     static func snapshot(excluding activeDirectory: URL? = nil) -> AirCillerStorageSnapshot {
-        let subtitleBytes = (try? subtitleCacheDirectory()).map(directorySize) ?? 0
-        let preparedBytes = directorySize(
-            of: preparedMediaDirectories(
-                in: FileManager.default.temporaryDirectory,
-                excluding: activeDirectory
-            )
-        )
-        return AirCillerStorageSnapshot(
-            subtitleCacheBytes: subtitleBytes,
-            preparedMediaBytes: preparedBytes,
-            subtitleCacheLimitBytes: subtitleCacheLimitBytes
-        )
+        return snapshot(
+            subtitles: try? subtitleCacheDirectory(),
+            temporaryRoot: FileManager.default.temporaryDirectory,
+            excluding: activeDirectory)
+    }
+
+    static func snapshot(
+        subtitles: URL?, temporaryRoot: URL, excluding activeDirectory: URL? = nil
+    ) -> AirCillerStorageSnapshot {
+        AirCillerStorageSnapshot(
+            subtitleCacheBytes: subtitles.flatMap { root in measuredBytes(in: root) { [root] } },
+            preparedMediaBytes: measuredBytes(in: temporaryRoot) {
+                try readPreparedMediaDirectories(in: temporaryRoot, excluding: activeDirectory)
+            })
     }
 
     static func touchCachedSubtitle(_ url: URL) {
@@ -207,26 +209,41 @@ enum AirCillerStorage {
         return UUID(uuidString: String(name.dropFirst(prefix.count))) != nil
     }
 
-    private static func directorySize(of directories: [URL]) -> Int64 {
-        directories.reduce(Int64.zero) { $0 + directorySize($1) }
-    }
-
-    private static func directorySize(_ directory: URL) -> Int64 {
-        guard
-            let enumerator = FileManager.default.enumerator(
-                at: directory,
-                includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
-                options: [.skipsHiddenFiles]
-            )
-        else { return 0 }
-        var total: Int64 = 0
-        for case let file as URL in enumerator {
-            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                values.isRegularFile == true
-            else { continue }
-            total += Int64(values.fileSize ?? 0)
+    private static func measuredBytes(in root: URL, directories: () throws -> [URL]) -> Int64? {
+        do {
+            let kind = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard kind.isDirectory == true, kind.isSymbolicLink == false else { return nil }
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return 0
+        } catch {
+            return nil
         }
-        return total
+        do {
+            let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+            var pending = try directories()
+            var total: Int64 = 0
+            while let folder = pending.popLast() {
+                try Task.checkCancellation()
+                let files = try FileManager.default.contentsOfDirectory(
+                    at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
+                for file in files {
+                    try Task.checkCancellation()
+                    let metadata = try file.resourceValues(forKeys: keys)
+                    if metadata.isSymbolicLink == true { continue }
+                    if metadata.isDirectory == true {
+                        pending.append(file)
+                    } else if metadata.isRegularFile == true {
+                        guard let size = metadata.fileSize, size >= 0, Int64(size) <= Int64.max - total else {
+                            return nil
+                        }
+                        total += Int64(size)
+                    }
+                }
+            }
+            return total
+        } catch {
+            return nil
+        }
     }
 
     private struct CachedFile {
