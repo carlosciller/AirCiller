@@ -1,3 +1,31 @@
+import Foundation
+
+/// A slider drag belongs to one playback session, even when the same file restarts.
+struct TimelineScrub {
+    private var owner: UUID?
+    private var target: Double?
+
+    mutating func begin(in session: UUID?) {
+        owner = session
+        target = nil
+    }
+
+    mutating func move(to position: Double, in session: UUID?) {
+        guard let session, session == owner, position.isFinite else { return }
+        target = position
+    }
+
+    func preview(in session: UUID?) -> Double? {
+        owner == session ? target : nil
+    }
+
+    mutating func finish(in session: UUID?, current: UUID?) -> Double? {
+        guard let session, session == owner else { return nil }
+        defer { self = Self() }
+        return preview(in: current)
+    }
+}
+
 /// The visible phase of the session, without changing playback state. Pending
 /// work takes precedence over the previous stream while tracks are replaced.
 enum SessionPresentation: String, Equatable {

@@ -11,8 +11,7 @@ struct ContentView: View {
     @WindowState private var showingTracks = true
     @WindowState private var trackEditingID = UUID()
     @WindowState private var showingStreamInfo = false
-    @WindowState private var isScrubbing = false
-    @WindowState private var scrubTime: Double = 0
+    @WindowState private var scrub = TimelineScrub()
     @FocusState private var focusedControl: SessionPresentation.Control?
 
     var body: some View {
@@ -148,7 +147,6 @@ struct ContentView: View {
         }
         .onChange(of: coordinator.selectedURL) { _, _ in
             trackEditingID = UUID()
-            isScrubbing = false
         }
         .onChange(of: showingTracks) { _, shown in
             if !shown { restoreSessionFocus() }
@@ -512,32 +510,32 @@ struct ContentView: View {
     }
 
     private var timeline: some View {
-        VStack(spacing: 3) {
+        let session = coordinator.timelineSessionID
+        let position = scrub.preview(in: session) ?? coordinator.currentTime
+        return VStack(spacing: 3) {
             Slider(
                 value: Binding(
-                    get: { isScrubbing ? scrubTime : coordinator.currentTime },
-                    set: { scrubTime = $0 }
+                    get: { scrub.preview(in: session) ?? coordinator.currentTime },
+                    set: { scrub.move(to: $0, in: session) }
                 ),
                 in: 0...(coordinator.duration.isFinite ? max(coordinator.duration, 1) : 1),
                 onEditingChanged: { editing in
                     if editing {
-                        scrubTime = coordinator.currentTime
-                        isScrubbing = true
-                    } else {
-                        isScrubbing = false
-                        coordinator.seek(to: scrubTime)
+                        if session == coordinator.timelineSessionID { scrub.begin(in: session) }
+                    } else if let time = scrub.finish(in: session, current: coordinator.timelineSessionID) {
+                        coordinator.seek(to: time)
                     }
                 }
             )
             .accessibilityLabel("Posición de reproducción")
             .accessibilityValue(
                 L10n.format(
-                    "%@ de %@", TimeFormatting.duration(isScrubbing ? scrubTime : coordinator.currentTime),
+                    "%@ de %@", TimeFormatting.duration(position),
                     TimeFormatting.duration(coordinator.duration))
             )
             .disabled(!coordinator.commandAvailability.canSeek)
             HStack {
-                Text(TimeFormatting.duration(isScrubbing ? scrubTime : coordinator.currentTime))
+                Text(TimeFormatting.duration(position))
                 Spacer()
                 Text(TimeFormatting.duration(coordinator.duration))
             }

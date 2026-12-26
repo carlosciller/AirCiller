@@ -1,6 +1,9 @@
+import Foundation
+
 @main
 struct SessionPresentationSmokeTest {
     static func main() {
+        checkTimelineScrub()
         precondition(phase(hasFile: false, hasProbe: false) == .empty)
         precondition(phase(hasFile: false, hasProbe: false).diagnosticName == "idle")
         precondition(phase(analyzing: true).diagnosticName == "analyzing")
@@ -34,6 +37,27 @@ struct SessionPresentationSmokeTest {
         precondition(SessionPresentation.empty.inspectorFocus(browsing: true, discoveryAction: false) == .selection)
         precondition(SessionPresentation.empty.inspectorFocus(browsing: false, discoveryAction: false) == .open)
         print("Session presentation: ready, active, pending, recovery and inspector focus: OK")
+    }
+
+    private static func checkTimelineScrub() {
+        let first = UUID()
+        let next = UUID()
+        var drag = TimelineScrub()
+        drag.begin(in: first)
+        precondition(drag.finish(in: first, current: first) == nil, "A click without movement must not seek")
+        drag.begin(in: first)
+        drag.move(to: 370, in: first)
+        precondition(drag.preview(in: first) == 370 && drag.preview(in: next) == nil)
+        precondition(drag.finish(in: first, current: nil) == nil, "Stop or disconnect")
+        drag.begin(in: first)
+        drag.move(to: 370, in: first)
+        precondition(drag.finish(in: first, current: next) == nil, "A new episode or a restart")
+        drag.begin(in: next)
+        drag.move(to: 91, in: next)
+        drag.move(to: 840, in: first)
+        precondition(drag.finish(in: first, current: next) == nil, "An old release cannot finish a newer gesture")
+        precondition(drag.finish(in: next, current: next) == 91)
+        precondition(drag.finish(in: next, current: next) == nil, "A release is consumed only once")
     }
 
     private static func phase(

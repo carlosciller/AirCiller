@@ -338,6 +338,7 @@ final class StreamCoordinator {
     @ObservationIgnored private var removedCurrentRecent = false
     @ObservationIgnored private weak var removedPlayback: RemovedPlayback?
     @ObservationIgnored private var activeSessionID: UUID?
+    var timelineSessionID: UUID? { isStreaming ? activeSessionID : nil }
     @ObservationIgnored private var lastRebufferEvent = Date.distantPast
 
     init(
