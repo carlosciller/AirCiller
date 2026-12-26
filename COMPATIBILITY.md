@@ -36,6 +36,15 @@ To choose a file with a different name, choose Subtitle Options > Add File…
 
 VobSub needs both files with the same base name in the same folder; choose either half to add all populated tracks. The supported index is VobSub v7 with a valid canvas and palette, up to 4 MiB for the index and 256 MiB for its bitmap companion. A text-format `.sub` file is not a VobSub bitmap. See the [external VobSub validation](Docs/EXTERNAL_VOBSUB.md).
 
+## HDR10 with subtitles
+
+For HDR10 in a direct MP4, AirCiller also recognizes mastering-display
+and content-light metadata in the video track's header. Some files
+carry both values there instead of repeating them in the video. The
+[local check](Docs/LIBRARY_REVIEW_2026_12.md#native-playback-preparation)
+covers preparation and track selection. Apple TV output for this case is
+still unverified. Dolby Vision and HLS use their existing checks.
+
 ## Audio conversion and synchronization
 
 Keep Original remains the default; conversion requires an explicit choice.

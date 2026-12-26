@@ -39,10 +39,12 @@ control are already available.
 The [December review](Docs/LIBRARY_REVIEW_2026_12.md) records the local
 results. Three checks still need a different environment:
 
-1. **On the receiver:** use one short example per route. Check the external
-   subtitle, approved audio, automatic advance and Stop/replay. Include
-   two quick seeks before Stop. Local tests already cover loss of control;
-   qualify an actual disconnect only if recovery remains uncertain.
+1. **On the receiver:** check direct MP4 with HDR10 metadata in the file
+   header, manual subtitles and a selected original soundtrack. Start
+   over from the list. On HLS use a short episode pair for rapid seeks,
+   Stop, resume and automatic advance with an approved conversion. The
+   [December review](Docs/LIBRARY_REVIEW_2026_12.md#what-remains-unverified)
+   separates these observations from the local results.
 2. **At the keyboard and trackpad:** verify inspector and popover focus
    with Keyboard Navigation on. Reveal and cancel a row action, then drag
    and scroll. The native outline tests do not establish physical gestures.

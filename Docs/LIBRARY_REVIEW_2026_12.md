@@ -1,8 +1,9 @@
 # Library and playback review, 26 December 2026
 
 This working branch starts at 0.20.1. The full local suite passed at
-`123a46e`, including Swift 6 with warnings as errors, isolated coordinator
-tests, packaging and signature checks on the ad hoc build.
+`6218151`, including Swift 6 with warnings as errors, isolated coordinator
+tests, packaging and signature checks on the ad hoc build. The local
+app measured 147,416,668 bytes against a 165,000,000-byte limit.
 There was no connection to an Apple TV, no change to the installed app,
 and no test against the daily library.
 
@@ -39,6 +40,69 @@ video was MPEG-4 Part 2. FFmpeg warned about frame size and the codec tag.
 This result covers packaging only; it is not evidence that the video is
 supported on a receiver or that HDR output is correct.
 
+## Native playback preparation
+
+A background-only test app used generated 12-second clips, the bundled
+FFmpeg tools and a server bound to the Mac's loopback interface. The
+test redirected caches and session directories to disposable storage,
+supplied a synthetic receiver and stopped at the AirPlay command. It
+used no live device, credentials, microphone or camera.
+
+On H.264 SDR, AVPlayer selected the Spanish WebVTT over an English SRT.
+The second caption covered the interval from 5.000 to 7.300 seconds
+across a six-second segment boundary in the completed HLS package.
+
+The HEVC Main 10 test exposed a different failure. The direct MP4 had
+both mastering-display and content-light boxes, but the video samples
+lacked the corresponding static messages. The earlier build refused
+the file. [Apple's HDR10 file guidance, page 6](https://developer.apple.com/av-foundation/High-Dynamic-Range-Metadata-for-Apple-Devices.pdf#page=6)
+describes the boxes as a valid way to carry that information.
+
+The direct path still tries the original HEVC metadata first. For
+non-Dolby Vision HDR10 only, it can also recognize a complete `mdcv` and
+`clli` pair on the same referenced `hvc1` entry with BT.2020/PQ color.
+It does not synthesize missing values or alter a valid boxed file.
+Fixtures cover 32- and 64-bit chunk offsets, a file with both representations
+and 15 rejection cases. The HLS packager and Dolby Vision policy did not change.
+
+The corrected MP4 had matching input and output hashes for HEVC and
+E-AC-3 packets, retained both sets of HDR values and carried both Spanish
+cues as one text track. AVPlayer offered two options with the same
+track ID: full and forced-only. The full option was selected. An earlier
+test had expected one option; checking the asset's tracks separately
+explains that result. No second subtitle track was present.
+
+### Audio selection and cache reuse
+
+A second fixture on each route offered Spanish DTS, Spanish stereo and
+5.1 E-AC-3, and English E-AC-3. Play waited for a choice. Only the two
+Spanish alternatives were offered. The prepared audio matched the
+chosen input's compressed packets in all five cases on each route:
+
+1. Select the second alternative (5.1).
+2. Start over from Recents.
+3. Replace the external VTT with a new one of the same size, then restart.
+4. Switch to stereo.
+5. Switch back to 5.1.
+
+The updated caption was present on both routes. HLS reused its audio
+and video base when only the text changed. A separate direct MP4 check
+compared file identities while keeping descriptors open to avoid inode
+reuse. Restart reused the prepared file. Replacing the VTT while preserving
+its name, size and modification date produced a new MP4 with the new
+caption. Restart then reused that version.
+
+A first Off check on a temporary path spelled two different ways stopped
+reuse but left entries behind. An eight-byte fixture isolated this to
+creating a previously absent cache below a noncanonical temporary root.
+The standard cache location on the test Mac had no such alias. Using the
+Settings action on a stable disposable root cleared the retained bytes
+and the following playback did not repopulate it. No change was made to
+cache deletion safeguards.
+
+These are local results with blank video and silent tracks. They do not
+establish picture quality, speaker routing or television subtitle rendering.
+
 ## Where the Mac spent less time
 
 These medians compare the implementation immediately before each change
@@ -66,9 +130,14 @@ matched the old parser across 122,880 clean, malformed and partial rows.
 - An inactive window showed the action labels and layout in English and
   Spanish. It cannot prove the keyboard focus ring, material contrast or a
   physical trackpad gesture.
-- Use one short case per route as described in [Testing](../TESTING.md).
-  Include an external WebVTT with a known language, a pending seek followed
-  by Stop, and a replay. Use an equivalent next episode for the audio
-  decision and a natural end. No full codec sweep is called for.
+- Follow [Testing](../TESTING.md) for the affected controls. For direct
+  MP4 use a short HDR10 clip with boxed metadata, identifiable picture
+  and sound, an external WebVTT and two same-language audio alternatives.
+  Confirm the chosen mix and full subtitles survive Play from Beginning.
+  Local metadata checks cannot confirm the display's HDR mode.
+- For HLS, check two quick seeks and Stop while a request is pending.
+  Resume at the last confirmed position. Use a short episode pair to
+  check natural advance with an explicitly approved conversion and
+  verify the grant ends at Stop. No full codec sweep is called for.
 - The [rollback check](INTERRUPTED_SEEK_AND_LIBRARY_ROLLBACK.md#package-and-library-round-trip)
   separates signature and library evidence from launching an older app.
