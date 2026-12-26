@@ -94,13 +94,13 @@ enum SeasonContinuationCoordinatorCheck {
         precondition(coordinator.selectedURL == secondURL)
         var pending = first
         pending.watched = false
-        try checkUnavailableSuccessor(first: second, next: pending)
+        try checkLibraryPlayback(first: second, next: pending)
         print(
             "Continue Season coordinator: selection, busy guard, exact load/resume, active session, completion and missing-file target: OK"
         )
     }
 
-    @MainActor private static func checkUnavailableSuccessor(first: QueueMediaItem, next: QueueMediaItem) throws {
+    @MainActor private static func checkLibraryPlayback(first: QueueMediaItem, next: QueueMediaItem) throws {
         let audio = AudioTrack(
             streamIndex: 1, codec: "eac3", profile: nil, channels: 6, channelLayout: "5.1",
             language: "eng", title: nil, isDefault: true)
@@ -113,6 +113,8 @@ enum SeasonContinuationCoordinatorCheck {
             width: 3840, height: 2160, frameRate: "24", colorTransfer: "smpte2084",
             isDolbyVision: false, dolbyVisionProfile: nil, dolbyVisionLevel: nil,
             dolbyVisionCompatibilityID: nil, audioTracks: [audio], subtitleTracks: [subtitle], chapters: [])
+        try checkPreparedRow(first, info: info)
+        checkConversionScope(first, info: info)
         for direct in [true, false] {
             HistoryStore.saveQueue([first, next])
             if let id = first.seasonID {
@@ -146,5 +148,105 @@ enum SeasonContinuationCoordinatorCheck {
             precondition(model.unavailableSessionItem == nil && !model.unavailableLibraryPaths.contains(next.id))
             model.stop()
         }
+    }
+
+    @MainActor private static func checkPreparedRow(_ item: QueueMediaItem, info: MediaProbe) throws {
+        HistoryStore.saveQueue([item])
+        HistoryStore.saveRecent([])
+        let model = StreamCoordinator(libraryRecovery: nil)
+        defer { model.stop() }
+        model.airPlay.simulateDiscovery(nil)
+        model.loadVideo(item.url, autoStart: false)
+        let probing = model.remoteControlSessionID
+        model.playQueueItem(item)
+        model.playQueueItem(item)
+        precondition(model.isAnalyzing && model.playbackPowerIsActiveForChecks)
+        precondition(model.remoteControlSessionID == probing, "Promote the in-flight analysis instead of restarting")
+        model.stop()
+        precondition(!model.playbackPowerIsActiveForChecks && !model.isAnalyzing)
+
+        model.setSyntheticMediaForChecks(info, url: item.url)
+        model.duration = info.duration
+        model.currentTime = 43
+        model.selectedAudioID = nil
+        model.selectedSubtitleID = info.subtitleTracks[0].id
+        model.subtitleDelay = -0.75
+        model.applyTrackSettings()
+        let ready = model.remoteControlSessionID
+        let recent = model.recentItems[0]
+        model.showConversionAlert = true
+        model.playQueueItem(item)
+        precondition(model.showConversionAlert && !model.isAnalyzing, "Keep the pending decision")
+        model.showConversionAlert = false
+        model.playRecent(recent)
+        model.playQueueItem(item)
+        precondition(model.discoveryStartTime == 43 && model.remoteControlSessionID == ready)
+        precondition(model.selectedAudioID == nil && model.selectedSubtitleID == info.subtitleTracks[0].id)
+        precondition(model.subtitleDelay == -0.75 && !model.isAnalyzing)
+        model.stop()
+
+        model.beginSyntheticPlaybackSessionForChecks()
+        model.airPlay.onPlaybackEnded?()
+        precondition(model.currentTime == info.duration && !model.isStreaming)
+        model.togglePlayback()
+        precondition(model.discoveryStartTime == 0 && model.currentTime == 0, "Replay starts at the beginning")
+        model.stop()
+        model.seek(to: info.duration - 7)
+        model.togglePlayback()
+        precondition(model.discoveryStartTime == info.duration - 7, "Respect an explicit seek into the credits")
+        model.stop()
+
+        // Even a same-size replacement must not inherit stale track indices.
+        try Data().write(to: item.url, options: .atomic)
+        model.playQueueItem(item)
+        precondition(model.isAnalyzing && model.selectedSubtitleID == nil)
+    }
+
+    @MainActor private static func checkConversionScope(_ item: QueueMediaItem, info: MediaProbe) {
+        let dts = AudioTrack(
+            streamIndex: 1, codec: "dts", profile: "DTS-HD MA", channels: 6, channelLayout: "5.1(side)",
+            language: "eng", title: nil, isDefault: true)
+        let receiver = AirPlayDevice(
+            id: "isolated", name: "Synthetic", address: "", port: 0, model: "", osVersion: "",
+            protocolVersion: "", pairing: "", requiresPassword: false)
+        let model = StreamCoordinator(libraryRecovery: nil)
+        defer { model.stop() }
+        model.setSyntheticMediaForChecks(info, url: item.url)
+        model.audioTracks = [dts]
+        model.selectedAudioID = dts.id
+        model.duration = info.duration
+        model.network.simulateReadyForChecks()
+        model.airPlay.simulateDiscovery([receiver])
+        var requests: [AudioOutputMode] = []
+        model.captureHLSRequestForChecks = { _, audio, _, mode in
+            precondition(audio == dts)
+            requests.append(mode)
+        }
+        model.start()
+        precondition(model.showConversionAlert && requests.isEmpty)
+        model.confirmAudioConversion()
+        model.stop(preservingPlaylist: true)
+        model.start()
+        precondition(requests == [.compatible, .compatible], "Equivalent episode retains consent")
+
+        var edit = model.trackSettings
+        edit.subtitleDelay = 0.25
+        model.trackSettings = edit
+        model.stop()
+        model.playQueueItem(item)
+        precondition(model.showConversionAlert && requests.count == 2, "Stop ends the session grant")
+        model.confirmAudioConversion(rememberForPlaylist: false)
+        model.airPlay.onPlaybackStopped?()
+        model.togglePlayback()
+        precondition(model.showConversionAlert && requests.count == 3, "Receiver Stop ends a one-off grant")
+        model.confirmAudioConversion()
+        model.isPreparing = false
+        model.isStreaming = true
+        edit = model.trackSettings
+        edit.audioOutputMode = .original
+        model.trackSettings = edit
+        model.applyTrackSettings()
+        precondition(model.showConversionAlert && requests.count == 4, "Keep Original revokes the previous grant")
+        model.stop()
     }
 }

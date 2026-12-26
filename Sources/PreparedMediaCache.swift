@@ -36,7 +36,7 @@ actor PreparedMediaCache {
         let digest: String?
     }
 
-    fileprivate struct SourceIdentity: Codable, Equatable, Sendable {
+    struct SourceIdentity: Codable, Equatable, Sendable {
         let path: String
         let device: Int32
         let inode: UInt64

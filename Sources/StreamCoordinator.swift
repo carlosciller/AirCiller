@@ -71,9 +71,11 @@ final class StreamCoordinator {
     private(set) var preparedPlaybackInformation: PreparedPlaybackInformation?
     private(set) var selectedURL: URL?
     private(set) var probeInfo: MediaProbe?
+    @ObservationIgnored private var probedSource: PreparedMediaCache.SourceIdentity?
     var status = "Listo"
     var detail = "Elige una película y AirCiller comprobará todas sus pistas."
-    private(set) var isAnalyzing = false
+    private var activeAnalysis: (id: UUID, autoStart: Bool)?
+    var isAnalyzing: Bool { activeAnalysis != nil }
     private var automaticStartWait = AutomaticPlaybackStartWait()
     private(set) var discoveryStartTime: Double?
     private(set) var discoveryNeedsRetry = false
@@ -112,7 +114,17 @@ final class StreamCoordinator {
     var selectedSubtitleID: String?
     var audioDelay: Double = 0
     var subtitleDelay: Double = 0
-    var audioOutputMode: AudioOutputMode = .original
+    // The conversion dialog grants permission for this session only. It
+    // must not replace the explicit output selected in the inspector.
+    private var sessionAudioOutput: AudioOutputMode?
+    private var inspectorAudioOutput: AudioOutputMode = .original
+    var audioOutputMode: AudioOutputMode {
+        get { sessionAudioOutput ?? inspectorAudioOutput }
+        set {
+            sessionAudioOutput = nil
+            inspectorAudioOutput = newValue
+        }
+    }
     private(set) var preferredAudioLanguage: String =
         UserDefaults.standard.string(forKey: "preferredAudioLanguage") ?? ""
     private(set) var preferredSubtitleLanguage: String =
@@ -251,6 +263,7 @@ final class StreamCoordinator {
             precondition(CommandLine.arguments.contains("--skip-device-scan"))
             selectedURL = url
             probeInfo = info
+            probedSource = try? PreparedMediaCache.SourceIdentity(url)
             audioTracks = info.audioTracks
             subtitleTracks = info.subtitleTracks
         }
@@ -335,7 +348,6 @@ final class StreamCoordinator {
     @ObservationIgnored private var authorizationRetryPolicy = AirPlayAuthorizationRetryPolicy()
     @ObservationIgnored private var authorizationRenewalSessionID: UUID?
     @ObservationIgnored private let mediaAnalysisTasks = MediaAnalysisTasks()
-    @ObservationIgnored private var activeAnalysisID: UUID?
     @ObservationIgnored private var terminationObserver: NSObjectProtocol?
     @ObservationIgnored private var itemEndObserver: NSObjectProtocol?
     @ObservationIgnored private var itemErrorObserver: NSObjectProtocol?
@@ -579,11 +591,14 @@ final class StreamCoordinator {
             )
         }
         set {
+            if selectedAudioID != newValue.audioID || audioOutputMode != newValue.audioOutputMode {
+                playlistAudioConsent.reset()
+                audioOutputMode = newValue.audioOutputMode
+            }
             selectedAudioID = newValue.audioID
             selectedSubtitleID = newValue.subtitleID
             audioDelay = newValue.audioDelay
             subtitleDelay = newValue.subtitleDelay
-            audioOutputMode = newValue.audioOutputMode
         }
     }
 
@@ -1211,6 +1226,7 @@ final class StreamCoordinator {
         selectedURL = url
         removedCurrentRecent = false
         probeInfo = nil
+        probedSource = nil
         audioTracks = []
         subtitleTracks = []
         chapters = []
@@ -1250,20 +1266,20 @@ final class StreamCoordinator {
         status = "Analizando la película…"
         detail = "Comprobando duración, Dolby Vision, HDR, audio, subtítulos y capítulos."
         let analysisID = UUID()
-        activeAnalysisID = analysisID
-        isAnalyzing = true
+        activeAnalysis = (analysisID, autoStart)
         touchRecent(url: url, duration: 0, position: currentTime)
 
         mediaAnalysisTasks.replacePrimary(
             with: Task { [weak self] in
                 guard let self else { return }
                 do {
+                    let source = try? PreparedMediaCache.SourceIdentity(url)
                     let info = try await MediaProbeService.probe(url: url)
                     try Task.checkCancellation()
-                    guard self.activeAnalysisID == analysisID else { return }
-                    let automaticStartID = autoStart ? self.automaticStartWait.begin() : nil
-                    self.activeAnalysisID = nil
-                    self.isAnalyzing = false
+                    guard let analysis = self.activeAnalysis, analysis.id == analysisID else { return }
+                    let automaticStartID = analysis.autoStart ? self.automaticStartWait.begin() : nil
+                    self.activeAnalysis = nil
+                    self.probedSource = source
                     self.probeInfo = info
                     self.audioTracks = info.audioTracks
                     self.subtitleTracks = info.subtitleTracks
@@ -1304,15 +1320,14 @@ final class StreamCoordinator {
                         await self.startAfterNetworkSettles(waitID: automaticStartID)
                     }
                 } catch is CancellationError {
-                    if self.activeAnalysisID == analysisID {
-                        self.activeAnalysisID = nil
-                        self.isAnalyzing = false
+                    if self.activeAnalysis?.id == analysisID {
+                        self.activeAnalysis = nil
+                        self.transitionPower.end()
                     }
                     return
                 } catch {
-                    guard !Task.isCancelled, self.activeAnalysisID == analysisID else { return }
-                    self.activeAnalysisID = nil
-                    self.isAnalyzing = false
+                    guard !Task.isCancelled, self.activeAnalysis?.id == analysisID else { return }
+                    self.activeAnalysis = nil
                     self.hasError = true
                     self.transitionPower.end()
                     self.status = "No se pudo analizar la película"
@@ -1322,6 +1337,9 @@ final class StreamCoordinator {
     }
 
     func start() {
+        // Natural completion parks the clock at the end. A manual seek, even
+        // into the credits, must still start from the point the user chose.
+        if !isStreaming, duration > 0, currentTime >= duration { currentTime = 0 }
         start(at: moviePosition)
     }
 
@@ -1419,7 +1437,7 @@ final class StreamCoordinator {
             let authorized = playlistAudioConsent.authorizedOutput(
                 for: audio, isDirectMP4: info.isHDR && selectedSubtitle != nil, audioDelay: audioDelay)
         {
-            audioOutputMode = authorized
+            sessionAudioOutput = authorized
         }
         guard
             audioOutputMode.isAvailable(
@@ -1547,7 +1565,7 @@ final class StreamCoordinator {
         } else {
             playlistAudioConsent.reset()
         }
-        audioOutputMode = mode
+        sessionAudioOutput = mode
         continueStart(at: pendingStartTime)
     }
 
@@ -1660,6 +1678,7 @@ final class StreamCoordinator {
         remoteControlSessionID = UUID()
         remoteReceiverObservation = nil
         preparedPlaybackInformation = nil
+        sessionAudioOutput = nil
         if !preservingPlaylist {
             playlistAudioConsent.reset()
             remoteSessionAudioLanguage = nil
@@ -1667,8 +1686,7 @@ final class StreamCoordinator {
         }
         if !preservingTransition { transitionPower.end() }
         saveStoppedPosition()
-        activeAnalysisID = nil
-        isAnalyzing = false
+        activeAnalysis = nil
         automaticStartWait.cancel()
         discoveryStartTime = nil
         discoveryNeedsRetry = false
@@ -1704,11 +1722,36 @@ final class StreamCoordinator {
     @discardableResult
     private func playLibraryItem(_ url: URL, startingAt position: Double? = nil) -> Bool {
         guard !libraryNeedsRecovery else { return false }
-        if selectedURL == url, isStreaming {
-            if !isPlaying { togglePlayback() }
-            return true
+        if selectedURL == url {
+            if isStreaming {
+                if !isPlaying { togglePlayback() }
+                return true
+            }
+            if isAnalyzing {
+                // A first Play during the initial probe promotes it to autoplay.
+                // Subsequent clicks must not restart that same probe.
+                if activeAnalysis?.autoStart == false {
+                    transitionPower.begin()
+                    activeAnalysis?.autoStart = true
+                }
+                return true
+            }
+            if isWaitingToStart || isPreparing || showConversionAlert || airPlay.isPairingPresented {
+                return true
+            }
         }
         guard libraryFileExists(url) else { return false }
+        if selectedURL == url, probeInfo != nil, probedSource?.isCurrent() == true {
+            // Reuse the inspector's applied tracks, including manually attached subtitles.
+            // An explicit restart or a different file at this path still needs a fresh probe.
+            let watched = queueItems.first(where: { $0.path == url.path })?.watched == true
+            let resume = position ?? (watched ? 0 : moviePosition)
+            currentTime = LibraryProgress.restartsAtBeginning(resume, duration: movieDuration) ? 0 : resume
+            removedCurrentRecent = false
+            touchRecent(url: url, duration: movieDuration, position: currentTime)
+            start()
+            return true
+        }
         loadVideo(url, autoStart: true, startingAt: position)
         return true
     }
@@ -2767,6 +2810,7 @@ final class StreamCoordinator {
         } else {
             transitionPower.end()
             playlistAudioConsent.reset()
+            sessionAudioOutput = nil
             status = "Reproducción terminada"
             detail = "No hay otro título después en la playlist."
         }
@@ -2774,6 +2818,7 @@ final class StreamCoordinator {
 
     private func playbackStoppedByReceiver() {
         playlistAudioConsent.reset()
+        sessionAudioOutput = nil
         transitionPower.end()
         saveStoppedPosition()
         cleanupRuntime()

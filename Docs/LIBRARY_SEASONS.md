@@ -24,8 +24,17 @@ item starts over. The final 30 seconds also count as a restart, so the
 lists do not offer a timestamp there. Opening a longer copy can make a
 saved position usable again once AirCiller reads the new duration.
 
-Choose **Play** on the active item in either list to resume a pause.
-If it's already playing, the session and track choices stay in place.
+Choose **Play** in either list while AirCiller is still reading the file
+to start it when analysis finishes. Play on the same loaded file keeps
+your applied audio, subtitles and timing. A replacement at the same path
+is analyzed again. Repeating Play during preparation leaves that request
+alone. During playback it resumes a pause or leaves the movie playing.
+
+Audio conversion approved at the prompt lasts for that session. Stop or
+the end of the playlist clears the approval, even when replaying the
+same file. An output you select in Audio & Subtitles stays selected for
+the loaded file. Choosing Keep Original clears the previous approval.
+
 Use **Play from Beginning** to start over. Selecting a season whose next
 episode is already on screen leaves the player and its live position in view.
 The season preview returns when it points to another episode.
