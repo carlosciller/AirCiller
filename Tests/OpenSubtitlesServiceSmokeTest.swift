@@ -137,6 +137,23 @@ struct OpenSubtitlesServiceSmokeTest {
             throw NSError(domain: "OpenSubtitlesServiceSmokeTest.DuplicateOrExtremeRating", code: 6)
         }
 
-        print("OpenSubtitles file hash, REST requests, and result decoding: OK")
+        let filters = OpenSubtitlesSearchPage.Filters("Example", language: "eng")
+        let another = OpenSubtitlesSearchPage.Filters("Other", language: "eng")
+        let translated = OpenSubtitlesSearchPage.Filters("Example", language: "spa")
+        var page = OpenSubtitlesSearchPage(filters: filters, content: .loading(exactFirst: true))
+        let second = unusual[1]
+        precondition(page.selection(second.id, for: filters) == nil)
+        page.content = .results(.init(results: unusual, usedExactFileMatch: false))
+        precondition(page.selection(second.id, for: filters) == second)
+        precondition(page.selection(nil, for: filters) == nil)
+        precondition(page.selection("missing", for: filters) == nil)
+        precondition(page.selection(second.id, for: another) == nil)
+        precondition(page.selection(second.id, for: translated) == nil)
+        precondition(page.selection(second.id, for: .init(" Example ", language: "eng")) == second)
+        page.content = .failed("Offline", needsConfiguration: false)
+        guard case .idle = page.visible(for: translated), case .failed = page.visible(for: filters) else {
+            throw NSError(domain: "OpenSubtitlesServiceSmokeTest.StaleError", code: 7)
+        }
+        print("OpenSubtitles file hash, REST requests, result decoding and scoped selection: OK")
     }
 }

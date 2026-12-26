@@ -113,6 +113,39 @@ struct OpenSubtitlesSearchOutcome: Equatable, Sendable {
     let usedExactFileMatch: Bool
 }
 
+/// A completed lookup belongs to its submitted filters, not the current
+/// text field. Editing either filter never sends a request on its own.
+struct OpenSubtitlesSearchPage {
+    struct Filters: Equatable {
+        let title: String
+        let language: String
+
+        init(_ title: String, language: String) {
+            self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.language = language
+        }
+    }
+
+    enum Content {
+        case idle
+        case loading(exactFirst: Bool)
+        case results(OpenSubtitlesSearchOutcome)
+        case failed(String, needsConfiguration: Bool)
+    }
+
+    let filters: Filters
+    var content: Content
+
+    func visible(for current: Filters) -> Content {
+        filters == current ? content : .idle
+    }
+
+    func selection(_ id: String?, for current: Filters) -> OpenSubtitlesSearchResult? {
+        guard let id, case .results(let outcome) = visible(for: current) else { return nil }
+        return outcome.results.first { $0.id == id }
+    }
+}
+
 enum OpenSubtitlesError: LocalizedError, Sendable {
     case notConfigured
     case incompleteAccount

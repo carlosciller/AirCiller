@@ -14,7 +14,7 @@
 "Película de la sesión actual" = "Película de la sesión actual";
 "La película se preparará con estas pistas y continuará desde la posición actual." = "La película se preparará con estas pistas y continuará desde la posición actual.";
 "No se pudieron buscar los subtítulos" = "No se pudieron buscar los subtítulos";
-"Busca por título o comprueba la coincidencia del archivo." = "Busca por título o comprueba la coincidencia del archivo.";
+"Elige el título y el idioma y pulsa Buscar." = "Elige el título y el idioma y pulsa Buscar.";
 "La instalación de AirCiller está incompleta: falta FFmpeg. Vuelve a descargar e instalar AirCiller." = "La instalación de AirCiller está incompleta: falta FFmpeg. Vuelve a descargar e instalar AirCiller.";
 "La instalación de AirCiller está incompleta: falta ffprobe. Vuelve a descargar e instalar AirCiller." = "La instalación de AirCiller está incompleta: falta ffprobe. Vuelve a descargar e instalar AirCiller.";
 
@@ -154,13 +154,16 @@
 "Cualquier idioma" = "Cualquier idioma";
 "Buscar" = "Buscar";
 "Buscando una coincidencia para este archivo…" = "Buscando una coincidencia para este archivo…";
+"Buscando por título…" = "Buscando por título…";
 "No hay resultados" = "No hay resultados";
 "Prueba con otro título o idioma." = "Prueba con otro título o idioma.";
 "Abrir Ajustes" = "Abrir Ajustes";
 "Coincidencias exactas para este archivo" = "Coincidencias exactas para este archivo";
 "No hubo coincidencia exacta. Resultados por título" = "No hubo coincidencia exacta. Resultados por título";
-"La búsqueda es manual. AirCiller no sube el vídeo ni busca en segundo plano." = "La búsqueda es manual. AirCiller no sube el vídeo ni busca en segundo plano.";
-"Descargar y usar" = "Descargar y usar";
+"OpenSubtitles no recibe el vídeo. Para usar la pista, pulsa «Aplicar cambios» en Audio y subtítulos." = "OpenSubtitles no recibe el vídeo. Para usar la pista, pulsa «Aplicar cambios» en Audio y subtítulos.";
+"Descargar y seleccionar" = "Descargar y seleccionar";
+"Nueva búsqueda" = "Nueva búsqueda";
+"%lld descarga" = "%lld descarga";
 "Descargando…" = "Descargando…";
 "Fuente verificada" = "Fuente verificada";
 "Solo partes forzadas" = "Solo partes forzadas";
