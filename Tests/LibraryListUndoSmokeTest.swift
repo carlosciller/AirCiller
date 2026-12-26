@@ -48,8 +48,16 @@ struct LibraryListUndoSmokeTest {
         guard let clearUndo = LibraryListUndo(before: fullHistory, after: [RecentMediaItem]()) else {
             throw Failure(message: "bounded clear undo missing")
         }
+        var restoredIDs: [String] = []
         let boundedRestore = clearUndo.applying(
-            to: [extra, latestActive], maximumCount: HistoryStore.maximumRecentItems)
+            to: [extra, latestActive], maximumCount: HistoryStore.maximumRecentItems
+        ) { item in
+            restoredIDs.append(item.id)
+            return item
+        }
+        try require(
+            restoredIDs == fullHistory.dropLast(2).map(\.id),
+            "a deleted opening cannot write through to a newer opening or an entry outside the limit")
         try require(boundedRestore.count == HistoryStore.maximumRecentItems, "recent limit after clear undo")
         try require(boundedRestore.first == extra, "new opening retained at recent limit")
         try require(boundedRestore.last == latestActive, "latest active progress retained even at old tail")

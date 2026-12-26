@@ -98,8 +98,10 @@ Folder membership, expansion, watched status and position persist locally.
 Existing Playlist entries decode without the new optional fields. Missing group
 metadata can be reconstructed from episode folder identifiers. Relinking retains
 episode state. Episode moves stay inside their season; moving a season moves
-its episodes together. Removal changes only the library; Undo restores membership
-and order. Original files are untouched.
+its episodes together. Removal changes only the library; it never deletes a file
+or stops the movie. If you keep watching after removing the current entry,
+Undo restores it at the last position you reached, even if you have since
+opened another file. An entry you reopened separately keeps its newer progress.
 
 The context menu supports watched/unwatched marking. Natural completion marks
 an episode watched before the existing next-item flow. Manual marking preserves

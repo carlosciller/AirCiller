@@ -49,6 +49,52 @@ enum RecentHistoryCoordinatorCheck {
             precondition(model.recentItems.first?.id == item.id && model.currentTime == 59)
             model.stop()
         }
+        for position in [9.0, 73.0, 709.0, 720.0] {
+            checkUndoAfterSwitch(to: position)
+        }
         print("Recents removal during playback, progress, Undo/Redo, Stop and reopen: OK")
+    }
+
+    @MainActor private static func checkUndoAfterSwitch(to position: Double) {
+        let item = QueueMediaItem(
+            path: "/synthetic-history/episode.mkv", title: "Episode", lastPosition: 31, duration: 720,
+            displayTitleOverride: "Edited")
+        let other = QueueMediaItem(path: "/synthetic-history/other.mkv", title: "Other", lastPosition: 127)
+        HistoryStore.saveQueue([item, other])
+        HistoryStore.saveRecent([])
+        let model = StreamCoordinator(libraryRecovery: nil)
+        let undo = UndoManager()
+        undo.groupsByEvent = false
+        model.setLibraryUndoManager(undo)
+        model.loadVideo(item.url, autoStart: false)
+        model.stop()
+        model.duration = 720
+        model.beginSyntheticPlaybackSessionForChecks()
+        undo.beginUndoGrouping()
+        model.clearQueue()
+        model.clearRecent()
+        undo.endUndoGrouping()
+        model.airPlay.onPlaybackUpdate?(73, 720, true)
+        if position == 720 {
+            model.airPlay.onPlaybackEnded?()
+        } else {
+            model.airPlay.onPlaybackUpdate?(position, 720, false)
+        }
+        model.loadVideo(other.url, autoStart: false)
+        model.stop()
+        undo.undo()
+        undo.redo()
+        undo.undo()
+        let queue = HistoryStore.loadQueue()
+        let expectedStart = position > 690 ? 0 : position
+        precondition(queue.count == 2 && queue.last == other)
+        precondition(queue[0].displayTitleOverride == "Edited" && queue[0].lastPosition == position)
+        precondition((queue[0].watched == true) == (position == 720))
+        precondition(HistoryStore.loadRecent().first { $0.id == item.id }?.lastPosition == expectedStart)
+        let reopened = StreamCoordinator(libraryRecovery: nil)
+        reopened.loadVideo(item.url, autoStart: false)
+        // A near-end position is reset after analysis, not on initial selection.
+        precondition(reopened.currentTime == (position == 720 ? 0 : position))
+        reopened.stop()
     }
 }

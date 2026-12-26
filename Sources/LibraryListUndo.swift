@@ -24,7 +24,9 @@ struct LibraryListUndo<Item: Identifiable> {
         self.removedIDs = removedIDs
     }
 
-    func applying(to current: [Item], maximumCount: Int? = nil) -> [Item] {
+    func applying(
+        to current: [Item], maximumCount: Int? = nil, restoring: (Item) -> Item = { $0 }
+    ) -> [Item] {
         var result = current.filter { !removedIDs.contains($0.id) }
         var indexByID: [Item.ID: Int] = [:]
         indexByID.reserveCapacity(result.count + restoredItems.count)
@@ -34,7 +36,7 @@ struct LibraryListUndo<Item: Identifiable> {
             // Older removed entries remain removed if new openings have filled its limit.
             if let maximumCount, result.count >= maximumCount { break }
             indexByID[item.id] = result.count
-            result.append(item)
+            result.append(restoring(item))
         }
 
         // Entries added since the action keep their slots; only the remembered IDs reorder.

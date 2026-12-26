@@ -326,6 +326,7 @@ final class StreamCoordinator {
     @ObservationIgnored private var pendingStartTime: Double = 0
     @ObservationIgnored private var lastHistorySave = Date.distantPast
     @ObservationIgnored private var removedCurrentRecent = false
+    @ObservationIgnored private weak var removedPlayback: RemovedPlayback?
     @ObservationIgnored private var activeSessionID: UUID?
     @ObservationIgnored private var lastRebufferEvent = Date.distantPast
 
@@ -1187,6 +1188,7 @@ final class StreamCoordinator {
     // A missing successor must not leave the completed movie's tracks and
     // Play command attached to the new error. Do not mark the successor as opened.
     private func selectUnpreparedMovie(_ url: URL, startingAt requestedStart: Double? = nil) {
+        removedPlayback = nil
         selectedURL = url
         removedCurrentRecent = false
         probeInfo = nil
@@ -1734,6 +1736,33 @@ final class StreamCoordinator {
         libraryUndoManager = manager
     }
 
+    // Only the Undo actions own this bookmark. Removing an entry does not
+    // stop playback, and the same opening can be removed from both lists.
+    @MainActor private final class RemovedPlayback {
+        let path: String
+        var position: Double = 0
+        var duration: Double = 0
+        var finished = false
+
+        init(path: String) { self.path = path }
+    }
+
+    private func playbackRemovedBy<Item>(_ edit: LibraryListUndo<Item>) -> RemovedPlayback? where Item.ID == String {
+        guard !edit.restoredItems.isEmpty, let path = selectedURL?.path,
+            edit.restoredItems.contains(where: { $0.id == path })
+        else { return nil }
+        if let removedPlayback { return removedPlayback }
+        let playback = RemovedPlayback(path: path)
+        removedPlayback = playback
+        return playback
+    }
+
+    private func rememberRemovedPlayback() {
+        guard let removedPlayback, movieDuration > 0 else { return }
+        removedPlayback.position = moviePosition
+        removedPlayback.duration = movieDuration
+    }
+
     private func registerQueueUndo(before items: [QueueMediaItem], actionName: String, removedSeason: String? = nil) {
         guard let edit = LibraryListUndo(before: items, after: queueItems) else { return }
         registerQueueUndo(edit, focus: focusedQueueRow, actionName: actionName, removedSeason: removedSeason)
@@ -1751,14 +1780,22 @@ final class StreamCoordinator {
                 removalsDuringImport[removedSeason] = edit.restoredItems.isEmpty ? nil : queueEdit
             }
         }
-        libraryUndoManager?.registerUndo(withTarget: self) { coordinator in
+        libraryUndoManager?.registerUndo(withTarget: self) { [playback = playbackRemovedBy(edit)] coordinator in
             MainActor.assumeIsolated {
                 coordinator.registerQueueUndo(
                     edit.inverse(in: coordinator.queueItems), focus: coordinator.focusedQueueRow,
                     actionName: actionName,
                     removedSeason: removedSeason
                 )
-                coordinator.queueItems = edit.applying(to: coordinator.queueItems)
+                coordinator.rememberRemovedPlayback()
+                coordinator.queueItems = edit.applying(to: coordinator.queueItems) { item in
+                    guard let playback, playback.path == item.id, playback.duration > 0 else { return item }
+                    var restored = item
+                    restored.lastPosition = playback.position
+                    restored.duration = playback.duration
+                    if playback.finished { restored.watched = true }
+                    return restored
+                }
                 coordinator.focusedQueueRow = coordinator.visibleQueueRow(focus)
                 HistoryStore.saveQueue(coordinator.queueItems)
             }
@@ -1772,17 +1809,28 @@ final class StreamCoordinator {
     }
 
     private func registerRecentUndo(_ edit: LibraryListUndo<RecentMediaItem>, focus: String?, actionName: String) {
-        libraryUndoManager?.registerUndo(withTarget: self) { coordinator in
+        libraryUndoManager?.registerUndo(withTarget: self) { [playback = playbackRemovedBy(edit)] coordinator in
             MainActor.assumeIsolated {
-                coordinator.applyRecentUndo(edit, focus: focus, actionName: actionName)
+                coordinator.applyRecentUndo(edit, focus: focus, actionName: actionName, playback: playback)
             }
         }
         libraryUndoManager?.setActionName(L10n.text(actionName))
     }
 
-    private func applyRecentUndo(_ edit: LibraryListUndo<RecentMediaItem>, focus: String?, actionName: String) {
+    private func applyRecentUndo(
+        _ edit: LibraryListUndo<RecentMediaItem>, focus: String?, actionName: String, playback: RemovedPlayback?
+    ) {
         registerRecentUndo(edit.inverse(in: recentItems), focus: focusedRecentItemID, actionName: actionName)
-        recentItems = edit.applying(to: recentItems, maximumCount: HistoryStore.maximumRecentItems)
+        rememberRemovedPlayback()
+        recentItems = edit.applying(to: recentItems, maximumCount: HistoryStore.maximumRecentItems) { item in
+            guard let playback, playback.path == item.id, playback.duration > 0 else { return item }
+            var restored = item
+            restored.duration = playback.duration
+            restored.lastPosition =
+                LibraryProgress.restartsAtBeginning(playback.position, duration: playback.duration)
+                ? 0 : playback.position
+            return restored
+        }
         focusedRecentItemID = focus.flatMap { id in recentItems.contains { $0.id == id } ? id : nil }
         saveEditedRecents()
     }
@@ -1791,12 +1839,7 @@ final class StreamCoordinator {
     // analysis and Stop. Undo restores the latest position, not a stale one.
     private func saveEditedRecents() {
         if let selectedURL {
-            let current = recentItems.firstIndex { $0.path == selectedURL.path }
-            if removedCurrentRecent, let current, movieDuration > 0 {
-                recentItems[current].lastPosition = recentPosition
-                recentItems[current].duration = movieDuration
-            }
-            removedCurrentRecent = current == nil
+            removedCurrentRecent = !recentItems.contains { $0.path == selectedURL.path }
         }
         HistoryStore.saveRecent(recentItems)
     }
@@ -2666,6 +2709,7 @@ final class StreamCoordinator {
     private func playbackFinished() {
         guard activeSessionID != nil else { return }
         currentTime = duration
+        removedPlayback?.finished = true
         saveCurrentPosition(force: true)
         if let selectedURL, let index = queueItems.firstIndex(where: { $0.path == selectedURL.path }) {
             queueItems[index].watched = true
@@ -2797,6 +2841,7 @@ final class StreamCoordinator {
         guard let selectedURL, duration > 0 else { return }
         if !force, Date().timeIntervalSince(lastHistorySave) < 5 { return }
         lastHistorySave = Date()
+        rememberRemovedPlayback()
         let position = moviePosition
         let originalDuration = movieDuration
         let storedPosition = recentPosition
