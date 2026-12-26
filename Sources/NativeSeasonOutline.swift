@@ -67,10 +67,28 @@ struct NativeSeasonOutline: NSViewRepresentable {
 
         init(_ owner: StreamCoordinator) { self.owner = owner }
 
+        private var selectionID: String? {
+            owner.focusedQueueItemID ?? owner.focusedQueueSeasonID.map { "season:" + $0 }
+        }
+
+        private var acceptsCommands: Bool {
+            owner.libraryTab == .playlist && !owner.libraryNeedsRecovery
+        }
+
+        // AppKit may still show the previous selection until SwiftUI refreshes
+        // the outline. Never move, play or remove that row in the meantime.
+        private var selectedNode: Node? {
+            guard acceptsCommands, let selectionID, let outline, outline.selectedRow >= 0,
+                let node = outline.item(atRow: outline.selectedRow) as? Node,
+                node === nodes[selectionID]
+            else { return nil }
+            return node
+        }
+
         func refresh(_ outline: NSOutlineView) {
             let current = owner.isStreaming ? owner.selectedURL?.path : nil
             let playing = current != nil && owner.isPlaying
-            let selection = owner.focusedQueueItemID ?? owner.focusedQueueSeasonID.map { "season:" + $0 }
+            let selection = selectionID
             let items = owner.queueItems
             let reload =
                 self.outline !== outline || lastGroups != owner.seasonFolders
@@ -169,29 +187,30 @@ struct NativeSeasonOutline: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, rowActionsForRow row: Int, edge: NSTableView.RowActionEdge)
             -> [NSTableViewRowAction]
         {
-            guard edge == .trailing, tableView === outline, !owner.libraryNeedsRecovery,
-                let item = movie(at: row)
+            guard edge == .trailing, acceptsCommands, let outline, tableView === outline,
+                row >= 0, row < outline.numberOfRows,
+                let node = outline.item(atRow: row) as? Node, node.movie != nil
             else { return [] }
-            let id = item.id
             return [
                 NSTableViewRowAction(style: .regular, title: L10n.text("Quitar")) { [weak self] _, index in
-                    self?.removeMovie(at: index, matching: id)
+                    self?.removeMovie(at: index, matching: node)
                 }
             ]
         }
 
-        private func movie(at row: Int) -> QueueMediaItem? {
-            guard let outline, row >= 0, row < outline.numberOfRows else { return nil }
-            return (outline.item(atRow: row) as? Node)?.movie
-        }
-
-        func removeMovie(at row: Int, matching id: String) {
-            guard let movie = movie(at: row), movie.id == id else { return }
+        @discardableResult
+        func removeMovie(at row: Int, matching item: Any) -> Bool {
+            guard acceptsCommands, let outline, row >= 0, row < outline.numberOfRows,
+                let node = item as? Node, nodes[node.id] === node,
+                outline.item(atRow: row) as? Node === node, let movie = node.movie,
+                owner.queueItems.contains(where: { $0.id == movie.id })
+            else { return false }
             owner.removeQueueItem(movie)
+            return true
         }
 
         func removeSelection() {
-            guard let row = outline?.selectedRow, let movie = movie(at: row) else { return }
+            guard let movie = selectedNode?.movie else { return }
             owner.removeQueueItem(movie)
         }
 
@@ -233,14 +252,10 @@ struct NativeSeasonOutline: NSViewRepresentable {
                     cell.showStatus(movie.seasonID == nil ? "film" : "tv", text: length)
                     cell.symbol.setAccessibilityLabel(L10n.text("Pendiente"))
                 }
-                let id = movie.id
                 cell.setAccessibilityCustomActions([
                     NSAccessibilityCustomAction(name: L10n.text("Quitar de la playlist")) { [weak self] in
-                        guard let self, let node = self.nodes[id], let movie = node.movie,
-                            !self.owner.libraryNeedsRecovery
-                        else { return false }
-                        self.owner.removeQueueItem(movie)
-                        return true
+                        guard let self, let row = self.outline?.row(forItem: node) else { return false }
+                        return self.removeMovie(at: row, matching: node)
                     }
                 ])
             }
@@ -279,7 +294,7 @@ struct NativeSeasonOutline: NSViewRepresentable {
             owner.setSeasonExpanded(group.id, expanded: expanded)
         }
         @objc func activate() {
-            guard let outline, let node = outline.item(atRow: outline.selectedRow) as? Node else { return }
+            guard let outline, let node = selectedNode else { return }
             if let movie = node.movie {
                 owner.playQueueItem(movie)
             } else if outline.isItemExpanded(node) {
@@ -289,7 +304,9 @@ struct NativeSeasonOutline: NSViewRepresentable {
             }
         }
         func menu(_ row: Int) -> NSMenu? {
-            guard !owner.libraryNeedsRecovery, let outline, let node = outline.item(atRow: row) as? Node else {
+            guard acceptsCommands, let outline, row >= 0, row < outline.numberOfRows,
+                let node = outline.item(atRow: row) as? Node
+            else {
                 return nil
             }
             outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
@@ -336,9 +353,7 @@ struct NativeSeasonOutline: NSViewRepresentable {
         // A command belongs to the row that opened its menu. Don't redirect a
         // delayed action to the next selection or a reimported file.
         private func target(of sender: NSMenuItem) -> Node? {
-            guard sender.isEnabled, !owner.libraryNeedsRecovery, let node = sender.representedObject as? Node,
-                nodes[node.id] === node, let outline, outline.selectedRow >= 0,
-                outline.item(atRow: outline.selectedRow) as? Node === node
+            guard sender.isEnabled, let node = sender.representedObject as? Node, selectedNode === node
             else { return nil }
             return node
         }
@@ -422,12 +437,7 @@ struct NativeSeasonOutline: NSViewRepresentable {
             if target(of: sender) != nil { moveSelection(1) }
         }
         func moveSelection(_ offset: Int) {
-            guard let outline, let node = outline.item(atRow: outline.selectedRow) as? Node else { return }
-            if let movie = node.movie {
-                owner.focusQueueItem(movie)
-            } else if let group = node.group {
-                owner.focusQueueSeason(group.id)
-            }
+            guard selectedNode != nil else { return }
             _ = owner.moveFocusedQueueItem(by: offset)
         }
         func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)?
@@ -441,6 +451,7 @@ struct NativeSeasonOutline: NSViewRepresentable {
             _ outlineView: NSOutlineView, validateDrop info: any NSDraggingInfo,
             proposedItem item: Any?, proposedChildIndex index: Int
         ) -> NSDragOperation {
+            guard acceptsCommands, outlineView === outline else { return [] }
             if info.draggingPasteboard.availableType(from: [.fileURL]) != nil { return .copy }
             guard info.draggingSource as? NSOutlineView === outlineView,
                 let id = info.draggingPasteboard.string(forType: Self.dragType), let source = nodes[id],
@@ -494,6 +505,7 @@ struct NativeSeasonOutline: NSViewRepresentable {
             _ outlineView: NSOutlineView, acceptDrop info: any NSDraggingInfo,
             item: Any?, childIndex index: Int
         ) -> Bool {
+            guard acceptsCommands, outlineView === outline else { return false }
             if let urls = info.draggingPasteboard.readObjects(
                 forClasses: [NSURL.self],
                 options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty

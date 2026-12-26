@@ -952,14 +952,48 @@ struct LibraryCoordinatorSmokeTest {
                 && adapter.tableView(outline, rowActionsForRow: 2, edge: .trailing).count == 1
                 && adapter.tableView(outline, rowActionsForRow: 2, edge: .leading).isEmpty,
             "trailing action only on a movie or episode, never a season")
-        adapter.removeMovie(at: 2, matching: movie.path)
+        adapter.removeMovie(at: 2, matching: movieNode)
         try require(demo.queueItems == saved, "a stale row action cannot remove another item")
-        action(undo) { adapter.removeMovie(at: 0, matching: movie.path) }
+        guard let remove = adapter.menu(0)?.items.first(where: { $0.title == L10n.text("Quitar de la playlist") }),
+            let selector = remove.action, let removeAccessible = movieCell?.accessibilityCustomActions()?.first?.handler
+        else { throw Failure(message: "missing movie actions") }
+        demo.focusQueueSeason(season.path)
+        action(undo) {
+            adapter.removeSelection()
+            adapter.moveSelection(1)
+            _ = NSApp.sendAction(selector, to: remove.target, from: remove)
+        }
+        try require(
+            demo.queueItems == saved && demo.focusedQueueSeasonID == season.path,
+            "a stale outline cannot remove, reorder or refocus a row before the next refresh")
+        demo.libraryTab = .recent
+        var accessibleRemoved = false
+        action(undo) {
+            adapter.removeSelection()
+            adapter.removeMovie(at: 0, matching: movieNode)
+            accessibleRemoved = removeAccessible()
+            _ = NSApp.sendAction(selector, to: remove.target, from: remove)
+        }
+        try require(
+            demo.queueItems == saved && !accessibleRemoved && adapter.menu(0) == nil
+                && adapter.tableView(outline, rowActionsForRow: 0, edge: .trailing).isEmpty,
+            "no delayed Playlist command can edit a hidden list")
+        demo.libraryTab = .playlist
+        adapter.refresh(outline)
+        action(undo) { adapter.removeMovie(at: 0, matching: movieNode) }
         try require(
             demo.queueItems == Array(saved.dropFirst()) && FileManager.default.fileExists(atPath: movie.path),
             "remove is scoped to Playlist")
+        adapter.refresh(outline)
         undo.undo()
-        try require(demo.queueItems == saved, "row removal Undo")
+        adapter.refresh(outline)
+        action(undo) {
+            adapter.removeMovie(at: 0, matching: movieNode)
+            accessibleRemoved = removeAccessible()
+        }
+        try require(
+            demo.queueItems == saved && !accessibleRemoved && HistoryStore.loadQueue() == saved,
+            "row removal Undo restores a new row without reviving delayed actions")
     }
 
     @MainActor
