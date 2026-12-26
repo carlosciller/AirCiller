@@ -375,12 +375,13 @@ struct NativeSeasonOutline: NSViewRepresentable {
             if let movie = target(of: sender)?.movie { owner.locateLibraryFile(movie.url) }
         }
         @objc private func editTitle(_ sender: NSMenuItem) {
-            guard let movie = target(of: sender)?.movie, let window = outline?.window else { return }
-            presentTitleEditor(movie, in: window, text: movie.displayTitle)
+            guard let node = target(of: sender), let movie = node.movie, let window = outline?.window else { return }
+            presentTitleEditor(node, in: window, text: movie.displayTitle)
         }
         private func presentTitleEditor(
-            _ movie: QueueMediaItem, in window: NSWindow, text: String, explanation: String? = nil
+            _ node: Node, in window: NSWindow, text: String, explanation: String? = nil
         ) {
+            guard let movie = node.movie else { return }
             let alert = NSAlert()
             alert.messageText = L10n.text("Editar nombre mostrado")
             alert.informativeText =
@@ -397,12 +398,17 @@ struct NativeSeasonOutline: NSViewRepresentable {
             alert.addButton(withTitle: L10n.text("Restablecer nombre"))
             alert.window.initialFirstResponder = field
             alert.beginSheetModal(for: window) { [weak self] response in
-                guard let self else { return }
+                guard let self, self.selectedNode === node,
+                    let current = self.owner.queueItems.first(where: { $0.id == movie.id }),
+                    current.displayTitleOverride == movie.displayTitleOverride
+                else { return }
                 if response == .alertFirstButtonReturn {
-                    if !self.owner.setDisplayTitle(field.stringValue, for: movie.id) {
+                    if EpisodePresentation.validCorrection(field.stringValue) == nil {
                         self.presentTitleEditor(
-                            movie, in: window, text: field.stringValue,
+                            node, in: window, text: field.stringValue,
                             explanation: L10n.text("Escribe un nombre de 1 a 160 caracteres, en una sola línea."))
+                    } else {
+                        _ = self.owner.setDisplayTitle(field.stringValue, for: movie.id)
                     }
                 } else if response == .alertThirdButtonReturn {
                     _ = self.owner.setDisplayTitle(nil, for: movie.id)

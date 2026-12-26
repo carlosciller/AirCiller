@@ -681,6 +681,25 @@ struct LibraryCoordinatorSmokeTest {
                 && overlap.queueItems[2].watched == true && overlap.focusedQueueItemID == episodes[1].path
                 && overlap.selectedURL == nil && overlap.queueItems == HistoryStore.loadQueue(),
             "a file included with its season counts once in natural order without losing edits or selection")
+        let names = UndoManager()
+        names.groupsByEvent = false
+        overlap.setLibraryUndoManager(names)
+        let selectedEpisode = overlap.queueItems[2]
+        action(names) { overlap.setDisplayTitle("Rooftops", for: selectedEpisode.id) }
+        overlap.handleURLs([season], analyzeFirst: false)
+        try require(overlap.isImportingLibrary, "the folder scan is pending")
+        names.undo()
+        try require(
+            names.canRedo && overlap.queueItems[2] == selectedEpisode
+                && HistoryStore.loadQueue() == overlap.queueItems,
+            "Undo during a scan restores only the displayed name and leaves Redo available")
+        names.redo()
+        try await finish(overlap)
+        try require(
+            names.canUndo && overlap.queueItems[2].displayTitle == "Rooftops"
+                && overlap.queueItems[2].watched == selectedEpisode.watched
+                && HistoryStore.loadQueue() == overlap.queueItems,
+            "Redo persists across import without changing the saved episode")
         let removed = beginOverlap()
         removed.removeQueueItem(removed.queueItems[0])
         try await finish(removed)

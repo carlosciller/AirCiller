@@ -507,7 +507,7 @@ enum EpisodePresentation {
     static func validCorrection(_ text: String) -> String? {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, value.count <= 160,
-            value.rangeOfCharacter(from: .controlCharacters) == nil
+            value.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
         else { return nil }
         return value
     }

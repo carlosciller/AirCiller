@@ -1760,7 +1760,9 @@ final class StreamCoordinator {
 
     @discardableResult
     func setDisplayTitle(_ text: String?, for id: String) -> Bool {
-        guard !libraryNeedsRecovery, !isImportingLibrary,
+        // A pending scan preserves existing rows, including explicit additions
+        // from the same drop. Undo and an already open editor can finish safely.
+        guard !libraryNeedsRecovery,
             let index = queueItems.firstIndex(where: { $0.id == id })
         else { return false }
         let value = text.flatMap(EpisodePresentation.validCorrection)

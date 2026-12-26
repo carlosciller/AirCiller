@@ -65,6 +65,8 @@ enum EpisodePresentationCheck {
         precondition(HistoryStore.loadQueue()[0].displayTitle == "My episode")
         precondition(!coordinator.setDisplayTitle(" ", for: original.id))
         precondition(!coordinator.setDisplayTitle("Bad\nName", for: original.id))
+        precondition(!coordinator.setDisplayTitle("Bad\u{2028}Name", for: original.id))
+        precondition(!coordinator.setDisplayTitle("Bad\u{2029}Name", for: original.id))
         precondition(!coordinator.setDisplayTitle(String(repeating: "x", count: 161), for: original.id))
         precondition(!coordinator.setDisplayTitle("Name", for: "missing"))
         undo.undo()
