@@ -72,7 +72,6 @@ struct OpenSubtitlesSettingsView: View {
                     "AirCiller busca solo cuando se lo pides. Envía a OpenSubtitles la huella y el tamaño del archivo, el idioma y, si no hay coincidencia exacta, el texto de búsqueda. Nunca envía la película."
                 )
             }
-
         }
         .formStyle(.grouped)
         .padding(16)
@@ -80,10 +79,12 @@ struct OpenSubtitlesSettingsView: View {
     }
 
     private func field(_ value: Binding<String>) -> Binding<String> {
-        Binding(get: { value.wrappedValue }) { text in
-            feedback = nil
-            value.wrappedValue = text
-        }
+        Binding(
+            get: { value.wrappedValue },
+            set: { text in
+                feedback = nil
+                value.wrappedValue = text
+            })
     }
 
     @MainActor
