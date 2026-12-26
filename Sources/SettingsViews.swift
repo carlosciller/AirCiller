@@ -328,56 +328,35 @@ struct PlaybackSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Picker(
-                    "Idioma de audio",
-                    selection: Binding(
-                        get: { coordinator.preferredAudioLanguage },
-                        set: { coordinator.setPreferredAudioLanguage($0) }
-                    )
-                ) {
-                    Text("Pista predeterminada del archivo").tag("")
-                    ForEach(LanguageNames.subtitlePreferenceOptions) { option in
-                        Text(L10n.text(option.name)).tag(option.code)
+                languagePicker(
+                    "Idioma de audio", none: "Pista predeterminada del archivo",
+                    selected: coordinator.preferredAudioLanguage,
+                    save: coordinator.setPreferredAudioLanguage)
+            } header: {
+                Text("Audio")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !coordinator.preferredAudioLanguage.isEmpty {
+                        Text("Si falta ese idioma, se usa la pista predeterminada del archivo.")
                     }
-                }
-
-                if !coordinator.preferredAudioLanguage.isEmpty {
-                    Text("Si falta ese idioma, se usa la pista predeterminada del archivo.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-
-                Picker(
-                    "Idioma de subtítulos",
-                    selection: Binding(
-                        get: { coordinator.preferredSubtitleLanguage },
-                        set: { coordinator.setPreferredSubtitleLanguage($0) }
+                    Text(
+                        "AirCiller pide permiso para convertir el audio. El permiso solo cubre la misma conversión al avanzar por la playlist y termina al detener la sesión o elegir otro vídeo."
                     )
-                ) {
-                    Text("No activar automáticamente").tag("")
-                    ForEach(LanguageNames.subtitlePreferenceOptions) { option in
-                        Text(L10n.text(option.name)).tag(option.code)
-                    }
                 }
+                .fixedSize(horizontal: false, vertical: true)
+            }
 
+            Section {
+                languagePicker(
+                    "Idioma de subtítulos", none: "No activar automáticamente",
+                    selected: coordinator.preferredSubtitleLanguage,
+                    save: coordinator.setPreferredSubtitleLanguage)
                 if !coordinator.preferredSubtitleLanguage.isEmpty {
-                    Picker(
-                        "Idioma alternativo de subtítulos",
-                        selection: Binding(
-                            get: { coordinator.fallbackSubtitleLanguage },
-                            set: { coordinator.setFallbackSubtitleLanguage($0) }
-                        )
-                    ) {
-                        Text("Sin idioma alternativo").tag("")
-                        ForEach(LanguageNames.subtitlePreferenceOptions) { option in
-                            Text(L10n.text(option.name)).tag(option.code)
-                        }
-                    }
-
-                    if !coordinator.fallbackSubtitleLanguage.isEmpty {
-                        Text("Se usa si no hay subtítulos del tipo elegido en el idioma principal.")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-
+                    languagePicker(
+                        "Idioma alternativo", none: "Sin idioma alternativo",
+                        selected: coordinator.fallbackSubtitleLanguage,
+                        excluding: coordinator.preferredSubtitleLanguage,
+                        save: coordinator.setFallbackSubtitleLanguage)
                     Picker(
                         "Tipo de subtítulo",
                         selection: Binding(
@@ -389,26 +368,52 @@ struct PlaybackSettingsView: View {
                             Text(preference.title).tag(preference)
                         }
                     }
-                    Text(coordinator.preferredSubtitleKind.explanation)
-                        .font(.callout).foregroundStyle(.secondary)
                 }
             } header: {
-                Text("Pistas predeterminadas")
+                Text("Subtítulos")
             } footer: {
-
-                Text("Estas preferencias se aplican al abrir otro vídeo.")
-            }
-
-            Section("Conversión") {
-                Text(
-                    "AirCiller pide permiso antes de convertir el audio. La misma conversión queda autorizada para los siguientes episodios hasta que detengas la sesión o elijas otra reproducción."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    if !coordinator.preferredSubtitleLanguage.isEmpty {
+                        Text(coordinator.preferredSubtitleKind.explanation)
+                        if let fallback = LanguageNames.canonical(coordinator.fallbackSubtitleLanguage),
+                            fallback != LanguageNames.canonical(coordinator.preferredSubtitleLanguage)
+                        {
+                            Text("Solo se prueba el idioma alternativo si no hay una pista válida en el principal.")
+                        }
+                    }
+                    Text("Estas preferencias se aplican al abrir otro vídeo.")
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
         .formStyle(.grouped)
         .padding(16)
+    }
+
+    private func languagePicker(
+        _ title: LocalizedStringKey, none: LocalizedStringKey,
+        selected: String, excluding primary: String = "",
+        save: @escaping @MainActor @Sendable (String) -> Void
+    ) -> some View {
+        let code = LanguageNames.canonical(selected)
+        let selection = code ?? selected
+        let excluded = LanguageNames.canonical(primary)
+        return Picker(title, selection: Binding(get: { selection }, set: save)) {
+            Text(none).tag("")
+            Divider()
+            // Keep a saved but inactive value selectable for replacement.
+            // Viewing Settings must never rewrite it.
+            if !selection.isEmpty && code == nil {
+                Text("Idioma no reconocido").tag(selection).disabled(true)
+            } else if selection == excluded {
+                Text("Sin efecto (mismo idioma)").tag(selection).disabled(true)
+            }
+            ForEach(LanguageNames.playbackPreferenceOptions) { option in
+                if option.code != excluded {
+                    Text(verbatim: option.name).tag(option.code)
+                }
+            }
+        }
     }
 }
 

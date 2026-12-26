@@ -268,11 +268,12 @@ enum SubtitleTrackPreference: String, CaseIterable, Identifiable, Sendable {
     var explanation: String {
         switch self {
         case .standard:
-            return L10n.text("Prefiere subtítulos normales y usa SDH si no hay otra pista del idioma elegido.")
+            return L10n.text("Se prefieren los subtítulos normales, después los SDH y por último los forzados.")
         case .sdh:
-            return L10n.text("Prefiere SDH y usa una pista normal si no hay SDH en el idioma elegido.")
+            return L10n.text(
+                "Se prefieren los SDH (diálogo y sonidos), después los normales y por último los forzados.")
         case .forced:
-            return L10n.text("Activa únicamente una pista forzada. Si no existe, deja los subtítulos desactivados.")
+            return L10n.text("Solo se activan subtítulos forzados. Si no los hay, se dejan desactivados.")
         }
     }
 }
@@ -683,6 +684,14 @@ enum LanguageNames {
     static let subtitlePreferenceOptions: [LanguageOption] =
         ["spa", "eng", "cat", "fra", "deu", "ita", "por", "jpn", "kor"].map {
             LanguageOption(code: $0, name: name(for: $0))
+        }
+
+    // Local file tags and online subtitle searches have different language sets.
+    static let playbackPreferenceOptions: [LanguageOption] = Set(canonicalCodes.values)
+        .map { LanguageOption(code: $0, name: name(for: $0)) }
+        .sorted {
+            $0.name.compare($1.name, options: [.caseInsensitive, .diacriticInsensitive], locale: L10n.locale)
+                == .orderedAscending
         }
 
     static func matches(preferred: String, language: String?, title: String?) -> Bool {

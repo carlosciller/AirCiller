@@ -81,6 +81,14 @@ struct TrackMetadataSmokeTest {
             throw NSError(domain: "TrackMetadataSmokeTest.AudioPreference", code: 10)
         }
 
+        let choices = LanguageNames.playbackPreferenceOptions
+        let languageCodes = Set(choices.map(\.code))
+        guard languageCodes.count == choices.count,
+            choices.allSatisfy({ !$0.name.isEmpty && LanguageNames.canonical($0.code) == $0.code }),
+            languageCodes.isSuperset(of: LanguageNames.subtitlePreferenceOptions.map(\.code)),
+            languageCodes.isSuperset(of: ["nld", "zho", "rus", "tur", "pol"]),
+            LanguageNames.canonical("fre") == "fra", LanguageNames.canonical("zh-Hans") == "zho"
+        else { throw NSError(domain: "TrackMetadataSmokeTest.PlaybackLanguages", code: 17) }
         let spanishMaster = AudioTrack(
             streamIndex: 9, codec: "aac", profile: nil, channels: 2, channelLayout: "stereo",
             language: "es-ES", title: "Castellano (from English master)", isDefault: true)
