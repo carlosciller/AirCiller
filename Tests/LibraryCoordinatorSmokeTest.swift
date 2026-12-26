@@ -1281,10 +1281,20 @@ struct LibraryCoordinatorSmokeTest {
         try require(completedStart == 0, "completed episode marked pending restarts at the beginning")
         HistoryStore.saveQueue(coordinator.queueItems)
         try verifyNativeSeasonDrag(coordinator, manager: manager)
+        // The drag check ends by folding the season. A hidden episode must
+        // not become the target of a keyboard move until it is visible.
+        coordinator.setSeasonExpanded(first.path, expanded: false)
         coordinator.focusQueueItem(episodes[0])
+        try require(
+            coordinator.focusedQueueSeasonID == first.path && coordinator.focusedQueueItemID == nil,
+            "focus on a hidden episode resolves to its visible season")
+        coordinator.setSeasonExpanded(first.path, expanded: true)
+        coordinator.focusQueueItem(episodes[0])
+        try require(coordinator.focusedQueueItemID == episodes[0].id, "first episode receives keyboard focus")
         try require(!coordinator.canMoveFocusedQueueItemUp, "first episode disables Move Up")
         try require(!coordinator.moveFocusedQueueItem(by: -1), "episode cannot move outside its season")
         coordinator.focusQueueItem(episodes[2])
+        try require(coordinator.focusedQueueItemID == episodes[2].id, "last episode receives keyboard focus")
         try require(!coordinator.canMoveFocusedQueueItemDown, "last episode disables Move Down")
         coordinator.focusQueueItem(episodes[1])
         action(manager) { _ = coordinator.moveFocusedQueueItem(by: -1) }
