@@ -209,6 +209,8 @@ actor OpenSubtitlesService {
     private let credentialStore: OpenSubtitlesCredentialStore
     private let session: URLSession
     private var authorization: Authorization?
+    private var pendingCheck: UUID?
+    private var configurationRevision = 0
 
     init(
         credentialStore: OpenSubtitlesCredentialStore = OpenSubtitlesCredentialStore(),
@@ -230,24 +232,31 @@ actor OpenSubtitlesService {
         try await credentialStore.credentials()
     }
 
-    func saveCredentials(_ credentials: OpenSubtitlesCredentials) async throws {
-        let normalized = credentials.normalized
+    private func validated(_ credentials: OpenSubtitlesCredentials?) throws -> OpenSubtitlesCredentials {
+        guard let normalized = credentials?.normalized else { throw OpenSubtitlesError.notConfigured }
         guard normalized.isConfigured else { throw OpenSubtitlesError.notConfigured }
         guard normalized.username.isEmpty == normalized.password.isEmpty else {
             throw OpenSubtitlesError.incompleteAccount
         }
-        try await credentialStore.storeCredentials(normalized)
-        authorization = nil
+        return normalized
     }
 
     func removeCredentials() async throws {
+        pendingCheck = nil
         try await credentialStore.removeCredentials()
+        configurationRevision &+= 1
         authorization = nil
     }
 
-    func testConnection() async throws -> Int? {
-        let credentials = try await requiredCredentials()
-        let context = try await authorizationContext(for: credentials)
+    func checkAndSave(_ draft: OpenSubtitlesCredentials) async throws -> Int? {
+        let id = UUID()
+        pendingCheck = id
+        defer { if pendingCheck == id { pendingCheck = nil } }
+        let credentials = try validated(draft)
+        // A changed password must be checked, even if the old session is still valid.
+        let checked = try await loginIfNeeded(credentials)
+        guard pendingCheck == id else { throw CancellationError() }
+        let context = checked?.context ?? .anonymous
         var request = Self.baseRequest(
             url: context.baseURL.appendingPathComponent("infos/languages"),
             apiKey: credentials.apiKey,
@@ -256,6 +265,11 @@ actor OpenSubtitlesService {
         request.httpMethod = "GET"
         let response: LanguagesResponse = try await perform(request)
         guard !response.data.isEmpty else { throw OpenSubtitlesError.invalidResponse }
+        try Task.checkCancellation()
+        guard pendingCheck == id else { throw CancellationError() }
+        try await credentialStore.storeCredentials(credentials)
+        configurationRevision &+= 1
+        authorization = checked
         return context.allowedDownloads
     }
 
@@ -264,8 +278,7 @@ actor OpenSubtitlesService {
         query: String,
         preferredLanguage: String
     ) async throws -> OpenSubtitlesSearchOutcome {
-        let credentials = try await requiredCredentials()
-        let context = try await authorizationContext(for: credentials)
+        let (credentials, context) = try await savedSession()
         try Task.checkCancellation()
         let identity = try OpenSubtitlesFileHasher.identity(for: videoURL)
         let language = Self.apiLanguageCode(preferredLanguage)
@@ -316,8 +329,7 @@ actor OpenSubtitlesService {
         guard !cleanQuery.isEmpty else {
             return OpenSubtitlesSearchOutcome(results: [], usedExactFileMatch: false)
         }
-        let credentials = try await requiredCredentials()
-        let context = try await authorizationContext(for: credentials)
+        let (credentials, context) = try await savedSession()
         let language = Self.apiLanguageCode(preferredLanguage)
         var parameters = [
             "order_by": "download_count",
@@ -337,8 +349,7 @@ actor OpenSubtitlesService {
     }
 
     func download(_ result: OpenSubtitlesSearchResult) async throws -> URL {
-        let credentials = try await requiredCredentials()
-        let context = try await authorizationContext(for: credentials)
+        let (credentials, context) = try await savedSession()
         let requestedFormat = Self.supportedFormat(for: result.fileName)
         let request = try Self.downloadRequest(
             baseURL: context.baseURL,
@@ -459,40 +470,33 @@ actor OpenSubtitlesService {
         return try await perform(request)
     }
 
-    private func requiredCredentials() async throws -> OpenSubtitlesCredentials {
-        guard let credentials = try await credentialStore.credentials()?.normalized,
-            credentials.isConfigured
-        else {
-            throw OpenSubtitlesError.notConfigured
-        }
-        guard credentials.username.isEmpty == credentials.password.isEmpty else {
-            throw OpenSubtitlesError.incompleteAccount
-        }
-        return credentials
-    }
-
-    private func authorizationContext(
-        for credentials: OpenSubtitlesCredentials
-    ) async throws -> AuthorizationContext {
-        guard credentials.hasAccount else {
-            return AuthorizationContext(
-                baseURL: Self.initialBaseURL,
-                token: nil,
-                allowedDownloads: nil
-            )
-        }
+    private func savedSession() async throws -> (OpenSubtitlesCredentials, AuthorizationContext) {
+        let revision = configurationRevision
+        let credentials = try validated(await credentialStore.credentials())
+        guard revision == configurationRevision else { throw CancellationError() }
+        guard credentials.hasAccount else { return (credentials, .anonymous) }
         if let authorization,
             authorization.apiKey == credentials.apiKey,
             authorization.username == credentials.username,
             authorization.expiresAt > Date()
         {
-            return authorization.context
+            return (credentials, authorization.context)
         }
+        let session = try await loginIfNeeded(credentials)
+        guard revision == configurationRevision else { throw CancellationError() }
+        authorization = session
+        return (credentials, session?.context ?? .anonymous)
+    }
 
+    private func loginIfNeeded(_ credentials: OpenSubtitlesCredentials) async throws -> Authorization? {
+        guard credentials.hasAccount else { return nil }
         let request = try Self.loginRequest(credentials: credentials)
         let response: LoginResponse = try await perform(request)
+        guard !response.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw OpenSubtitlesError.invalidResponse
+        }
         let baseURL = Self.validatedAPIBaseURL(response.baseURL) ?? Self.initialBaseURL
-        let newAuthorization = Authorization(
+        return Authorization(
             apiKey: credentials.apiKey,
             username: credentials.username,
             token: response.token,
@@ -500,8 +504,6 @@ actor OpenSubtitlesService {
             allowedDownloads: response.user.allowedDownloads,
             expiresAt: Date().addingTimeInterval(11 * 60 * 60)
         )
-        authorization = newAuthorization
-        return newAuthorization.context
     }
 
     private func perform<Response: Decodable & Sendable>(
@@ -707,6 +709,8 @@ actor OpenSubtitlesService {
     }
 
     private struct AuthorizationContext {
+        static let anonymous = AuthorizationContext(baseURL: initialBaseURL, token: nil, allowedDownloads: nil)
+
         let baseURL: URL
         let token: String?
         let allowedDownloads: Int?

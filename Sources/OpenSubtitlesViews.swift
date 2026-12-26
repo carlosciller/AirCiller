@@ -7,64 +7,55 @@ struct OpenSubtitlesSettingsView: View {
     @AirCillerState private var username = ""
     @AirCillerState private var password = ""
     @AirCillerState private var isWorking = false
-    @AirCillerState private var message: String?
+    @AirCillerState private var isLoading = true
+    @AirCillerState private var feedback: (symbol: String, text: String)?
     @AirCillerState private var hasSavedConfiguration = false
 
     var body: some View {
         Form {
             Section {
-                SecureField("Clave de API", text: $apiKey)
+                SecureField("Clave de API", text: field($apiKey))
                     .textContentType(.password)
-                TextField("Usuario (opcional)", text: $username)
+                TextField("Usuario (opcional)", text: field($username))
                     .textContentType(.username)
-                SecureField("Contraseña (opcional)", text: $password)
+                SecureField("Contraseña (opcional)", text: field($password))
                     .textContentType(.password)
-
-                Text(
-                    "La cuenta aumenta el límite de descargas. La clave, el usuario y la contraseña se guardan juntos en el Llavero de este Mac."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
 
                 HStack {
-                    Button("Guardar y comprobar") {
-                        Task { await saveAndTest() }
+                    if hasSavedConfiguration {
+                        Button("Desconectar", role: .destructive) {
+                            Task { await removeConfiguration() }
+                        }
                     }
-                    .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isWorking)
+
+                    Spacer()
 
                     if isWorking {
                         ProgressView()
                             .controlSize(.small)
                     }
 
-                    Spacer()
-
-                    if hasSavedConfiguration {
-                        Button("Desconectar", role: .destructive) {
-                            Task { await removeConfiguration() }
-                        }
-                        .disabled(isWorking)
+                    Button("Comprobar y guardar") {
+                        Task { await checkAndSave() }
                     }
+                    .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
 
-                if let message {
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if let feedback {
+                    Label(feedback.text, systemImage: feedback.symbol)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             } header: {
                 Text("OpenSubtitles.com")
             } footer: {
                 Text(
-                    "AirCiller busca solo cuando se lo pides. Envía a OpenSubtitles la huella y el tamaño del archivo, el idioma y, si no hay coincidencia exacta, el texto de búsqueda. Nunca envía la película."
+                    "La clave se guarda en el Llavero de este Mac. Para usar la cuota de tu cuenta, añade también el usuario y la contraseña."
                 )
             }
+            .disabled(isLoading || isWorking)
 
             Section {
-                Link(
-                    "Abrir OpenSubtitles.com…",
-                    destination: URL(string: "https://www.opensubtitles.com/")!
-                )
                 Link(
                     "Cómo crear una clave de API…",
                     destination: URL(
@@ -72,30 +63,53 @@ struct OpenSubtitlesSettingsView: View {
                             "https://opensubtitles.stoplight.io/docs/opensubtitles-api/e3750fd63a100-getting-started"
                     )!
                 )
+                Link(
+                    "Abrir OpenSubtitles.com…",
+                    destination: URL(string: "https://www.opensubtitles.com/")!
+                )
+            } footer: {
+                Text(
+                    "AirCiller busca solo cuando se lo pides. Envía a OpenSubtitles la huella y el tamaño del archivo, el idioma y, si no hay coincidencia exacta, el texto de búsqueda. Nunca envía la película."
+                )
             }
+
         }
         .formStyle(.grouped)
         .padding(16)
         .task { await load() }
     }
 
-    @MainActor
-    private func load() async {
-        do {
-            guard let credentials = try await OpenSubtitlesService.shared.credentials() else { return }
-            apiKey = credentials.apiKey
-            username = credentials.username
-            password = credentials.password
-            hasSavedConfiguration = credentials.isConfigured
-        } catch {
-            message = error.localizedDescription
+    private func field(_ value: Binding<String>) -> Binding<String> {
+        Binding(get: { value.wrappedValue }) { text in
+            feedback = nil
+            value.wrappedValue = text
         }
     }
 
     @MainActor
-    private func saveAndTest() async {
+    private func load() async {
+        guard isLoading else { return }
+        do {
+            let credentials = try await OpenSubtitlesService.shared.credentials()
+            guard !Task.isCancelled else { return }
+            if let credentials {
+                apiKey = credentials.apiKey
+                username = credentials.username
+                password = credentials.password
+                hasSavedConfiguration = credentials.isConfigured
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            feedback = ("exclamationmark.triangle", error.localizedDescription)
+        }
+        isLoading = false
+    }
+
+    @MainActor
+    private func checkAndSave() async {
+        guard !isWorking, !isLoading else { return }
         isWorking = true
-        message = nil
+        feedback = nil
         defer { isWorking = false }
         do {
             let credentials = OpenSubtitlesCredentials(
@@ -103,26 +117,34 @@ struct OpenSubtitlesSettingsView: View {
                 username: username,
                 password: password
             )
-            try await OpenSubtitlesService.shared.saveCredentials(credentials)
+            let downloads = try await OpenSubtitlesService.shared.checkAndSave(credentials)
             hasSavedConfiguration = true
-            let downloads = try await OpenSubtitlesService.shared.testConnection()
+            let message: String
             if let downloads {
                 message = L10n.format(
-                    "Conexión correcta. La cuenta permite %lld descargas al día.",
+                    "Cuenta guardada. Puedes descargar hasta %lld subtítulos al día.",
                     Int64(downloads)
                 )
+            } else if credentials.hasAccount {
+                message = L10n.text("Cuenta guardada.")
             } else {
-                message = L10n.text("Conexión correcta. Se aplicará el límite sin cuenta.")
+                message = L10n.text("Clave guardada. Usarás OpenSubtitles sin cuenta.")
             }
+            feedback = ("checkmark.circle", message)
         } catch {
-            message = error.localizedDescription
+            let reason =
+                hasSavedConfiguration
+                ? L10n.format("Se conserva la configuración anterior. %@", error.localizedDescription)
+                : L10n.format("No se guardaron los datos. %@", error.localizedDescription)
+            feedback = ("exclamationmark.triangle", reason)
         }
     }
 
     @MainActor
     private func removeConfiguration() async {
+        guard !isWorking, !isLoading else { return }
         isWorking = true
-        message = nil
+        feedback = nil
         defer { isWorking = false }
         do {
             try await OpenSubtitlesService.shared.removeCredentials()
@@ -130,9 +152,9 @@ struct OpenSubtitlesSettingsView: View {
             username = ""
             password = ""
             hasSavedConfiguration = false
-            message = L10n.text("La configuración se ha eliminado del Llavero.")
+            feedback = ("checkmark.circle", L10n.text("La configuración se ha eliminado del Llavero."))
         } catch {
-            message = error.localizedDescription
+            feedback = ("exclamationmark.triangle", error.localizedDescription)
         }
     }
 }

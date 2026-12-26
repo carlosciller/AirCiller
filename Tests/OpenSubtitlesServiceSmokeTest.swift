@@ -2,7 +2,7 @@ import Foundation
 
 @main
 struct OpenSubtitlesServiceSmokeTest {
-    static func main() throws {
+    static func main() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("AirCiller-OpenSubtitles-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -170,6 +170,89 @@ struct OpenSubtitlesServiceSmokeTest {
         guard case .idle = page.visible(for: translated), case .failed = page.visible(for: filters) else {
             throw NSError(domain: "OpenSubtitlesServiceSmokeTest.StaleError", code: 7)
         }
-        print("OpenSubtitles file hash, REST requests, result decoding and scoped selection: OK")
+        try await checkConfiguration()
+        print("OpenSubtitles file hash, requests, results, scoped selection and verified settings: OK")
     }
+
+    private static func checkConfiguration() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ConfigurationProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let backend = InMemoryConfiguration()
+        let service = OpenSubtitlesService(
+            credentialStore: OpenSubtitlesCredentialStore(backend: backend), session: session)
+        func account(_ key: String, password: String = "fixture") -> OpenSubtitlesCredentials {
+            .init(apiKey: key, username: "test", password: password)
+        }
+        let saved = account("valid")
+        let allowance = try await service.checkAndSave(account(" valid "))
+        precondition(allowance == 8 && backend.credentials() == saved)
+        for draft in [
+            account("valid", password: "changed"), account("missing-token"), account("empty"),
+            account("backend-error"), account("incomplete", password: ""),
+        ] {
+            do {
+                _ = try await service.checkAndSave(draft)
+                preconditionFailure("An unverified configuration replaced the saved one")
+            } catch is OpenSubtitlesError {}
+            precondition(backend.credentials() == saved)
+        }
+        let guest = OpenSubtitlesCredentials(apiKey: "guest", username: "", password: "")
+        let guestAllowance = try await service.checkAndSave(guest)
+        precondition(guestAllowance == nil && backend.credentials() == guest)
+        try await service.removeCredentials()
+        precondition(backend.credentials() == nil)
+    }
+}
+
+private final class InMemoryConfiguration: OpenSubtitlesCredentialBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: OpenSubtitlesCredentials?
+
+    func credentials() -> OpenSubtitlesCredentials? { lock.withLock { value } }
+    func storeCredentials(_ credentials: OpenSubtitlesCredentials) { lock.withLock { value = credentials } }
+    func removeCredentials() { lock.withLock { value = nil } }
+}
+
+private final class ConfigurationProtocol: URLProtocol, @unchecked Sendable {
+    static let successfulLogin = FirstLogin()
+
+    final class FirstLogin: @unchecked Sendable {
+        private let lock = NSLock()
+        private var attempted = false
+        func consume() -> Bool {
+            lock.withLock {
+                defer { attempted = true }
+                return !attempted
+            }
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, let key = request.value(forHTTPHeaderField: "Api-Key") else {
+            preconditionFailure("Unexpected request")
+        }
+        let login = url.path.hasSuffix("/login")
+        precondition(key != "incomplete" && !(key == "guest" && login))
+        // The second login with the same account has an invalid replacement password.
+        let denied = login ? (key == "valid" && !Self.successfulLogin.consume()) : key == "backend-error"
+        let status = denied ? 401 : 200
+        let body: String
+        if login {
+            body =
+                key == "missing-token"
+                ? #"{"token":"","user":{}}"# : #"{"token":"temporary","user":{"allowed_downloads":8}}"#
+        } else {
+            body = key == "empty" ? #"{"data":[]}"# : #"{"data":[{}]}"#
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
