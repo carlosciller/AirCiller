@@ -613,6 +613,13 @@ struct LibraryCoordinatorSmokeTest {
                 && demo.libraryImportIssues.count == 1 && demo.unavailableLibraryPaths.contains(missing.path),
             "unreadable movie never replaces selection or starts playback")
         let beforeRecovery = demo.queueItems
+        guard let offline = beforeRecovery.first(where: { $0.url == missing }) else {
+            throw Failure(message: "missing movie was not retained")
+        }
+        demo.focusQueueItem(offline)
+        try require(demo.unavailableSelection == missing, "the notice targets only the missing selection")
+        demo.focusQueueItem(saved[0])
+        try require(demo.unavailableSelection == nil, "selecting another movie hides the old repair")
         try Data("back".utf8).write(to: missing)
         try await add(film)
         try require(
@@ -707,7 +714,38 @@ struct LibraryCoordinatorSmokeTest {
         let latestResult = cancelled.libraryImportMessage
         cancelled.cancelLibraryImport()
         try require(cancelled.libraryImportMessage == latestResult, "late cancel cannot replace a finished receipt")
+        try verifyMissingContinuation(in: root)
         print("Movie/episode classification, append, identity, Undo, unavailable import and native actions: OK")
+    }
+
+    @MainActor
+    private static func verifyMissingContinuation(in root: URL) throws {
+        let prior = HistoryStore.loadRecent()
+        defer { HistoryStore.saveRecent(prior) }
+        let group = SeasonFolder(path: root.path, title: "Offline", isExpanded: false)
+        let path = root.appendingPathComponent("Unknown.S02E01.mkv").path
+        let episode = QueueMediaItem(path: path, title: "Episode 1", seasonID: group.id)
+        HistoryStore.saveQueue([episode])
+        HistoryStore.saveSeasons([group])
+        HistoryStore.saveRecent([
+            RecentMediaItem(path: path, title: "Episode 1", lastOpened: Date(), lastPosition: 73, duration: 920)
+        ])
+        let demo = StreamCoordinator(libraryRecovery: nil)
+        demo.focusQueueSeason(group.id)
+        try require(demo.unavailableSelection == nil, "browsing never scans for missing files")
+        demo.handleURLs([episode.url], analyzeFirst: false)
+        try require(demo.unavailableSelection == episode.url, "a collapsed season offers to locate its next episode")
+        demo.setWatched(episode, watched: true)
+        try require(demo.unavailableSelection == nil, "a completed season has no stale repair action")
+        demo.libraryTab = .recent
+        demo.focusedRecentItemID = path
+        try require(demo.unavailableSelection == episode.url, "Recents can locate the same unavailable path")
+        try Data().write(to: episode.url)
+        demo.handleURLs([episode.url], analyzeFirst: false)
+        try require(
+            demo.unavailableSelection == nil && demo.recentItems.first?.lastPosition == 73
+                && demo.queueItems.count == 1 && demo.queueItems.first?.watched == true && demo.selectedURL == nil,
+            "reconnecting restores the choice without changing progress, watches or the active file")
     }
 
     @MainActor

@@ -600,6 +600,7 @@
 "Archivo no disponible" = "Archivo no disponible";
 "No se puede abrir %@. Conecta el disco o localiza el archivo. Se conservan su lugar en la biblioteca y el progreso guardado." = "No se puede abrir %@. Conecta el disco o localiza el archivo. Se conservan su lugar en la biblioteca y el progreso guardado.";
 "Localizar archivo…" = "Localizar archivo…";
+"No se pudo acceder al archivo. Conecta el disco y vuelve a intentarlo o elige su nueva ubicación." = "No se pudo acceder al archivo. Conecta el disco y vuelve a intentarlo o elige su nueva ubicación.";
 "Localizar" = "Localizar";
 "La siguiente película no está disponible. Conecta el disco o localiza el archivo desde la biblioteca." = "La siguiente película no está disponible. Conecta el disco o localiza el archivo desde la biblioteca.";
 "Detén esta película antes de localizar su archivo" = "Detén esta película antes de localizar su archivo";

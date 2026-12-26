@@ -186,6 +186,21 @@ final class StreamCoordinator {
     }
     @ObservationIgnored private weak var libraryUndoManager: UndoManager?
     private(set) var unavailableLibraryPaths: Set<String> = []
+    /// Only offer a repair for a known failed path, never probe a drive while browsing.
+    var unavailableSelection: URL? {
+        guard !unavailableLibraryPaths.isEmpty else { return nil }
+        let url: URL?
+        if libraryTab == .playlist, let id = focusedQueueSeasonID {
+            url = continuation(forSeason: id)?.item.url
+        } else {
+            url = libraryPreview?.url
+        }
+        guard let url, unavailableLibraryPaths.contains(url.path),
+            !(url == selectedURL && (isPreparing || isStreaming))
+        else { return nil }
+        return url
+    }
+
     var showConversionAlert = false {
         didSet {
             if showConversionAlert && !oldValue {

@@ -600,6 +600,7 @@
 "Archivo no disponible" = "File unavailable";
 "No se puede abrir %@. Conecta el disco o localiza el archivo. Se conservan su lugar en la biblioteca y el progreso guardado." = "Cannot open %@. Connect the drive or locate the file. Its place in your library and saved progress are preserved.";
 "Localizar archivo…" = "Locate File…";
+"No se pudo acceder al archivo. Conecta el disco y vuelve a intentarlo o elige su nueva ubicación." = "AirCiller couldn’t read the file. Reconnect the drive and try again, or choose its new location.";
 "Localizar" = "Locate";
 "La siguiente película no está disponible. Conecta el disco o localiza el archivo desde la biblioteca." = "The next movie is unavailable. Connect the drive or locate the file in the library.";
 "Detén esta película antes de localizar su archivo" = "Stop this movie before locating its file";

@@ -562,6 +562,7 @@ struct ContentView: View {
                         : L10n.text("Desde el principio")
                 )
                 .font(.subheadline).foregroundStyle(.secondary)
+                locateMissingSelection
                 Button {
                     if coordinator.continueSeason(season.id) { focusedControl = .primary }
                 } label: {
@@ -577,9 +578,28 @@ struct ContentView: View {
         .accessibilityElement(children: .contain)
     }
 
+    @ViewBuilder
+    private var locateMissingSelection: some View {
+        if let url = coordinator.unavailableSelection {
+            VStack(alignment: .leading, spacing: 3) {
+                Label("Archivo no disponible", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+                Button("Localizar archivo…") {
+                    guard coordinator.unavailableSelection == url else { return }
+                    coordinator.locateLibraryFile(url)
+                }
+                .disabled(presentation.isBusy || coordinator.libraryNeedsRecovery)
+                .buttonStyle(.link)
+                .help(
+                    "No se pudo acceder al archivo. Conecta el disco y vuelve a intentarlo o elige su nueva ubicación.")
+            }
+            .font(.callout)
+        }
+    }
+
     private func selectionDetail(_ preview: LibraryPreview) -> some View {
         let filename = preview.url.lastPathComponent
-        let description = VStack(alignment: .leading, spacing: 4) {
+        let title = VStack(alignment: .leading, spacing: 4) {
             Text("Selección en la biblioteca")
                 .font(.caption).foregroundStyle(.secondary)
             Text(preview.title.softWrappedFilename)
@@ -593,6 +613,10 @@ struct ContentView: View {
                 .accessibilityValue(filename)
         }
         .accessibilityElement(children: .combine)
+        let description = VStack(alignment: .leading, spacing: 6) {
+            title
+            locateMissingSelection
+        }
         let play = Button(L10n.text(preview.playAction)) {
             guard coordinator.libraryPreview == preview else { return }
             switch preview {
