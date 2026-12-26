@@ -5,6 +5,8 @@
 "Selección en la biblioteca" = "Library Selection";
 "Esta es la película de la sesión actual." = "This is the movie in the current session.";
 "Reproducir esta película" = "Play This Movie";
+"Reproducir este episodio" = "Play This Episode";
+"Reproducir selección" = "Play Selection";
 "¿Vaciar la playlist?" = "Empty the Playlist?";
 "Se quitarán todas las entradas de la playlist. Los archivos originales no se borrarán." = "All playlist entries will be removed. The original files will not be deleted.";
 "¿Borrar el historial?" = "Clear History?";

@@ -28,6 +28,33 @@ enum LibraryTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// What the user is browsing, independent of the file in the player.
+enum LibraryPreview: Equatable {
+    case queued(QueueMediaItem)
+    case recent(RecentMediaItem)
+
+    var url: URL {
+        switch self {
+        case .queued(let item): return item.url
+        case .recent(let item): return item.url
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .queued(let item): return item.displayTitle
+        case .recent(let item): return item.title
+        }
+    }
+
+    var playAction: String {
+        switch self {
+        case .queued(let item): return item.seasonID == nil ? "Reproducir esta película" : "Reproducir este episodio"
+        case .recent: return "Reproducir selección"
+        }
+    }
+}
+
 @Observable
 @MainActor
 final class StreamCoordinator {
@@ -137,6 +164,20 @@ final class StreamCoordinator {
         return id
     }
     var focusedRecentItemID: String?
+    var libraryPreview: LibraryPreview? {
+        switch libraryTab {
+        case .playlist:
+            guard let id = focusedQueueItemID, let item = queueItems.first(where: { $0.id == id }),
+                item.url != selectedURL
+            else { return nil }
+            return .queued(item)
+        case .recent:
+            guard let id = focusedRecentItemID, let item = recentItems.first(where: { $0.id == id }),
+                item.url != selectedURL
+            else { return nil }
+            return .recent(item)
+        }
+    }
     @ObservationIgnored private weak var libraryUndoManager: UndoManager?
     private(set) var unavailableLibraryPaths: Set<String> = []
     var showConversionAlert = false {

@@ -40,10 +40,21 @@ enum EpisodePresentationCheck {
         let undo = UndoManager()
         undo.groupsByEvent = false
         coordinator.setLibraryUndoManager(undo)
+        coordinator.focusQueueItem(original)
+        precondition(coordinator.libraryPreview?.title == "S01E01 · Let You Down")
+        precondition(coordinator.libraryPreview?.playAction == "Reproducir este episodio")
+        precondition(
+            LibraryPreview.queued(QueueMediaItem(path: original.path, title: base)).playAction
+                == "Reproducir esta película")
         undo.beginUndoGrouping()
         precondition(coordinator.setDisplayTitle("  My episode  ", for: original.id))
         undo.endUndoGrouping()
         precondition(coordinator.queueItems[0].displayTitle == "My episode")
+        let renamed = coordinator.libraryPreview
+        precondition(renamed?.title == "My episode" && renamed?.url == original.url)
+        let recent = RecentMediaItem(
+            path: original.path, title: base, lastOpened: Date(), lastPosition: 42, duration: 900)
+        precondition(LibraryPreview.recent(recent).title == base && LibraryPreview.recent(recent) != renamed)
         precondition(
             coordinator.queueItems[0].path == original.path && coordinator.queueItems[0].title == original.title)
         precondition(coordinator.queueItems[0].lastPosition == 42 && coordinator.queueItems[0].watched == true)
@@ -54,8 +65,11 @@ enum EpisodePresentationCheck {
         precondition(!coordinator.setDisplayTitle("Name", for: "missing"))
         undo.undo()
         precondition(coordinator.queueItems == [original])
+        precondition(
+            coordinator.libraryPreview?.title == original.displayTitle && coordinator.libraryPreview != renamed)
         undo.redo()
         precondition(coordinator.queueItems[0].displayTitle == "My episode")
+        precondition(coordinator.libraryPreview == renamed)
         let relinked = HistoryStore.relocating(
             from: original.url, to: URL(fileURLWithPath: "/relocated/renamed.mkv"), recent: [],
             queue: coordinator.queueItems)

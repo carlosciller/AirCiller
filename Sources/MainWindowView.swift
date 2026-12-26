@@ -199,19 +199,21 @@ struct ContentView: View {
     private var mainContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                let showSession = coordinator.selectedURL != nil || (selectedSeason == nil && selectedLibraryURL == nil)
+                let season = selectedSeason
+                let preview = coordinator.libraryPreview
+                let browsing = season != nil || preview != nil
+                let showSession = coordinator.selectedURL != nil || !browsing
                 if showSession {
                     if coordinator.selectedURL != nil {
-                        sessionHeader.padding(.bottom, 20)
+                        sessionHeader.padding(.bottom, browsing ? 12 : 20)
                     }
-                    session.frame(maxWidth: .infinity, minHeight: 190)
+                    session.frame(maxWidth: .infinity, minHeight: browsing ? 150 : 190)
                 }
-                if let season = selectedSeason {
-                    if showSession { Divider().padding(.vertical, 20) }
+                if showSession && browsing { Divider().padding(.vertical, 12) }
+                if let season {
                     seasonContinuation(season)
-                } else if let selectedLibraryURL {
-                    if showSession { Divider().padding(.vertical, 20) }
-                    selectionDetail(selectedLibraryURL)
+                } else if let preview {
+                    selectionDetail(preview)
                 }
             }
             .padding(24)
@@ -542,28 +544,29 @@ struct ContentView: View {
         .disabled(disabled)
     }
 
-    private var selectedLibraryURL: URL? {
-        let selected =
-            coordinator.libraryTab == .playlist
-            ? coordinator.queueItems.first { $0.id == coordinator.focusedQueueItemID }?.url
-            : coordinator.recentItems.first { $0.id == coordinator.focusedRecentItemID }?.url
-        return selected == coordinator.selectedURL ? nil : selected
-    }
-
     private var selectedSeason: SeasonFolder? {
         guard coordinator.libraryTab == .playlist, let id = coordinator.focusedQueueSeasonID else { return nil }
         return coordinator.seasonFolders.first { $0.id == id }
     }
 
     private func seasonContinuation(_ season: SeasonFolder) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             Text("Temporada seleccionada").font(.caption).foregroundStyle(.secondary)
             Text(season.title.softWrappedFilename)
                 .font(.headline)
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .help(season.title)
+                .accessibilityLabel(season.title)
                 .fixedSize(horizontal: false, vertical: true)
             if let target = coordinator.continuation(forSeason: season.id) {
                 Text(target.item.displayTitle.softWrappedFilename)
                     .font(.subheadline)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .help(target.item.url.lastPathComponent)
+                    .accessibilityLabel(target.item.displayTitle)
+                    .accessibilityValue(target.item.url.lastPathComponent)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                 Text(
@@ -586,45 +589,44 @@ struct ContentView: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func selectionDetail(_ url: URL) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 18) {
-                selectionText(url)
-                Spacer(minLength: 10)
-                selectionButton(url)
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                selectionText(url)
-                selectionButton(url)
-            }
-        }
-    }
-
-    private func selectionText(_ url: URL) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private func selectionDetail(_ preview: LibraryPreview) -> some View {
+        let filename = preview.url.lastPathComponent
+        let description = VStack(alignment: .leading, spacing: 4) {
             Text("Selección en la biblioteca")
                 .font(.caption).foregroundStyle(.secondary)
-            Text(url.lastPathComponent.softWrappedFilename)
+            Text(preview.title.softWrappedFilename)
                 .font(.subheadline.weight(.medium))
+                .lineLimit(3)
+                .truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+                .help(filename)
+                .accessibilityLabel(preview.title)
+                .accessibilityValue(filename)
         }
         .accessibilityElement(children: .combine)
-    }
-
-    private func selectionButton(_ url: URL) -> some View {
-        Button("Reproducir esta película") {
-            if coordinator.libraryTab == .playlist,
-                let item = coordinator.queueItems.first(where: { $0.url == url })
-            {
-                coordinator.playQueueItem(item)
-            } else if let item = coordinator.recentItems.first(where: { $0.url == url }) {
-                coordinator.playRecent(item)
+        let play = Button(L10n.text(preview.playAction)) {
+            guard coordinator.libraryPreview == preview else { return }
+            switch preview {
+            case .queued(let item): coordinator.playQueueItem(item)
+            case .recent(let item): coordinator.playRecent(item)
             }
             focusedControl = .play
         }
-        .disabled(presentation.isBusy)
+        .disabled(presentation.isBusy || coordinator.libraryNeedsRecovery)
         .focused($focusedControl, equals: .selection)
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 18) {
+                description
+                Spacer(minLength: 10)
+                play
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                description
+                play
+            }
+        }
     }
 
     private var streamNeedsAttention: Bool {
