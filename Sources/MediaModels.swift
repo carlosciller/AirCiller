@@ -687,7 +687,13 @@ enum LanguageNames {
 
     static func matches(preferred: String, language: String?, title: String?) -> Bool {
         guard let preferredCode = canonical(preferred) else { return false }
-        if canonical(language) == preferredCode { return true }
+        // A title can mention the dialogue or the source master in another
+        // language. Only infer language for untagged/undetermined tracks.
+        if let tag = TrackNames.cleaned(language),
+            tag.prefix(while: { $0 != "-" && $0 != "_" }).lowercased() != "und"
+        {
+            return canonical(tag) == preferredCode
+        }
         guard
             let title = TrackNames.cleaned(title)?.folding(
                 options: [.caseInsensitive, .diacriticInsensitive],

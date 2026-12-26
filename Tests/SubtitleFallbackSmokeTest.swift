@@ -74,6 +74,16 @@ struct SubtitleFallbackSmokeTest {
                 in: [], language: "spa",
                 fallbackLanguage: "eng") == nil, "empty tracks")
         let byTitle = track(9, "und", title: "English")
+        let translated = track(10, "en_US", title: "English for Spanish dialogue", forced: true)
+        let frenchForced = track(11, "fra", forced: true)
+        try require(
+            SubtitleTrackSelection.preferredTrack(
+                in: [translated, spanishForced], language: "spa", preference: .forced) == spanishForced
+                && SubtitleTrackSelection.preferredTrack(
+                    in: [translated, frenchForced], language: "spa", preference: .forced, fallbackLanguage: "fr")
+                    == frenchForced
+                && SubtitleTrackSelection.preferredTrack(in: [translated], language: "spa") == nil,
+            "a title mentioning the dialogue language cannot override its own tag or suppress the fallback")
         try require(
             SubtitleTrackSelection.preferredTrack(
                 in: [byTitle], language: "spa",

@@ -81,6 +81,19 @@ struct TrackMetadataSmokeTest {
             throw NSError(domain: "TrackMetadataSmokeTest.AudioPreference", code: 10)
         }
 
+        let spanishMaster = AudioTrack(
+            streamIndex: 9, codec: "aac", profile: nil, channels: 2, channelLayout: "stereo",
+            language: "es-ES", title: "Castellano (from English master)", isDefault: true)
+        guard
+            AudioTrackSelection.preferredTrack(
+                in: [spanishMaster, englishAlternateAudio], language: "eng") == englishAlternateAudio,
+            AudioTrackSelection.preferredTrack(in: [spanishMaster], language: "eng") == nil,
+            AudioTrackSelection.preferredTrack(in: [spanishMaster], language: "spa") == spanishMaster,
+            LanguageNames.matches(preferred: "spa", language: nil, title: "Español 5.1"),
+            LanguageNames.matches(preferred: "eng", language: " UND ", title: "English stereo"),
+            !LanguageNames.matches(preferred: "eng", language: "hin", title: "Hindi from English master")
+        else { throw NSError(domain: "TrackMetadataSmokeTest.LanguageBeforeTitle", code: 16) }
+
         let englishSDH = SubtitleTrack(
             streamIndex: 2,
             codec: "subrip",
