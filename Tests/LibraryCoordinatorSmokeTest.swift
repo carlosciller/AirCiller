@@ -154,6 +154,7 @@ struct LibraryCoordinatorSmokeTest {
         coordinator.selectedAudioID = conversionTrack.id
         coordinator.showConversionAlert = true
         let firstDecision = coordinator.remoteConversionDecisionID!
+        try require(coordinator.defersUpdateChecks, "Updates must wait for an audio decision")
         try require(
             !coordinator.resolveRemoteConversion(decisionID: UUID(), approve: false, equivalentEpisodes: false),
             "unknown conversion decision rejected")
@@ -171,6 +172,7 @@ struct LibraryCoordinatorSmokeTest {
         try require(
             !coordinator.showConversionAlert && coordinator.remoteConversionDecisionID == nil,
             "remote decline dismisses the actual pending conversion")
+        try require(!coordinator.defersUpdateChecks, "Declining a conversion releases the update gate")
         let declinedState = try gateway.receive(
             try sealedCommand(.operation(id: declinedOperation.operationID), session: remoteSession), now: gatewayNow)
         try require(declinedState.code == "declined", "declined conversion does not wait for receiver playback")
@@ -767,12 +769,14 @@ struct LibraryCoordinatorSmokeTest {
             moved.queueItems.map(\.url) == [url, episodes[1], episodes[0], episodes[2]]
                 && moved.queueItems[1].seasonID == nil, "scan does not override a manual move")
         let cancelled = beginOverlap()
+        try require(cancelled.defersUpdateChecks, "Do not interrupt a folder import with an update")
         cancelled.libraryTab = .recent
         cancelled.dismissImportReceipt()
         try require(
             cancelled.isImportingLibrary && !cancelled.libraryImportMessage.isEmpty,
             "an older close action cannot dismiss an active import or hide Cancel")
         cancelled.cancelLibraryImport()
+        try require(!cancelled.defersUpdateChecks, "A cancelled import cannot block future updates")
         // Let the already scheduled folder task run after it has been cancelled.
         await Task.yield()
         try require(cancelled.queueItems.map(\.url) == [episodes[1], url], "cancel keeps explicitly dropped files")

@@ -321,11 +321,11 @@ struct UpdateSettingsView: View {
                 .disabled(!updateController.canCheckForUpdates)
             } footer: {
                 Text(
-                    updateController.isPlaybackBusy
-                        ? "Las actualizaciones se aplazan mientras AirCiller prepara o reproduce una película."
-                        : updateController.isConfigured
-                            ? "AirCiller pide confirmación antes de instalar una actualización."
-                            : "Las actualizaciones no están disponibles en esta copia."
+                    !updateController.isConfigured
+                        ? "Las actualizaciones no están disponibles en esta copia."
+                        : updateController.isPlaybackBusy
+                            ? "Podrás buscar actualizaciones cuando termine la operación en curso."
+                            : "AirCiller pide confirmación antes de instalar una actualización."
                 )
             }
         }

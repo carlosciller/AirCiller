@@ -79,6 +79,10 @@ enum AuthorizationResetCheck {
         model.setSyntheticMediaForChecks(info, url: file)
         model.duration = info.duration
         model.currentTime = 12
+        model.airPlay.isPairingPresented = true
+        precondition(model.defersUpdateChecks)
+        model.airPlay.cancelPairing()
+        precondition(!model.defersUpdateChecks)
         model.network.simulateReadyForChecks()
         var starts: [Double] = []
         model.captureHLSRequestForChecks = { time, _, _, _ in starts.append(time) }

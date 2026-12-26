@@ -129,7 +129,6 @@ struct ContentView: View {
         .onAppear {
             coordinator.setLibraryUndoManager(undoManager)
             appDelegate.installOpenHandler { coordinator.handleURLs($0) }
-            synchronizeUpdateAvailability()
         }
         .onDisappear {
             coordinator.cancelLibraryImport()
@@ -139,12 +138,10 @@ struct ContentView: View {
         .onChange(of: undoManager) { _, manager in
             coordinator.setLibraryUndoManager(manager)
         }
-        .onChange(of: coordinator.isPreparing) { _, _ in synchronizeUpdateAvailability() }
-        .onChange(of: coordinator.isImportingLibrary) { _, _ in synchronizeUpdateAvailability() }
-        .onChange(of: coordinator.isStreaming) { _, _ in synchronizeUpdateAvailability() }
-        .onChange(of: coordinator.isWaitingToStart) { _, _ in synchronizeUpdateAvailability() }
+        .onChange(of: coordinator.defersUpdateChecks, initial: true) { _, busy in
+            appDelegate.updateController.setPlaybackBusy(busy)
+        }
         .onChange(of: coordinator.isAnalyzing) { _, _ in
-            synchronizeUpdateAvailability()
             // Reset stale track drafts at analysis boundaries, keeping the
             // inspector visible unless the user explicitly hides it.
             trackEditingID = UUID()
@@ -160,13 +157,6 @@ struct ContentView: View {
             coordinator.handleURLs(urls)
             return !urls.isEmpty
         }
-    }
-
-    private func synchronizeUpdateAvailability() {
-        appDelegate.updateController.setPlaybackBusy(
-            coordinator.isAnalyzing || coordinator.isWaitingToStart
-                || coordinator.isPreparing || coordinator.isStreaming || coordinator.isImportingLibrary
-        )
     }
 
     private func presentTracks() {

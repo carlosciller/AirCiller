@@ -541,6 +541,12 @@ final class StreamCoordinator {
         )
     }
 
+    /// Keep a single uninterrupted busy interval when preparation hands
+    /// control to a code prompt, a track decision or a paused stream.
+    var defersUpdateChecks: Bool {
+        commandAvailability.canStop || isImportingLibrary || airPlay.isResettingAuthorization
+    }
+
     var selectedSubtitle: SubtitleTrack? {
         subtitleTracks.first(where: { $0.id == selectedSubtitleID })
     }
