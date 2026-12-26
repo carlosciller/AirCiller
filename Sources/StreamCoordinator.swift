@@ -1373,7 +1373,7 @@ final class StreamCoordinator {
             )
             return
         }
-        if airPlay.isCheckingAuthorization {
+        if airPlay.needsAuthorizationLookup {
             status = "Comprobando autorización de AirPlay…"
             detail = "AirCiller continuará automáticamente cuando macOS confirme el acceso seguro."
             checkPlaybackAccess(for: selectedURL, at: requestedTime) { controller in
@@ -1665,6 +1665,7 @@ final class StreamCoordinator {
         isPlaying = false
         preparationProgress = 0
         if resetStatus {
+            airPlay.cancelAuthorizationLookup()
             hasError = false
             status = selectedURL == nil ? "Listo" : "Detenido"
             detail =

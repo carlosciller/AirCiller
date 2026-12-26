@@ -1029,21 +1029,27 @@ struct AirPlayDevicePicker: View {
                 }
             }
             Divider()
-            if controller.selectedDevice != nil {
+            if let device = controller.selectedDevice {
                 Button {
-                    controller.beginPairing()
+                    guard controller.selectedDeviceID == device.id else { return }
+                    if controller.needsAuthorizationLookup {
+                        Task { await controller.retryAuthorizationLookup(for: device.id) }
+                    } else {
+                        controller.beginPairing()
+                    }
                 } label: {
-                    Label(
-                        L10n.text(
-                            controller.isCheckingAuthorization
-                                ? "Comprobando autorización…"
-                                : (controller.requiresPairing
-                                    ? "Autorizar AirCiller…" : "Renovar autorización…")),
-                        systemImage: "lock.open"
-                    )
+                    if controller.authorizationState == .checking {
+                        Label("Comprobando autorización…", systemImage: "lock")
+                    } else if controller.needsAuthorizationLookup {
+                        Label("Comprobar autorización", systemImage: "lock")
+                    } else {
+                        Label(
+                            controller.requiresPairing ? "Autorizar AirCiller…" : "Renovar autorización…",
+                            systemImage: "lock.open")
+                    }
                 }
                 .disabled(
-                    controller.isCheckingAuthorization || controller.isSessionActive || controller.isScanning
+                    controller.authorizationState == .checking || controller.isSessionActive || controller.isScanning
                         || controller.isResettingAuthorization || controller.isPairingPresented)
             }
             Button {

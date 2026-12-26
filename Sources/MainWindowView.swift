@@ -240,6 +240,9 @@ struct ContentView: View {
     }
 
     private var sessionEyebrow: String {
+        if checkingDestination {
+            return L10n.format("Comprobando autorización con %@…", coordinator.airPlay.destinationName)
+        }
         if coordinator.discoveryStartTime != nil, coordinator.airPlay.isScanning {
             return L10n.text("Buscando destinos AirPlay…")
         }
@@ -256,6 +259,11 @@ struct ContentView: View {
         case .unprepared, .analyzing, .waiting, .preparing, .error:
             return L10n.text(coordinator.status)
         }
+    }
+
+    private var checkingDestination: Bool {
+        presentation == .waiting && coordinator.airPlay.authorizationState == .checking
+            && coordinator.discoveryStartTime == nil
     }
 
     private var sessionMetadata: String {
@@ -317,12 +325,14 @@ struct ContentView: View {
                         .accessibilityLabel(Text(L10n.text(coordinator.status)))
                 } else {
                     ProgressView().progressViewStyle(.linear).frame(maxWidth: 360)
-                        .accessibilityLabel(Text(L10n.text(coordinator.status)))
+                        .accessibilityLabel(Text(sessionEyebrow))
                 }
-                Text(L10n.text(coordinator.detail))
-                    .font(.subheadline).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center).frame(maxWidth: 360)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !checkingDestination || coordinator.selectedURL == nil {
+                    Text(checkingDestination ? sessionEyebrow : L10n.text(coordinator.detail))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center).frame(maxWidth: 360)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Button("Cancelar") { coordinator.stop() }
                     .focused($focusedControl, equals: .cancel)
             case .unprepared, .error:

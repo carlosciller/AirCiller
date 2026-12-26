@@ -60,6 +60,7 @@ enum AuthorizationResetCheck {
         try await checkLateRead(devices: originalDevices, failing: true)
         try await checkLateRead(devices: originalDevices, failing: false)
         try await checkPendingStart(devices: originalDevices)
+        try await checkCancelledRead(devices: originalDevices)
         print("Authorization reset and pairing stay with the confirmed receiver: OK")
     }
 
@@ -99,6 +100,33 @@ enum AuthorizationResetCheck {
         model.network.simulateReadyForChecks()
         model.togglePlayback()
         precondition(starts == [12], "Only a new Play may target the replacement receiver")
+    }
+
+    @MainActor private static func checkCancelledRead(devices: [AirPlayDevice]) async throws {
+        let backend = DelayedCredentials(.failingRead)
+        let model = StreamCoordinator(libraryRecovery: nil, credentialStore: AirPlayCredentialStore(backend: backend))
+        let controller = model.airPlay
+        controller.simulateDiscovery(devices)
+        let first = Task { await controller.selectDevice("A") }
+        defer { backend.resume.signal() }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !backend.readStarted, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        precondition(backend.readStarted && model.commandAvailability.canStop)
+        model.stop()
+        precondition(!model.defersUpdateChecks && controller.authorizationState == .unknown)
+        let retry = Task { await controller.retryAuthorizationLookup(for: "A") }
+        while controller.authorizationState != .checking, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        backend.resume.signal()
+        await first.value
+        precondition(controller.authorizationState == .checking && controller.scanError == nil)
+        backend.resume.signal()
+        await retry.value
+        precondition(controller.authorizationState == .required && !model.defersUpdateChecks)
+        precondition(backend.removals.isEmpty && !controller.isPairingPresented)
     }
 
     @MainActor private static func checkLateRead(devices: [AirPlayDevice], failing: Bool) async throws {
@@ -142,10 +170,10 @@ private final class DelayedCredentials: AirPlayCredentialBackend, @unchecked Sen
     let resume = DispatchSemaphore(value: 0)
     private let lock = NSLock()
     private let delay: Delay
-    private var reading = false
+    private var reads = 0
     private var recorded: [String] = []
     var removals: [String] { lock.withLock { recorded } }
-    var readStarted: Bool { lock.withLock { reading } }
+    var readStarted: Bool { lock.withLock { reads > 0 } }
 
     init(_ delay: Delay = .removal) {
         self.delay = delay
@@ -155,9 +183,12 @@ private final class DelayedCredentials: AirPlayCredentialBackend, @unchecked Sen
         precondition(delay != .noAccess)
         if delay != .removal {
             precondition(deviceID == "A")
-            lock.withLock { reading = true }
+            let first = lock.withLock {
+                reads += 1
+                return reads == 1
+            }
             precondition(resume.wait(timeout: .now() + 10) == .success)
-            if delay == .failingRead { throw CocoaError(.fileReadUnknown) }
+            if first && delay == .failingRead { throw CocoaError(.fileReadUnknown) }
         }
         return nil
     }

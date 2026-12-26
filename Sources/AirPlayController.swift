@@ -247,7 +247,7 @@ final class AirPlayController {
         return authorizationState == .required
     }
 
-    var isCheckingAuthorization: Bool {
+    var needsAuthorizationLookup: Bool {
         selectedDevice?.pairing == "Mandatory" && (authorizationState == .unknown || authorizationState == .checking)
     }
 
@@ -295,6 +295,7 @@ final class AirPlayController {
     @ObservationIgnored private let credentialStore: AirPlayCredentialStore
     @ObservationIgnored private var credentialCache: [String: String] = [:]
     @ObservationIgnored private var validatedAuthorizationDeviceID: String?
+    @ObservationIgnored private var lookupGeneration: UInt = 0
 
     init(credentialStore: AirPlayCredentialStore = AirPlayCredentialStore()) {
         self.credentialStore = credentialStore
@@ -379,13 +380,22 @@ final class AirPlayController {
         if selectedDeviceID == deviceID { onDiscoverySettled?() }
     }
 
+    func retryAuthorizationLookup(for deviceID: String) async {
+        guard selectedDeviceID == deviceID, authorizationState == .unknown, needsAuthorizationLookup,
+            !isScanning, !isSessionActive, !isPairingPresented, !isResettingAuthorization
+        else { return }
+        scanError = nil
+        _ = await refreshSelectedDevice()
+    }
+
     private func refreshSelectedDevice() async -> Bool {
         let deviceID = selectedDeviceID
+        let generation = lookupGeneration
         do {
             try await refreshAuthorization()
             return selectedDeviceID == deviceID
         } catch {
-            guard selectedDeviceID == deviceID, !Task.isCancelled else { return false }
+            guard generation == lookupGeneration, selectedDeviceID == deviceID, !Task.isCancelled else { return false }
             scanError = error.localizedDescription
             status = "No se pudo comprobar la autorización"
             return false
@@ -395,6 +405,14 @@ final class AirPlayController {
     private func checkDestination(_ deviceID: String) throws {
         try Task.checkCancellation()
         guard selectedDeviceID == deviceID else { throw DirectAirPlayError.destinationChanged }
+    }
+
+    func cancelAuthorizationLookup() {
+        guard authorizationState == .checking else { return }
+        // A system credential read may still complete. Stop waiting now and
+        // keep its response out of a subsequent lookup for the same device.
+        lookupGeneration &+= 1
+        authorizationState = .unknown
     }
 
     func refreshAuthorization() async throws {
@@ -413,13 +431,15 @@ final class AirPlayController {
 
         authorizationState = .checking
         let deviceID = device.id
+        let generation = lookupGeneration
         defer {
-            if selectedDeviceID == deviceID, authorizationState == .checking {
+            if generation == lookupGeneration, selectedDeviceID == deviceID, authorizationState == .checking {
                 authorizationState = .unknown
             }
         }
         let credential = try await credentialStore.credential(for: deviceID)
         try checkDestination(deviceID)
+        guard generation == lookupGeneration else { throw CancellationError() }
         if let credential, !credential.isEmpty {
             credentialCache[deviceID] = credential
             authorizationState = .authorized
@@ -484,10 +504,11 @@ final class AirPlayController {
         }
 
         authorizationState = .checking
+        let generation = lookupGeneration
         defer {
             // A cancelled or failed helper must not leave the picker stuck at
             // Checking. The next Play still validates the cached credential.
-            if selectedDeviceID == deviceID, authorizationState == .checking {
+            if generation == lookupGeneration, selectedDeviceID == deviceID, authorizationState == .checking {
                 authorizationState = .authorized
             }
         }
@@ -503,6 +524,7 @@ final class AirPlayController {
             standardInput: input
         )
         try checkDestination(deviceID)
+        guard generation == lookupGeneration else { throw CancellationError() }
 
         if result.status == 0,
             let event = Self.decodeLastEvent(result.output),

@@ -186,6 +186,7 @@
 /* AirPlay */
 "Buscando…" = "Searching…";
 "Comprobando autorización…" = "Checking Authorization…";
+"Comprobar autorización" = "Check Authorization";
 "Autorizar AirCiller…" = "Authorize AirCiller…";
 "Renovar autorización…" = "Renew Authorization…";
 "Autorizar AirCiller" = "Authorize AirCiller";
