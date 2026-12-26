@@ -686,6 +686,7 @@
 "Detén la reproducción o espera a que termine la operación antes de restaurar." = "Detén la reproducción o espera a que termine la operación antes de restaurar.";
 "Las copias contienen listas y progreso, no películas. Se guarda una copia válida y hasta dos fallos por lista, con un máximo total de 36 MiB." = "Las copias contienen listas y progreso, no películas. Se guarda una copia válida y hasta dos fallos por lista, con un máximo total de 36 MiB.";
 "No se pueden leer los datos guardados. Se ha conservado una copia del fallo." = "No se pueden leer los datos guardados. Se ha conservado una copia del fallo.";
+"La biblioteca vuelve a estar disponible." = "La biblioteca vuelve a estar disponible.";
 "¿Guardar la selección en %@?" = "¿Guardar la selección en %@?";
 "Se conservará la entrada que has elegido para cada archivo repetido. Las demás entradas de ese archivo quedarán en la copia de recuperación. Tus películas no se modificarán." = "Se conservará la entrada que has elegido para cada archivo repetido. Las demás entradas de ese archivo quedarán en la copia de recuperación. Tus películas no se modificarán.";
 "Guardar selección" = "Guardar selección";

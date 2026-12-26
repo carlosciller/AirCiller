@@ -64,6 +64,7 @@ struct LibraryRecoveryView: View {
                 Button("Mostrar copias en Finder") { coordinator.showLibraryRecoveryFiles() }
                 if !coordinator.libraryRecoveryIssues.isEmpty {
                     Button("Reintentar") { coordinator.refreshLibraryRecovery() }
+                        .disabled(!coordinator.canRestoreLibrary)
                 }
                 Spacer()
                 Button("Cerrar") { dismiss() }.keyboardShortcut(.cancelAction)

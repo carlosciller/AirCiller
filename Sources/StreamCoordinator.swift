@@ -110,7 +110,8 @@ final class StreamCoordinator {
     private(set) var seasonFolders: [SeasonFolder] = HistoryStore.loadSeasons()
     private(set) var libraryRecoveryIssues: [LibraryRecovery.Issue] = []
     private(set) var libraryRecoveryMessage = ""
-    private(set) var libraryNeedsRecovery = false
+    private var unreadableLists: Set<LibraryRecovery.Collection> = []
+    var libraryNeedsRecovery: Bool { !unreadableLists.isEmpty }
     @ObservationIgnored private let libraryRecovery: LibraryRecovery?
     private(set) var isImportingLibrary = false
     private(set) var importedFileCount = 0
@@ -697,11 +698,39 @@ final class StreamCoordinator {
     }
 
     func refreshLibraryRecovery() {
-        guard let libraryRecovery else { return }
-        libraryRecoveryIssues = libraryRecovery.inspect()
-        libraryNeedsRecovery = libraryRecoveryIssues.contains {
-            !HistoryStore.canWrite(LibraryRecovery.key($0.collection), defaults: libraryRecovery.defaults)
+        guard canRestoreLibrary, let libraryRecovery else { return }
+        let issues = libraryRecovery.inspect()
+        let blocked = Set(
+            issues.map(\.collection).filter {
+                !HistoryStore.canWrite(LibraryRecovery.key($0), defaults: libraryRecovery.defaults)
+            })
+        let recovered = unreadableLists.subtracting(blocked)
+        // Retry may find a list repaired outside AirCiller. Replace its
+        // in-memory fallback before any edit can overwrite the good data.
+        // A missing archive alone never invalidates a readable list.
+        if recovered.contains(.queue) {
+            queueItems = HistoryStore.loadQueue(defaults: libraryRecovery.defaults)
+            clearQueueFocus()
         }
+        if recovered.contains(.recent) {
+            recentItems = HistoryStore.loadRecent(defaults: libraryRecovery.defaults)
+            focusedRecentItemID = nil
+        }
+        if recovered.contains(.queue) || recovered.contains(.seasons) {
+            let stored =
+                recovered.contains(.seasons)
+                ? HistoryStore.loadSeasons(defaults: libraryRecovery.defaults) : seasonFolders
+            seasonFolders = HistoryStore.recoveringSeasons(queue: queueItems, stored: stored)
+            focusedQueueRow = visibleQueueRow(focusedQueueRow)
+        }
+        if !recovered.isEmpty {
+            libraryUndoManager?.removeAllActions(withTarget: self)
+        }
+        libraryRecoveryMessage =
+            issues.isEmpty && !libraryRecoveryIssues.isEmpty
+            ? L10n.text("La biblioteca vuelve a estar disponible.") : ""
+        libraryRecoveryIssues = issues
+        unreadableLists = blocked
     }
 
     var canRestoreLibrary: Bool {
@@ -712,24 +741,7 @@ final class StreamCoordinator {
         guard canRestoreLibrary, let libraryRecovery else { return }
         do {
             try libraryRecovery.restore(issue, resolution: resolution)
-            // Restoration is scoped to one collection. Never reload unaffected
-            // lists over their current in-memory progress or selection.
-            switch issue.collection {
-            case .queue:
-                queueItems = HistoryStore.loadQueue(defaults: libraryRecovery.defaults)
-                seasonFolders = HistoryStore.recoveringSeasons(queue: queueItems, stored: seasonFolders)
-                clearQueueFocus()
-            case .recent:
-                recentItems = HistoryStore.loadRecent(defaults: libraryRecovery.defaults)
-                focusedRecentItemID = nil
-            case .seasons:
-                // Membership lives in Playlist. The recovered folder index can
-                // predate episodes that still belong together in the live queue.
-                let stored = HistoryStore.loadSeasons(defaults: libraryRecovery.defaults)
-                seasonFolders = HistoryStore.recoveringSeasons(queue: queueItems, stored: stored)
-                focusedQueueRow = visibleQueueRow(focusedQueueRow)
-            }
-            libraryUndoManager?.removeAllActions(withTarget: self)
+            refreshLibraryRecovery()
             if issue.collection == .seasons, case .reset = resolution {
                 libraryRecoveryMessage = L10n.text(
                     "Se han reconstruido las temporadas a partir de la playlist. El progreso y los archivos originales no han cambiado."
@@ -740,11 +752,12 @@ final class StreamCoordinator {
                     LibraryRecovery.collectionName(issue.collection))
             }
         } catch {
+            refreshLibraryRecovery()
+            guard !libraryRecoveryIssues.isEmpty else { return }
             libraryRecoveryMessage = L10n.text(
                 "No se ha restaurado la lista. Los datos han cambiado o no se ha podido conservar la copia. Revisa la recuperación e inténtalo de nuevo."
             )
         }
-        refreshLibraryRecovery()
     }
 
     func confirmLibraryRestore(_ issue: LibraryRecovery.Issue, resolution: LibraryRecovery.Resolution) {

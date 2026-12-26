@@ -27,6 +27,10 @@ struct LibraryCoordinatorSmokeTest {
             try checkInterruptedSeek()
             return
         }
+        if CommandLine.arguments.contains("--library-recovery-only") {
+            try verifyRecoveryIntegration()
+            return
+        }
         try await verifyFolderChoices()
         if CommandLine.arguments.contains("--folder-choices-only") { return }
         try checkInterruptedSeek()
@@ -485,6 +489,44 @@ struct LibraryCoordinatorSmokeTest {
                 && defaults.data(forKey: HistoryStore.queueKey) == playlist
                 && defaults.data(forKey: HistoryStore.recentKey) == recents,
             "rebuilding the index matches relaunch and leaves Playlist and Recents byte-identical")
+
+        let retry = LibraryRecovery(
+            defaults: defaults, archive: .init(directory: root.appendingPathComponent("retry")))
+        for key in [HistoryStore.queueKey, HistoryStore.recentKey, HistoryStore.seasonsKey] {
+            defaults.set(damaged, forKey: key)
+        }
+        let repaired = StreamCoordinator(libraryRecovery: retry)
+        try require(repaired.libraryRecoveryIssues.count == 3, "Retry fixture starts with three unreadable lists")
+        let history = RecentMediaItem(
+            path: item.path, title: item.title, lastOpened: Date(timeIntervalSince1970: 12),
+            lastPosition: 67, duration: 600)
+        defaults.set(try JSONEncoder().encode([item]), forKey: HistoryStore.queueKey)
+        defaults.set(try JSONEncoder().encode([closed]), forKey: HistoryStore.seasonsKey)
+        repaired.isPreparing = true
+        repaired.refreshLibraryRecovery()
+        try require(repaired.queueItems.isEmpty && repaired.libraryNeedsRecovery, "busy Retry must wait")
+        repaired.isPreparing = false
+        repaired.refreshLibraryRecovery()
+        try require(
+            repaired.queueItems == [item] && repaired.seasonFolders == [closed]
+                && repaired.libraryNeedsRecovery && repaired.libraryRecoveryIssues.map(\.collection) == [.recent],
+            "Retry reloads externally repaired lists before the next write")
+        repaired.focusQueueSeason(closed.id)
+        defaults.set(try JSONEncoder().encode([history]), forKey: HistoryStore.recentKey)
+        repaired.refreshLibraryRecovery()
+        try require(
+            !repaired.libraryNeedsRecovery && repaired.recentItems == [history]
+                && repaired.focusedQueueSeasonID == closed.id && !repaired.libraryRecoveryMessage.isEmpty,
+            "repairing Recents preserves the restored folder selection")
+        let incoming = root.appendingPathComponent("Another.mkv").standardizedFileURL
+        try Data([1]).write(to: incoming)
+        repaired.handleURLs([incoming], analyzeFirst: false)
+        try require(
+            repaired.queueItems.map(\.id) == [item.id, incoming.path]
+                && HistoryStore.loadQueue().first == item && HistoryStore.loadRecent() == [history]
+                && HistoryStore.loadSeasons() == [closed] && !repaired.isAnalyzing,
+            "adding a file after Retry must not replace the recovered playlist with the empty fallback")
+        print("Playlist recovery, season index rebuild and external repair before editing: OK")
     }
 
     @MainActor

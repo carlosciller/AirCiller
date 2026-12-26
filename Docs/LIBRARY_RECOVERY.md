@@ -23,6 +23,11 @@ stay in the recovery copy. This works even without a previous checkpoint.
 If a good checkpoint is available, **Restore Copy** restores that entire list
 instead. Neither option changes another list or the movie files.
 
+If you have already repaired the saved data outside AirCiller, use **Retry**
+when the app is idle. It reloads the affected lists, including their progress
+and season index, before accepting new edits. An unreadable list still needs
+attention even if another one is back. **Retry** does not locate missing movies.
+
 Playlist stores episode membership, progress, watched flags and title edits.
 The season index stores folder names and expansion state. If only that index
 is damaged, **Rebuild Seasons** reconstructs the groups from Playlist, using
