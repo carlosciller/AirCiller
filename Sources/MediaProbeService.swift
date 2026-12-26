@@ -246,21 +246,22 @@ enum MediaProbeService {
                 if title != base { longerTitles.insert(title) }
             }
         }
-        return
-            candidates
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-            .flatMap { file -> [SubtitleTrack] in
+        if !longerTitles.isEmpty {
+            candidates.removeAll { file in
                 let stem = file.deletingPathExtension().lastPathComponent
                 // "Film 2.es" belongs to "Film 2" if both films are present.
                 // Check whole title boundaries, never partial matches like 2 and 20.
-                if !longerTitles.isEmpty {
-                    if longerTitles.contains(stem) { return [] }
-                    for cut in stem.indices where stem[cut] == " " || stem[cut] == "." {
-                        if longerTitles.contains(String(stem[..<cut])) { return [] }
-                    }
+                if longerTitles.contains(stem) { return true }
+                for cut in stem.indices where stem[cut] == " " || stem[cut] == "." {
+                    if longerTitles.contains(String(stem[..<cut])) { return true }
                 }
-                return (try? externalTracks(url: file, movieStem: base)) ?? []
+                return false
             }
+        }
+        return
+            candidates
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            .flatMap { (try? externalTracks(url: $0, movieStem: base)) ?? [] }
     }
 
     private static func inferredLanguage(from name: String) -> String? {
