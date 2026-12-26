@@ -19,12 +19,65 @@ struct LibraryRecovery {
         let problem: Problem
         let expectedValue: Data
         let checkpoint: LibraryRecoveryArchive.Record?
+
+        var duplicates: [Duplicate] {
+            guard problem == .duplicateFiles else { return [] }
+            switch collection {
+            case .queue:
+                guard let items = try? JSONDecoder().decode([QueueMediaItem].self, from: expectedValue) else {
+                    return []
+                }
+                return Duplicate.groups(items) { item in
+                    let position = TimeFormatting.duration(item.lastPosition ?? 0)
+                    let folder = item.seasonID.map { URL(fileURLWithPath: $0).lastPathComponent }
+                    return [
+                        position, item.watched == true ? L10n.text("Visto") : nil, item.displayTitle, folder,
+                    ].compactMap { $0 }.joined(separator: " · ")
+                }
+            case .recent:
+                guard let items = try? JSONDecoder().decode([RecentMediaItem].self, from: expectedValue) else {
+                    return []
+                }
+                return Duplicate.groups(items) { item in
+                    let opened = item.lastOpened.formatted(date: .abbreviated, time: .shortened)
+                    return [TimeFormatting.duration(item.lastPosition), opened, item.title].joined(separator: " · ")
+                }
+            case .seasons: return []
+            }
+        }
+    }
+
+    struct Duplicate: Identifiable {
+        struct Entry: Identifiable {
+            let id: Int
+            let detail: String
+        }
+        let id: String
+        let entries: [Entry]
+
+        fileprivate static func groups<Item: Identifiable>(
+            _ items: [Item], detail: (Item) -> String
+        ) -> [Duplicate] where Item.ID == String {
+            let offsets = Dictionary(grouping: items.indices) { items[$0].id }
+            return items.indices.compactMap { index in
+                let id = items[index].id
+                guard let group = offsets[id], group.count > 1, group.first == index else { return nil }
+                return Duplicate(id: id, entries: group.map { Entry(id: $0, detail: detail(items[$0])) })
+            }
+        }
+    }
+
+    enum Resolution {
+        case checkpoint
+        case reset
+        case keepEntries([String: Int])
     }
 
     enum Failure: Error {
         case changedSinceInspection
         case noValidCheckpoint
         case missingOriginal
+        case invalidSelection
     }
 
     let defaults: UserDefaults
@@ -153,9 +206,9 @@ struct LibraryRecovery {
         }
     }
 
-    /// Call only after the user confirms the specific collection and checkpoint
-    /// date (or an empty list). Recheck the live value and checkpoint before use.
-    func restore(_ issue: Issue, useCheckpoint: Bool) throws {
+    /// Call only after confirmation. The choice is bound to the exact bytes
+    /// the user saw, including the original order of any duplicate entries.
+    func restore(_ issue: Issue, resolution: Resolution) throws {
         let key = Self.key(issue.collection)
         guard let value = defaults.object(forKey: key), let raw = originalRepresentation(value) else {
             throw Failure.missingOriginal
@@ -164,14 +217,18 @@ struct LibraryRecovery {
             throw Failure.changedSinceInspection
         }
         let replacement: Data
-        if useCheckpoint {
+        switch resolution {
+        case .checkpoint:
             guard let expected = issue.checkpoint,
                 let current = try archive.read(issue.collection, slot: .checkpoint), current == expected,
                 HistoryStore.validates(current.payload, key: key)
             else { throw Failure.noValidCheckpoint }
             replacement = current.payload
-        } else {
+        case .reset:
+            guard issue.problem != .duplicateFiles else { throw Failure.invalidSelection }
             replacement = Data("[]".utf8)
+        case .keepEntries(let selections):
+            replacement = try resolving(issue, key: key, selections: selections)
         }
         // Preservation must succeed again before any live value is replaced.
         try archive.preserveIncident(raw, collection: issue.collection)
@@ -181,6 +238,27 @@ struct LibraryRecovery {
         defaults.set(replacement, forKey: key)
         // UserDefaults has no transactional disk-write acknowledgement. This
         // API changes preferences; it does not claim a durable disk commit.
+    }
+
+    private func resolving(_ issue: Issue, key: String, selections: [String: Int]) throws -> Data {
+        let groups = issue.duplicates
+        guard !groups.isEmpty, selections.count == groups.count else { throw Failure.invalidSelection }
+        var excluded = Set<Int>()
+        for group in groups {
+            guard let keep = selections[group.id], group.entries.contains(where: { $0.id == keep }) else {
+                throw Failure.invalidSelection
+            }
+            for entry in group.entries where entry.id != keep { excluded.insert(entry.id) }
+        }
+        // Filter complete records so a newer writer's extra fields survive
+        // alongside the chosen title, folder, watched flag and position.
+        guard let rows = try JSONSerialization.jsonObject(with: issue.expectedValue) as? [[String: Any]] else {
+            throw Failure.invalidSelection
+        }
+        let kept = rows.indices.compactMap { excluded.contains($0) ? nil : rows[$0] }
+        let data = try JSONSerialization.data(withJSONObject: kept)
+        guard HistoryStore.validates(data, key: key) else { throw Failure.invalidSelection }
+        return data
     }
 
     private func originalRepresentation(_ value: Any) -> Data? {

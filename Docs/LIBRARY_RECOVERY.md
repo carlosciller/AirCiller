@@ -15,6 +15,14 @@ position belongs to that row. It keeps both records in the incident copy,
 leaves the previous good checkpoint alone and asks you how to recover
 the affected list. It never picks a position by file name or modification date.
 
+Under **Library Recovery**, choose the entry to keep for each repeated path.
+The entry number refers to its position in the saved list. **Save Choices**
+keeps those entries in their original places, including any title edits,
+season membership and watched status. The other entries for those paths
+stay in the recovery copy. This works even without a previous checkpoint.
+If a good checkpoint is available, **Restore Copy** restores that entire list
+instead. Neither option changes another list or the movie files.
+
 Playlist stores episode membership, progress, watched flags and title edits.
 The season index stores folder names and expansion state. If only that index
 is damaged, **Rebuild Seasons** reconstructs the groups from Playlist, using

@@ -686,6 +686,12 @@
 "Detén la reproducción o espera a que termine la operación antes de restaurar." = "Detén la reproducción o espera a que termine la operación antes de restaurar.";
 "Las copias contienen listas y progreso, no películas. Se guarda una copia válida y hasta dos fallos por lista, con un máximo total de 36 MiB." = "Las copias contienen listas y progreso, no películas. Se guarda una copia válida y hasta dos fallos por lista, con un máximo total de 36 MiB.";
 "No se pueden leer los datos guardados. Se ha conservado una copia del fallo." = "No se pueden leer los datos guardados. Se ha conservado una copia del fallo.";
+"¿Guardar la selección en %@?" = "¿Guardar la selección en %@?";
+"Se conservará la entrada que has elegido para cada archivo repetido. Las demás entradas de ese archivo quedarán en la copia de recuperación. Tus películas no se modificarán." = "Se conservará la entrada que has elegido para cada archivo repetido. Las demás entradas de ese archivo quedarán en la copia de recuperación. Tus películas no se modificarán.";
+"Guardar selección" = "Guardar selección";
+"Guardar selección…" = "Guardar selección…";
+"Elige la entrada que quieres conservar" = "Elige la entrada que quieres conservar";
+"Entrada %lld · %@" = "Entrada %lld · %@";
 "Hay varias entradas para el mismo archivo en esta lista. Se han conservado los datos sin combinar el progreso." = "Hay varias entradas para el mismo archivo en esta lista. Se han conservado los datos sin combinar el progreso.";
 "Esta versión no reconoce el formato guardado. Los datos se han conservado; comprueba si necesitas una versión más reciente de AirCiller." = "Esta versión no reconoce el formato guardado. Los datos se han conservado; comprueba si necesitas una versión más reciente de AirCiller.";
 "La copia usa una versión de recuperación no compatible. No se ha sustituido ningún dato." = "La copia usa una versión de recuperación no compatible. No se ha sustituido ningún dato.";

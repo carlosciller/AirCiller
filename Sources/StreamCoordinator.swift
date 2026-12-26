@@ -708,10 +708,10 @@ final class StreamCoordinator {
         !isAnalyzing && !isPreparing && !isStreaming && !isImportingLibrary && !isWaitingToStart
     }
 
-    func restoreLibrary(_ issue: LibraryRecovery.Issue, useCheckpoint: Bool) {
+    func restoreLibrary(_ issue: LibraryRecovery.Issue, resolution: LibraryRecovery.Resolution) {
         guard canRestoreLibrary, let libraryRecovery else { return }
         do {
-            try libraryRecovery.restore(issue, useCheckpoint: useCheckpoint)
+            try libraryRecovery.restore(issue, resolution: resolution)
             // Restoration is scoped to one collection. Never reload unaffected
             // lists over their current in-memory progress or selection.
             switch issue.collection {
@@ -730,7 +730,7 @@ final class StreamCoordinator {
                 focusedQueueRow = visibleQueueRow(focusedQueueRow)
             }
             libraryUndoManager?.removeAllActions(withTarget: self)
-            if issue.collection == .seasons && !useCheckpoint {
+            if issue.collection == .seasons, case .reset = resolution {
                 libraryRecoveryMessage = L10n.text(
                     "Se han reconstruido las temporadas a partir de la playlist. El progreso y los archivos originales no han cambiado."
                 )
@@ -747,31 +747,39 @@ final class StreamCoordinator {
         refreshLibraryRecovery()
     }
 
-    func confirmLibraryRestore(_ issue: LibraryRecovery.Issue, useCheckpoint: Bool) {
+    func confirmLibraryRestore(_ issue: LibraryRecovery.Issue, resolution: LibraryRecovery.Resolution) {
         guard canRestoreLibrary else { return }
-        let alert = libraryRestoreAlert(issue, useCheckpoint: useCheckpoint)
-        if alert.runModal() == .alertFirstButtonReturn { restoreLibrary(issue, useCheckpoint: useCheckpoint) }
+        let alert = libraryRestoreAlert(issue, resolution: resolution)
+        if alert.runModal() == .alertFirstButtonReturn { restoreLibrary(issue, resolution: resolution) }
     }
 
-    func libraryRestoreAlert(_ issue: LibraryRecovery.Issue, useCheckpoint: Bool) -> NSAlert {
+    func libraryRestoreAlert(_ issue: LibraryRecovery.Issue, resolution: LibraryRecovery.Resolution) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = L10n.format("¿Restaurar %@?", LibraryRecovery.collectionName(issue.collection))
-        if useCheckpoint {
+        switch resolution {
+        case .checkpoint:
             alert.informativeText = L10n.format(
                 "Se sustituirá únicamente esta lista por la copia del %@. Los cambios posteriores a esa copia no se recuperarán. Se conservarán los datos dañados y no se tocarán tus películas.",
                 issue.checkpoint?.savedAt.formatted(date: .abbreviated, time: .shortened) ?? "")
             alert.addButton(withTitle: L10n.text("Restaurar copia"))
-        } else if issue.collection == .seasons {
+        case .reset where issue.collection == .seasons:
             alert.messageText = L10n.text("¿Reconstruir las temporadas?")
             alert.informativeText = L10n.text(
                 "AirCiller volverá a agrupar los episodios de la playlist y abrirá las carpetas. Se conservarán el progreso, los archivos originales y una copia de los datos dañados."
             )
             alert.addButton(withTitle: L10n.text("Reconstruir temporadas"))
-        } else {
+        case .reset:
             alert.informativeText = L10n.text(
                 "Esta lista empezará vacía. Se conservarán los datos dañados para su revisión. Las demás listas y tus películas no se modificarán."
             )
             alert.addButton(withTitle: L10n.text("Empezar vacía"))
+        case .keepEntries:
+            alert.messageText = L10n.format(
+                "¿Guardar la selección en %@?", LibraryRecovery.collectionName(issue.collection))
+            alert.informativeText = L10n.text(
+                "Se conservará la entrada que has elegido para cada archivo repetido. Las demás entradas de ese archivo quedarán en la copia de recuperación. Tus películas no se modificarán."
+            )
+            alert.addButton(withTitle: L10n.text("Guardar selección"))
         }
         alert.addButton(withTitle: L10n.text("Cancelar"))
         return alert

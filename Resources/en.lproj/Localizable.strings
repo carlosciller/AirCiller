@@ -686,6 +686,12 @@
 "Detén la reproducción o espera a que termine la operación antes de restaurar." = "Stop playback or wait for the current operation to finish before restoring.";
 "Las copias contienen listas y progreso, no películas. Se guarda una copia válida y hasta dos fallos por lista, con un máximo total de 36 MiB." = "Copies contain lists and progress, not movies. One valid copy and up to two failed states are kept per list, with a combined limit of 36 MiB.";
 "No se pueden leer los datos guardados. Se ha conservado una copia del fallo." = "The saved data cannot be read. A copy of the failed data has been kept.";
+"¿Guardar la selección en %@?" = "Save your choices in %@?";
+"Se conservará la entrada que has elegido para cada archivo repetido. Las demás entradas de ese archivo quedarán en la copia de recuperación. Tus películas no se modificarán." = "AirCiller will keep the entry you chose for each repeated file. The other entries will stay in the recovery copy. Your movies won’t change.";
+"Guardar selección" = "Save Choices";
+"Guardar selección…" = "Save Choices…";
+"Elige la entrada que quieres conservar" = "Choose an entry to keep";
+"Entrada %lld · %@" = "Entry %lld · %@";
 "Hay varias entradas para el mismo archivo en esta lista. Se han conservado los datos sin combinar el progreso." = "This list has multiple entries for the same file. AirCiller kept the data without merging the playback positions.";
 "Esta versión no reconoce el formato guardado. Los datos se han conservado; comprueba si necesitas una versión más reciente de AirCiller." = "This version does not recognize the saved format. The data has been kept; check whether you need a newer version of AirCiller.";
 "La copia usa una versión de recuperación no compatible. No se ha sustituido ningún dato." = "The copy uses an unsupported recovery version. No data has been replaced.";

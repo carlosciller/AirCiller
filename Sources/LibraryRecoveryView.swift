@@ -1,5 +1,7 @@
 import SwiftUI
 
+private typealias RecoveryState<Value> = SwiftUI.State<Value>
+
 struct LibraryRecoveryView: View {
     var coordinator: StreamCoordinator
     @Environment(\.dismiss) private var dismiss
@@ -13,6 +15,14 @@ struct LibraryRecoveryView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(LibraryRecovery.collectionName(issue.collection)).font(.headline)
                             Text(LibraryRecovery.explanation(issue.problem))
+                                .fixedSize(horizontal: false, vertical: true)
+                            if issue.problem == .duplicateFiles {
+                                DuplicateEntryPicker(files: issue.duplicates) { choices in
+                                    coordinator.confirmLibraryRestore(issue, resolution: .keepEntries(choices))
+                                }
+                                .id(issue.expectedValue)
+                                .disabled(!coordinator.canRestoreLibrary)
+                            }
                             if let checkpoint = issue.checkpoint {
                                 Text(
                                     L10n.format(
@@ -21,7 +31,7 @@ struct LibraryRecoveryView: View {
                                 )
                                 .foregroundStyle(.secondary)
                                 Button("Restaurar copia…") {
-                                    coordinator.confirmLibraryRestore(issue, useCheckpoint: true)
+                                    coordinator.confirmLibraryRestore(issue, resolution: .checkpoint)
                                 }
                                 .disabled(!coordinator.canRestoreLibrary)
                             }
@@ -30,7 +40,7 @@ struct LibraryRecoveryView: View {
                                     issue.collection == .seasons
                                         ? L10n.text("Reconstruir temporadas…") : L10n.text("Empezar esta lista vacía…")
                                 ) {
-                                    coordinator.confirmLibraryRestore(issue, useCheckpoint: false)
+                                    coordinator.confirmLibraryRestore(issue, resolution: .reset)
                                 }
                                 .disabled(!coordinator.canRestoreLibrary)
                             }
@@ -52,12 +62,43 @@ struct LibraryRecoveryView: View {
             }
             HStack {
                 Button("Mostrar copias en Finder") { coordinator.showLibraryRecoveryFiles() }
-                Button("Reintentar") { coordinator.refreshLibraryRecovery() }
+                if !coordinator.libraryRecoveryIssues.isEmpty {
+                    Button("Reintentar") { coordinator.refreshLibraryRecovery() }
+                }
                 Spacer()
                 Button("Cerrar") { dismiss() }.keyboardShortcut(.cancelAction)
             }
         }
         .padding(20)
         .frame(width: 540, height: 420)
+    }
+}
+
+private struct DuplicateEntryPicker: View {
+    let files: [LibraryRecovery.Duplicate]
+    let save: ([String: Int]) -> Void
+    @RecoveryState private var choices: [String: Int] = [:]
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 10) {
+            ForEach(files) { file in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: file.id)
+                        .lineLimit(1).truncationMode(.middle)
+                        .help(file.id)
+                    Picker(file.id, selection: $choices[file.id]) {
+                        Text("Elige la entrada que quieres conservar").tag(Int?.none)
+                        ForEach(file.entries) { entry in
+                            Text(L10n.format("Entrada %lld · %@", Int64(entry.id + 1), entry.detail))
+                                .tag(Optional(entry.id))
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        Button("Guardar selección…") { save(choices) }
+            .disabled(files.isEmpty || choices.count != files.count)
     }
 }

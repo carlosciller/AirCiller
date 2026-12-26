@@ -438,10 +438,10 @@ struct LibraryCoordinatorSmokeTest {
             "imports, clear and activation cannot conceal unresolved recovery")
         let issue = coordinator.libraryRecoveryIssues.first { $0.collection == .queue }!
         coordinator.isPreparing = true
-        coordinator.restoreLibrary(issue, useCheckpoint: true)
+        coordinator.restoreLibrary(issue, resolution: .checkpoint)
         try require(coordinator.libraryNeedsRecovery, "busy restore is refused")
         coordinator.isPreparing = false
-        coordinator.restoreLibrary(issue, useCheckpoint: true)
+        coordinator.restoreLibrary(issue, resolution: .checkpoint)
         try require(
             !coordinator.libraryNeedsRecovery && coordinator.queueItems == [item]
                 && !coordinator.libraryRecoveryMessage.isEmpty,
@@ -463,7 +463,7 @@ struct LibraryCoordinatorSmokeTest {
         guard let indexIssue = damagedIndex.libraryRecoveryIssues.first(where: { $0.collection == .seasons }) else {
             throw Failure(message: "missing damaged season index")
         }
-        damagedIndex.restoreLibrary(indexIssue, useCheckpoint: true)
+        damagedIndex.restoreLibrary(indexIssue, resolution: .checkpoint)
         try require(
             damagedIndex.seasonFolders == [closed] && damagedIndex.focusedQueueSeasonID == closed.id,
             "restoring a folded season keeps its selection visible")
@@ -472,12 +472,12 @@ struct LibraryCoordinatorSmokeTest {
         guard let resetIssue = damagedIndex.libraryRecoveryIssues.first(where: { $0.collection == .seasons }) else {
             throw Failure(message: "missing second season incident")
         }
-        let alert = damagedIndex.libraryRestoreAlert(resetIssue, useCheckpoint: false)
+        let alert = damagedIndex.libraryRestoreAlert(resetIssue, resolution: .reset)
         try require(
             alert.buttons.first?.title == L10n.text("Reconstruir temporadas")
                 && alert.buttons.last?.title == L10n.text("Cancelar"),
             "season recovery describes a rebuild, not an empty playlist")
-        damagedIndex.restoreLibrary(resetIssue, useCheckpoint: false)
+        damagedIndex.restoreLibrary(resetIssue, resolution: .reset)
         let relaunched = StreamCoordinator(libraryRecovery: nil)
         try require(
             !damagedIndex.libraryNeedsRecovery && damagedIndex.seasonFolders == [folder]
