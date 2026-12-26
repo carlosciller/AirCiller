@@ -26,4 +26,17 @@ enum SessionPresentation: Equatable {
     }
 
     var isBusy: Bool { self == .analyzing || self == .preparing || self == .waiting }
+
+    enum Control: Hashable { case primary, cancel, open, selection }
+
+    /// Return to a control in the detail view, not toolbar Stop merely
+    /// because the current stream can be stopped.
+    func inspectorFocus(browsing: Bool, discoveryAction: Bool) -> Control {
+        switch self {
+        case .empty: return browsing ? .selection : .open
+        case .waiting where discoveryAction: return .primary
+        case .analyzing, .waiting, .preparing: return .cancel
+        case .ready, .playing, .paused, .unprepared, .error: return .primary
+        }
+    }
 }

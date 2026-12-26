@@ -13,8 +13,7 @@ struct ContentView: View {
     @WindowState private var showingStreamInfo = false
     @WindowState private var isScrubbing = false
     @WindowState private var scrubTime: Double = 0
-    @FocusState private var focusedControl: Control?
-    private enum Control: Hashable { case play, stop, open, selection }
+    @FocusState private var focusedControl: SessionPresentation.Control?
 
     var body: some View {
         NavigationSplitView {
@@ -55,7 +54,6 @@ struct ContentView: View {
                         }
                         .help("Detener")
                         .disabled(!coordinator.commandAvailability.canStop)
-                        .focused($focusedControl, equals: .stop)
                     }
                     ToolbarItem(placement: .primaryAction) {
                         AirPlayDevicePicker(controller: coordinator.airPlay)
@@ -189,11 +187,15 @@ struct ContentView: View {
     }
 
     private func restoreSessionFocus() {
-        if coordinator.commandAvailability.canStop {
-            focusedControl = .stop
-        } else {
-            focusedControl = coordinator.selectedURL == nil ? .open : .play
-        }
+        let discoveryAction =
+            coordinator.discoveryStartTime != nil && !coordinator.airPlay.isScanning
+            && (coordinator.discoveryNeedsRetry || needsDestinationChoice)
+        focusedControl = presentation.inspectorFocus(
+            browsing: selectedSeason != nil || coordinator.libraryPreview != nil, discoveryAction: discoveryAction)
+    }
+
+    private var needsDestinationChoice: Bool {
+        coordinator.airPlay.selectedDevice == nil && coordinator.airPlay.devices.count > 1
     }
 
     private var mainContent: some View {
@@ -324,15 +326,17 @@ struct ContentView: View {
                     }
                     Button("Reintentar búsqueda") { coordinator.retryDiscovery() }
                         .buttonStyle(.borderedProminent)
-                        .focused($focusedControl, equals: .play)
-                } else if coordinator.airPlay.selectedDevice == nil, coordinator.airPlay.devices.count > 1 {
+                        .focused($focusedControl, equals: .primary)
+                } else if needsDestinationChoice {
                     Menu("Elige un destino AirPlay") {
                         ForEach(coordinator.airPlay.devices) { device in
                             Button(device.name) { Task { await coordinator.airPlay.selectDevice(device.id) } }
                         }
                     }
+                    .focused($focusedControl, equals: .primary)
                 }
                 Button("Cancelar") { coordinator.stop() }
+                    .focused($focusedControl, equals: .cancel)
             case .analyzing, .waiting, .preparing:
                 if presentation == .preparing,
                     coordinator.preparationProgress > 0, coordinator.preparationProgress < 1
@@ -349,7 +353,7 @@ struct ContentView: View {
                     .multilineTextAlignment(.center).frame(maxWidth: 360)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Cancelar") { coordinator.stop() }
-                    .focused($focusedControl, equals: .play)
+                    .focused($focusedControl, equals: .cancel)
             case .unprepared, .error:
                 Image(systemName: coordinator.hasError ? "exclamationmark.triangle" : "doc.text.magnifyingglass")
                     .font(.title).foregroundStyle(.secondary).accessibilityHidden(true)
@@ -360,16 +364,16 @@ struct ContentView: View {
                 if let url = coordinator.selectedURL {
                     if coordinator.probeInfo == nil {
                         Button("Volver a analizar") { coordinator.loadVideo(url, autoStart: false) }
-                            .buttonStyle(.borderedProminent).focused($focusedControl, equals: .play)
+                            .buttonStyle(.borderedProminent).focused($focusedControl, equals: .primary)
                     } else {
                         Button(playTitle) { coordinator.togglePlayback() }
-                            .buttonStyle(.borderedProminent).focused($focusedControl, equals: .play)
+                            .buttonStyle(.borderedProminent).focused($focusedControl, equals: .primary)
                             .disabled(!coordinator.commandAvailability.canTogglePlayback)
                     }
                 }
             case .ready:
                 Button(playTitle) { coordinator.togglePlayback() }
-                    .buttonStyle(.borderedProminent).focused($focusedControl, equals: .play)
+                    .buttonStyle(.borderedProminent).focused($focusedControl, equals: .primary)
                     .disabled(!coordinator.commandAvailability.canTogglePlayback)
                 if coordinator.currentTime > 0 {
                     Text(L10n.format("Continuar en %@", TimeFormatting.duration(coordinator.currentTime)))
@@ -489,7 +493,7 @@ struct ContentView: View {
         .buttonBorderShape(.circle).controlSize(.large)
         .accessibilityLabel(coordinator.isPlaying ? Text("Pausa") : Text("Reproducir"))
         .help(L10n.text(coordinator.isPlaying ? "Pausa" : "Reproducir"))
-        .focused($focusedControl, equals: .play)
+        .focused($focusedControl, equals: .primary)
         .disabled(!coordinator.commandAvailability.canTogglePlayback)
     }
 
@@ -576,11 +580,12 @@ struct ContentView: View {
                 )
                 .font(.subheadline).foregroundStyle(.secondary)
                 Button {
-                    if coordinator.continueSeason(season.id) { focusedControl = .play }
+                    if coordinator.continueSeason(season.id) { focusedControl = .primary }
                 } label: {
                     Label("Continuar temporada", systemImage: "play.fill")
                 }
                 .disabled(!coordinator.canContinueSeason)
+                .focused($focusedControl, equals: .selection)
             } else {
                 Text("Temporada completada")
                     .foregroundStyle(.secondary)
@@ -611,7 +616,7 @@ struct ContentView: View {
             case .queued(let item): coordinator.playQueueItem(item)
             case .recent(let item): coordinator.playRecent(item)
             }
-            focusedControl = .play
+            focusedControl = .primary
         }
         .disabled(presentation.isBusy || coordinator.libraryNeedsRecovery)
         .focused($focusedControl, equals: .selection)

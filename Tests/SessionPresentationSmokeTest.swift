@@ -20,7 +20,16 @@ struct SessionPresentationSmokeTest {
         precondition(phase(analyzing: true).isBusy)
         precondition(phase(preparing: true).isBusy)
         precondition(!phase().isBusy && !phase(error: true).isBusy)
-        print("Session presentation: ready, active, pending and recovery phases: OK")
+        for state: SessionPresentation in [.ready, .playing, .paused, .unprepared, .error] {
+            precondition(state.inspectorFocus(browsing: true, discoveryAction: false) == .primary)
+        }
+        for state: SessionPresentation in [.analyzing, .preparing, .waiting] {
+            precondition(state.inspectorFocus(browsing: false, discoveryAction: false) == .cancel)
+        }
+        precondition(SessionPresentation.waiting.inspectorFocus(browsing: true, discoveryAction: true) == .primary)
+        precondition(SessionPresentation.empty.inspectorFocus(browsing: true, discoveryAction: false) == .selection)
+        precondition(SessionPresentation.empty.inspectorFocus(browsing: false, discoveryAction: false) == .open)
+        print("Session presentation: ready, active, pending, recovery and inspector focus: OK")
     }
 
     private static func phase(
