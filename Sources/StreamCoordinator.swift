@@ -67,6 +67,7 @@ final class StreamCoordinator {
     private(set) var remoteReceiverObservation: AirPlayReceiverObservation?
     // Source time: requested session start until a trustworthy receiver sample arrives.
     @ObservationIgnored private var recoveryMoviePosition: Double?
+    @ObservationIgnored private var awaitingSeekPosition = false
     private(set) var preparedPlaybackInformation: PreparedPlaybackInformation?
     private(set) var selectedURL: URL?
     private(set) var probeInfo: MediaProbe?
@@ -87,6 +88,12 @@ final class StreamCoordinator {
     @ObservationIgnored private var activeMovieTimeline: MoviePlaybackTimeline?
     private var moviePosition: Double {
         activeMovieTimeline?.sourcePosition(forPresentation: currentTime) ?? currentTime
+    }
+    // The local clock jumps immediately. Only an accepted receiver position
+    // can make that target a bookmark, not a command echo or an old status.
+    private var bookmarkPosition: Double {
+        if awaitingSeekPosition, let recoveryMoviePosition { return recoveryMoviePosition }
+        return moviePosition
     }
     private var movieDuration: Double { activeMovieTimeline?.sourceDuration ?? duration }
     private func presentationPosition(forMovie position: Double) -> Double {
@@ -359,6 +366,7 @@ final class StreamCoordinator {
         airPlay.onReceiverPlaybackUpdate = { [weak self] observation in
             self?.remoteReceiverObservation = observation
             if let position = observation.position {
+                self?.awaitingSeekPosition = false
                 self?.recoveryMoviePosition =
                     self?.activeMovieTimeline?.sourcePosition(forPresentation: position) ?? position
             }
@@ -437,7 +445,7 @@ final class StreamCoordinator {
 
         airPlay.onAuthorizationRequired = { [weak self] _ in
             guard let self else { return }
-            let retryTime = self.moviePosition
+            let retryTime = self.bookmarkPosition
             self.cleanupRuntime()
             self.requestAuthorizationRenewal(retryAt: retryTime)
         }
@@ -1615,6 +1623,7 @@ final class StreamCoordinator {
         if isStreaming {
             status = L10n.format("Saltando a %@…", TimeFormatting.duration(target))
             detail = "Cambiando de posición…"
+            awaitingSeekPosition = true
             airPlay.seek(to: target)
         }
     }
@@ -1657,7 +1666,7 @@ final class StreamCoordinator {
             remoteSessionSubtitleLanguage = nil
         }
         if !preservingTransition { transitionPower.end() }
-        saveCurrentPosition(force: true)
+        saveStoppedPosition()
         activeAnalysisID = nil
         isAnalyzing = false
         automaticStartWait.cancel()
@@ -1777,7 +1786,7 @@ final class StreamCoordinator {
 
     private func rememberRemovedPlayback() {
         guard let removedPlayback, movieDuration > 0 else { return }
-        removedPlayback.position = moviePosition
+        removedPlayback.position = bookmarkPosition
         removedPlayback.duration = movieDuration
     }
 
@@ -2726,6 +2735,7 @@ final class StreamCoordinator {
 
     private func playbackFinished() {
         guard activeSessionID != nil else { return }
+        awaitingSeekPosition = false
         currentTime = duration
         removedPlayback?.finished = true
         saveCurrentPosition(force: true)
@@ -2765,13 +2775,13 @@ final class StreamCoordinator {
     private func playbackStoppedByReceiver() {
         playlistAudioConsent.reset()
         transitionPower.end()
-        saveCurrentPosition(force: true)
+        saveStoppedPosition()
         cleanupRuntime()
         isPreparing = false
         isStreaming = false
         isPlaying = false
         status = L10n.format("Reproducción detenida desde %@", airPlay.destinationName)
-        detail = "AirCiller ha guardado el punto exacto para continuar después."
+        detail = "Puedes continuar desde la última posición guardada."
     }
 
     @discardableResult
@@ -2855,9 +2865,14 @@ final class StreamCoordinator {
         LibraryProgress.restartsAtBeginning(moviePosition, duration: movieDuration) ? 0 : moviePosition
     }
 
+    private func saveStoppedPosition() {
+        if awaitingSeekPosition { currentTime = presentationPosition(forMovie: bookmarkPosition) }
+        saveCurrentPosition(force: true)
+    }
+
     private func saveCurrentPosition(force: Bool) {
         guard let selectedURL, duration > 0 else { return }
-        if !force, Date().timeIntervalSince(lastHistorySave) < 5 { return }
+        if !force, awaitingSeekPosition || Date().timeIntervalSince(lastHistorySave) < 5 { return }
         lastHistorySave = Date()
         rememberRemovedPlayback()
         let position = moviePosition
@@ -2977,6 +2992,7 @@ final class StreamCoordinator {
     }
 
     private func cleanupRuntime() {
+        awaitingSeekPosition = false
         recoveryMoviePosition = nil
         preparedPlaybackInformation = nil
         if let activeMovieTimeline {

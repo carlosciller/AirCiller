@@ -47,6 +47,7 @@ xcrun swiftc \
   -strict-concurrency=complete \
   -warnings-as-errors \
   -D AIRCILLER_UI_CHECKS \
+  -D AIRCILLER_CONTROLLER_TESTS \
   -F "$sparkle_distribution" \
   -framework Sparkle -framework SwiftUI -framework AppKit \
   -framework AVKit -framework AVFoundation -framework Network \
@@ -56,6 +57,7 @@ xcrun swiftc \
   "${check_sources[@]}" \
   "$project_dir/Tests/AuthorizationResetCheck.swift" \
   "$project_dir/Tests/DirectStartupCancellationCheck.swift" \
+  "$project_dir/Tests/InterruptedSeekCoordinatorCheck.swift" \
   "$project_dir/Tests/SubtitlePreferenceCoordinatorCheck.swift" \
   "$project_dir/Tests/SeasonContinuationCoordinatorCheck.swift" \
   "$project_dir/Tests/RecentHistoryCoordinatorCheck.swift" \

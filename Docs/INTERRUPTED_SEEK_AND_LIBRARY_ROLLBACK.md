@@ -5,7 +5,7 @@ receives a position observation, and loses control before the next periodic
 history write. Play in the same window kept the new position, but Recents had
 not saved it. This was a simulated coordinator failure, not a tvOS observation.
 
-The regression in `LibraryCoordinatorSmokeTest` distinguishes an observed
+The [coordinator regression](../Tests/InterruptedSeekCoordinatorCheck.swift) distinguishes an observed
 receiver position from a seek requested only on the Mac. It uses synthetic
 discovery and intercepts preparation before any media or receiver connection.
 It does not establish how frequently a real receiver reports positions.
@@ -39,6 +39,24 @@ Stop and episode replacement already reject output from retired helper sessions
 by session ID. Equivalent conversion consent is in-memory and checks the source
 treatment and output eligibility; a compatible next audio track does not inherit
 conversion. Neither the packagers nor this consent policy changed.
+
+## Stop with an unconfirmed seek
+
+The local bar moved to 12:15 after two requests, but the last accepted receiver
+report was 08:51. A simulated connection failure saved 08:51; local and remote
+Stop both saved 12:15 even before the helper acknowledged the request.
+
+The bar still moves immediately. During an outstanding seek, periodic history
+writes wait for an accepted observation. Stop uses the recovery point, including
+the requested session start if no observation has arrived. An acknowledgement
+alone does not advance it. Natural completion still marks the episode watched.
+
+A local fixture recorded the outgoing request IDs, fed helper events back
+through the production decoder and read both lists from isolated preferences.
+All 24 combinations passed: local Stop, remote Stop, link failure and natural
+end, each with normal playback, a pending seek, an acknowledgement, a stale
+report, confirmation or confirmation followed by a stale report. This does
+not establish what a particular tvOS version reports during a disconnect.
 
 ## What survived downgrading the data reader
 

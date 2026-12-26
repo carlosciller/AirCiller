@@ -339,7 +339,7 @@
 "La pista elegida no es compatible con el dispositivo. %@" = "La pista elegida no es compatible con el dispositivo. %@";
 "Motivo comunicado por el reproductor: %@" = "Motivo comunicado por el reproductor: %@";
 "No hay otro título después en la playlist." = "No hay otro título después en la playlist.";
-"AirCiller ha guardado el punto exacto para continuar después." = "AirCiller ha guardado el punto exacto para continuar después.";
+"Puedes continuar desde la última posición guardada." = "Puedes continuar desde la última posición guardada.";
 "VOD completo" = "VOD completo";
 "Preparando %@…" = "Preparando %@…";
 "Para conservar el vídeo sin recodificar hacen falta aproximadamente %@ libres; ahora hay %@. AirCiller no borrará ni reducirá nada silenciosamente." = "Para conservar el vídeo sin recodificar hacen falta aproximadamente %@ libres; ahora hay %@. AirCiller no borrará ni reducirá nada silenciosamente.";

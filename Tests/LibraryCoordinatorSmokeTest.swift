@@ -1531,73 +1531,6 @@ struct LibraryCoordinatorSmokeTest {
     }
 
     @MainActor
-    private static func checkInterruptedSeek() throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try Data().write(to: file)
-        defer { try? FileManager.default.removeItem(at: file) }
-        let audio = AudioTrack(
-            streamIndex: 2, codec: "aac", profile: nil, channels: 2,
-            channelLayout: "stereo", language: "eng", title: nil, isDefault: false)
-        let subtitle = SubtitleTrack(
-            streamIndex: 3, codec: "subrip", language: "spa", title: nil,
-            isDefault: false, isForced: false, isHearingImpaired: false, externalPath: nil)
-        let info = MediaProbe(
-            duration: 7200, fileSize: nil, bitRate: nil, videoStreamIndex: 0,
-            videoCodec: "h264", videoProfile: nil, videoLevel: nil, hevcCodecIdentifier: nil,
-            width: 320, height: 180, frameRate: "24", colorTransfer: nil,
-            isDolbyVision: false, dolbyVisionProfile: nil, dolbyVisionLevel: nil,
-            dolbyVisionCompatibilityID: nil, audioTracks: [audio], subtitleTracks: [subtitle], chapters: [])
-        for (initialReport, confirmed) in [(true, true), (true, false), (false, false)] {
-            let coordinator = StreamCoordinator(libraryRecovery: nil)
-            coordinator.setSyntheticMediaForChecks(info, url: file)
-            coordinator.selectedAudioID = audio.id
-            coordinator.selectedSubtitleID = subtitle.id
-            coordinator.airPlay.simulateDiscovery(nil)
-            coordinator.duration = 7200
-            coordinator.currentTime = 3600
-            coordinator.beginSyntheticPlaybackSessionForChecks()
-            func report(_ position: Double) {
-                coordinator.airPlay.onPlaybackUpdate?(position, 7200, true)
-                coordinator.airPlay.onReceiverPlaybackUpdate?(
-                    .init(at: Date(), position: position, duration: 7200, playing: true))
-            }
-            if initialReport { report(3600) }
-            coordinator.seek(to: 4800)
-            if confirmed { report(4800) }
-            coordinator.airPlay.onPlaybackError?("Simulated control loss")
-            coordinator.start()
-            coordinator.start(at: 0)
-            let expected = confirmed ? 4800.0 : 3600.0
-            try require(
-                coordinator.discoveryStartTime == expected,
-                "Retry expected \(expected), requested \(String(describing: coordinator.discoveryStartTime))")
-            try require(
-                coordinator.recentItems.first(where: { $0.path == file.path })?.lastPosition == expected,
-                "Interrupted playback should persist the receiver-confirmed point")
-            try require(
-                coordinator.selectedAudioID == audio.id && coordinator.selectedSubtitleID == subtitle.id
-                    && coordinator.audioOutputMode == .original && !coordinator.showConversionAlert
-                    && !coordinator.airPlay.isPairingPresented, "Retry preserves original audio choice")
-            var requests = 0
-            coordinator.captureHLSRequestForChecks = { time, chosenAudio, chosenSubtitle, mode in
-                precondition(
-                    time == expected && chosenAudio == audio && chosenSubtitle == subtitle && mode == .original)
-                requests += 1
-            }
-            coordinator.network.simulateReadyForChecks()
-            let receiver = AirPlayDevice(
-                id: "isolated", name: "Synthetic", address: "", port: 0,
-                model: "", osVersion: "", protocolVersion: "", pairing: "", requiresPassword: false)
-            coordinator.airPlay.simulateDiscovery([receiver])
-            coordinator.airPlay.simulateDiscovery([receiver])
-            try require(
-                requests == 1 && !coordinator.airPlay.isPairingPresented && !coordinator.showConversionAlert,
-                "Exactly one original-track playback request without pairing or conversion")
-            coordinator.stop()
-        }
-    }
-
-    @MainActor
     private static func checkReceiverPresentation() throws {
         let demo = StreamCoordinator(libraryRecovery: nil)
         let controller = demo.airPlay
@@ -1771,7 +1704,7 @@ struct LibraryCoordinatorSmokeTest {
         manager.endUndoGrouping()
     }
 
-    private static func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+    static func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         guard condition() else { throw Failure(message: message) }
     }
 

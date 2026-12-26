@@ -337,7 +337,7 @@
 "La pista elegida no es compatible con el dispositivo. %@" = "The selected track is not compatible with the device. %@";
 "Motivo comunicado por el reproductor: %@" = "Reason reported by the player: %@";
 "No hay otro título después en la playlist." = "There is no next title in the playlist.";
-"AirCiller ha guardado el punto exacto para continuar después." = "AirCiller saved the exact position so you can resume later.";
+"Puedes continuar desde la última posición guardada." = "You can resume from the last saved position.";
 "VOD completo" = "Full VOD";
 "Preparando %@…" = "Preparing %@…";
 "Para conservar el vídeo sin recodificar hacen falta aproximadamente %@ libres; ahora hay %@. AirCiller no borrará ni reducirá nada silenciosamente." = "Preserving the video without transcoding requires approximately %@ free; %@ is currently available. AirCiller will not silently delete or reduce anything.";
