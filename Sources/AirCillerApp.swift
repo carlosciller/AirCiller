@@ -766,7 +766,7 @@ struct TrackSettingsView: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     trackHeading("Subtítulos", detail: selectedSubtitle?.inspectorDetail)
-                    Picker("Subtítulos", selection: $draft.subtitleID) {
+                    Picker("Subtítulos", selection: subtitleSelection) {
                         Text("Desactivados").tag(String?.none)
                         ForEach(coordinator.subtitleTracks) { track in
                             Text(L10n.text(track.displayName)).tag(Optional(track.id))
@@ -980,10 +980,14 @@ struct TrackSettingsView: View {
     private var selectedAudio: Binding<String?> {
         Binding(
             get: { draft.audioID },
-            set: { identifier in
-                draft.audioID = identifier
-                draft.audioOutputMode = .original
-            }
+            set: { draft.selectAudio($0, original: original) }
+        )
+    }
+
+    private var subtitleSelection: Binding<String?> {
+        Binding(
+            get: { draft.subtitleID },
+            set: { draft.selectSubtitle($0, original: original) }
         )
     }
 }

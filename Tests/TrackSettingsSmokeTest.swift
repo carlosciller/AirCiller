@@ -3,6 +3,22 @@ import Foundation
 @main
 struct TrackSettingsSmokeTest {
     static func main() {
+        let disabled = TrackSettings(audioDelay: 0.125, subtitleDelay: -0.75)
+        var choices = disabled
+        choices.selectAudio("first", original: disabled)
+        choices.audioOutputMode = .compatible
+        choices.audioDelay = 0.5
+        choices.selectAudio("first", original: disabled)
+        precondition(choices.audioOutputMode == .compatible, "Re-selecting the same item isn't a format change")
+        choices.selectAudio("other", original: disabled)
+        precondition(choices.audioOutputMode == .original, "A different track must not inherit conversion")
+        choices.selectSubtitle("temporary", original: disabled)
+        choices.subtitleDelay = 1
+        choices.selectAudio(nil, original: disabled)
+        precondition(choices.audioDelay == 0.125 && choices.subtitleDelay == 1)
+        choices.selectSubtitle(nil, original: disabled)
+        precondition(choices == disabled, "Turning both tracks back off must not dirty the inspector")
+        precondition(!choices.canApply(replacing: disabled, current: disabled, sameMedia: true, controlsEnabled: true))
         let original = TrackSettings(audioID: "audio-1", subtitleID: "subtitle-1")
         for start in [0.0, -0.15, 0.1, 0.123456, -0.321987] {
             for step in [0.05, 0.1, -0.05, -0.1] {

@@ -8,6 +8,20 @@ struct TrackSettings: Equatable {
     var subtitleDelay: Double = 0
     var audioOutputMode: AudioOutputMode = .original
 
+    // A disabled stepper cannot be reset. Don't commit a draft offset for
+    // a track the user has just switched off, or erase the saved offset.
+    mutating func selectAudio(_ id: String?, original: Self) {
+        guard id != audioID else { return }
+        audioID = id
+        audioOutputMode = .original
+        if id == nil { audioDelay = original.audioDelay }
+    }
+
+    mutating func selectSubtitle(_ id: String?, original: Self) {
+        subtitleID = id
+        if id == nil { subtitleDelay = original.subtitleDelay }
+    }
+
     /// Adding then subtracting 0.05 or 0.1 can leave a tiny nonzero Double.
     /// Snap only stepper round-off, never round values received from another
     /// control or relax the exact comparison that protects an outdated draft.
