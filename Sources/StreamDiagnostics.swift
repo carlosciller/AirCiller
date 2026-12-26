@@ -309,7 +309,7 @@ final class PacketDemandAccumulator: @unchecked Sendable {
     private let lock = NSLock()
     private let duration: Double
     private let windowDuration: Double
-    private var pendingText = ""
+    private var pending = [UInt8]()
     private var bytesByStreamAndWindow: [Int: [Int: Int64]] = [:]
     private var totalBytesByStream: [Int: Int64] = [:]
 
@@ -321,18 +321,24 @@ final class PacketDemandAccumulator: @unchecked Sendable {
     func append(_ data: Data) {
         guard !data.isEmpty else { return }
         lock.lock()
-        let combined = pendingText + String(decoding: data, as: UTF8.self)
-        let lines = combined.components(separatedBy: "\n")
-        pendingText = lines.last ?? ""
-        for line in lines.dropLast() { process(line) }
+        // A pipe read can split any field. Inspect only the new bytes for
+        // line breaks and retain the incomplete row for the next read.
+        let offset = pending.count
+        pending.append(contentsOf: data)
+        var start = 0
+        for end in offset..<pending.count where pending[end] == UInt8(ascii: "\n") {
+            process(pending[start..<end])
+            start = end + 1
+        }
+        if start > 0 { pending.removeFirst(start) }
         lock.unlock()
     }
 
     var snapshot: MediaDemandAnalysis {
         lock.lock()
-        if !pendingText.isEmpty {
-            process(pendingText)
-            pendingText = ""
+        if !pending.isEmpty {
+            process(pending[...])
+            pending.removeAll()
         }
         let analysis = MediaDemandAnalysis(
             duration: duration,
@@ -344,13 +350,13 @@ final class PacketDemandAccumulator: @unchecked Sendable {
         return analysis
     }
 
-    private func process(_ line: String) {
-        let columns = line.split(separator: ",", omittingEmptySubsequences: false)
-        guard columns.count >= 4,
-            let streamIndex = Int(columns[0]),
-            let size = Int64(columns[3])
-        else { return }
-        let presentationTime = Double(columns[1]) ?? Double(columns[2])
+    private func process(_ line: ArraySlice<UInt8>) {
+        // ffprobe can append side data after size. Decode only the numeric fields.
+        let columns = line.split(separator: UInt8(ascii: ","), maxSplits: 4, omittingEmptySubsequences: false)
+        guard columns.count >= 4 else { return }
+        func field(_ index: Int) -> String { String(decoding: columns[index], as: UTF8.self) }
+        guard let streamIndex = Int(field(0)), let size = Int64(field(3)) else { return }
+        let presentationTime = Double(field(1)) ?? Double(field(2))
         guard let presentationTime, presentationTime.isFinite, presentationTime >= 0,
             size >= 0, streamIndex >= 0,
             let window = Int(exactly: floor(presentationTime / windowDuration))
