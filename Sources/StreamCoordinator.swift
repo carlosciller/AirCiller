@@ -1719,10 +1719,16 @@ final class StreamCoordinator {
         playLibraryItem(item.url)
     }
 
+    private enum LibraryPlay: Equatable {
+        case play
+        case continueSeason(at: Double)
+        case restart
+    }
+
     @discardableResult
-    private func playLibraryItem(_ url: URL, startingAt position: Double? = nil) -> Bool {
+    private func playLibraryItem(_ url: URL, action: LibraryPlay = .play) -> Bool {
         guard !libraryNeedsRecovery else { return false }
-        if selectedURL == url {
+        if selectedURL == url, action != .restart {
             if isStreaming {
                 if !isPlaying { togglePlayback() }
                 return true
@@ -1741,9 +1747,15 @@ final class StreamCoordinator {
             }
         }
         guard libraryFileExists(url) else { return false }
+        let position: Double? =
+            switch action {
+            case .play: nil
+            case .continueSeason(let time): time
+            case .restart: 0
+            }
         if selectedURL == url, probeInfo != nil, probedSource?.isCurrent() == true {
-            // Reuse the inspector's applied tracks, including manually attached subtitles.
-            // An explicit restart or a different file at this path still needs a fresh probe.
+            // Restart ends session permission, not the inspector's choices for this file.
+            if action == .restart { stop() }
             let watched = queueItems.first(where: { $0.path == url.path })?.watched == true
             let resume = position ?? (watched ? 0 : moviePosition)
             currentTime = LibraryProgress.restartsAtBeginning(resume, duration: movieDuration) ? 0 : resume
@@ -1777,17 +1789,15 @@ final class StreamCoordinator {
         guard canContinueSeason, let target = continuation(forSeason: id),
             itemID == nil || itemID == target.item.id
         else { return false }
-        return playLibraryItem(target.item.url, startingAt: target.position)
+        return playLibraryItem(target.item.url, action: .continueSeason(at: target.position))
     }
 
     func playQueueItemFromBeginning(_ item: QueueMediaItem) {
-        guard libraryFileExists(item.url) else { return }
-        loadVideo(item.url, autoStart: true, startingAt: 0)
+        playLibraryItem(item.url, action: .restart)
     }
 
     func playRecentFromBeginning(_ item: RecentMediaItem) {
-        guard libraryFileExists(item.url) else { return }
-        loadVideo(item.url, autoStart: true, startingAt: 0)
+        playLibraryItem(item.url, action: .restart)
     }
 
     func removeQueueItem(_ item: QueueMediaItem) {

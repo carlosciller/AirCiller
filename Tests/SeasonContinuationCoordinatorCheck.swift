@@ -196,6 +196,24 @@ enum SeasonContinuationCoordinatorCheck {
         precondition(model.discoveryStartTime == info.duration - 7, "Respect an explicit seek into the credits")
         model.stop()
 
+        let manualURL = item.url.deletingLastPathComponent().appendingPathComponent("Manual.es.vtt")
+        try Data("WEBVTT\n\n00:00:00.500 --> 00:00:01.000\nLuz\n".utf8).write(to: manualURL)
+        guard let manual = model.registerExternalSubtitle(manualURL) else { preconditionFailure("Manual VTT") }
+        model.selectedSubtitleID = manual.id
+        model.audioDelay = 0.25
+        model.applyTrackSettings()
+        for fromRecents in [false, true] {
+            model.currentTime = 43
+            if fromRecents { model.beginSyntheticPlaybackSessionForChecks() }
+            let previous = model.remoteControlSessionID
+            if fromRecents { model.playRecentFromBeginning(recent) } else { model.playQueueItemFromBeginning(item) }
+            precondition(!model.isStreaming && !model.isAnalyzing && model.remoteControlSessionID != previous)
+            precondition(model.currentTime == 0 && model.discoveryStartTime == 0)
+            precondition(model.selectedAudio == nil && model.selectedSubtitle == manual)
+            precondition(model.audioDelay == 0.25 && model.subtitleDelay == -0.75)
+            model.stop()
+        }
+
         // Even a same-size replacement must not inherit stale track indices.
         try Data().write(to: item.url, options: .atomic)
         model.playQueueItem(item)
@@ -247,6 +265,9 @@ enum SeasonContinuationCoordinatorCheck {
         model.trackSettings = edit
         model.applyTrackSettings()
         precondition(model.showConversionAlert && requests.count == 4, "Keep Original revokes the previous grant")
+        model.confirmAudioConversion()
+        model.playQueueItemFromBeginning(item)
+        precondition(model.showConversionAlert && requests.count == 5, "Restart ends the previous session grant")
         model.stop()
     }
 }

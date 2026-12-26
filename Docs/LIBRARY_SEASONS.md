@@ -35,8 +35,11 @@ the end of the playlist clears the approval, even when replaying the
 same file. An output you select in Audio & Subtitles stays selected for
 the loaded file. Choosing Keep Original clears the previous approval.
 
-Use **Play from Beginning** to start over. Selecting a season whose next
-episode is already on screen leaves the player and its live position in view.
+**Play from Beginning** starts at zero with the tracks and timing you
+applied to the same file, including subtitles you added by hand. It ends
+the old session, so it asks again if conversion needs your approval.
+Selecting a season whose next episode is already on screen leaves the
+player and its live position in view.
 The season preview returns when it points to another episode.
 
 Drag an episode or use **Move Up** and **Move Down** (⌥⌘↑ and ⌥⌘↓).
