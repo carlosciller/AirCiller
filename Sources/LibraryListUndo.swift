@@ -4,7 +4,8 @@ import Foundation
 /// Playback may update Recents between a library action and Undo.
 struct LibraryListUndo<Item: Identifiable> {
     private let order: [Item.ID]
-    private let restoredItems: [Item]
+    // These are the items removed by the edit, including when a Redo is applied.
+    let restoredItems: [Item]
     private let removedIDs: Set<Item.ID>
 
     init?(before: [Item], after: [Item]) {

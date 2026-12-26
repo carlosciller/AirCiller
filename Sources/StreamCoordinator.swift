@@ -153,6 +153,8 @@ final class StreamCoordinator {
     }
     @ObservationIgnored private var pendingFolders: [FolderImport] = []
     @ObservationIgnored private var queueEdit = 0
+    // A removal wins over scans already requested, never over a later drop.
+    @ObservationIgnored private var removalsDuringImport: [String: Int] = [:]
     // The sidebar and the app-wide Move commands must agree immediately,
     // including when Undo restores items while Recents is visible.
     var libraryTab: LibraryTab = .playlist {
@@ -992,6 +994,7 @@ final class StreamCoordinator {
     func cancelLibraryImport() {
         guard isImportingLibrary else { return }
         pendingFolders.removeAll()
+        removalsDuringImport.removeAll()
         libraryImportID = nil
         libraryImportTask?.cancel()
         libraryImportTask = nil
@@ -1011,6 +1014,7 @@ final class StreamCoordinator {
                 if self.libraryImportID == importID {
                     self.libraryImportID = nil
                     self.libraryImportTask = nil
+                    self.removalsDuringImport.removeAll()
                     self.isImportingLibrary = false
                 }
             }
@@ -1097,7 +1101,7 @@ final class StreamCoordinator {
         queueItems.removeAll { $0.seasonID == id }
         guard previousItems.count != queueItems.count else { return }
         HistoryStore.saveQueue(queueItems)
-        registerQueueUndo(before: previousItems, actionName: "Quitar de la playlist")
+        registerQueueUndo(before: previousItems, actionName: "Quitar de la playlist", removedSeason: id)
         focusedQueueRow = visibleQueueRow(focusedQueueRow)
     }
 
@@ -1708,20 +1712,29 @@ final class StreamCoordinator {
         libraryUndoManager = manager
     }
 
-    private func registerQueueUndo(before items: [QueueMediaItem], actionName: String) {
+    private func registerQueueUndo(before items: [QueueMediaItem], actionName: String, removedSeason: String? = nil) {
         guard let edit = LibraryListUndo(before: items, after: queueItems) else { return }
-        registerQueueUndo(edit, focus: focusedQueueRow, actionName: actionName)
+        registerQueueUndo(edit, focus: focusedQueueRow, actionName: actionName, removedSeason: removedSeason)
     }
 
     private func registerQueueUndo(
-        _ edit: LibraryListUndo<QueueMediaItem>, focus: QueueOrdering.Row?, actionName: String
+        _ edit: LibraryListUndo<QueueMediaItem>, focus: QueueOrdering.Row?, actionName: String, removedSeason: String?
     ) {
         // A manual move or removal (including Undo/Redo) wins over a pending scan.
         queueEdit &+= 1
+        if isImportingLibrary {
+            for item in edit.restoredItems { removalsDuringImport[item.path] = queueEdit }
+            if let removedSeason {
+                // Removing a season also excludes episodes the scan has yet to discover.
+                removalsDuringImport[removedSeason] = edit.restoredItems.isEmpty ? nil : queueEdit
+            }
+        }
         libraryUndoManager?.registerUndo(withTarget: self) { coordinator in
             MainActor.assumeIsolated {
                 coordinator.registerQueueUndo(
-                    edit.inverse(in: coordinator.queueItems), focus: coordinator.focusedQueueRow, actionName: actionName
+                    edit.inverse(in: coordinator.queueItems), focus: coordinator.focusedQueueRow,
+                    actionName: actionName,
+                    removedSeason: removedSeason
                 )
                 coordinator.queueItems = edit.applying(to: coordinator.queueItems)
                 coordinator.focusedQueueRow = coordinator.visibleQueueRow(focus)
@@ -1849,7 +1862,7 @@ final class StreamCoordinator {
     }
 
     func clearQueue() {
-        guard !libraryNeedsRecovery else { return }
+        guard !libraryNeedsRecovery, !isImportingLibrary else { return }
         playlistAudioConsent.reset()
         let previousItems = queueItems
         queueItems.removeAll()
@@ -2702,8 +2715,10 @@ final class StreamCoordinator {
         var newFolders: [SeasonFolder] = []
         for url in urls where knownPaths.insert(url.path).inserted {
             let season = seasonByMovie[url.path]
-            // Never undo a removal made while walking the folder.
-            guard folder?.directAdditions.contains(url.path) != true || overlapping[url.path] != nil else { continue }
+            if let folder, !removalsDuringImport.isEmpty {
+                if let change = removalsDuringImport[url.path], change > folder.queueEdit { continue }
+                if let season, let change = removalsDuringImport[season], change > folder.queueEdit { continue }
+            }
             if let season, knownSeasons.insert(season).inserted {
                 newFolders.append(
                     SeasonFolder(

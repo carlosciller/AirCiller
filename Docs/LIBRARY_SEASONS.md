@@ -24,7 +24,7 @@ Saving progress no longer reloads the whole outline while the active row
 shows Now Playing or Paused. After Stop, an unfinished episode shows its
 saved time again.
 
-## Adding movies and episodes in 0.20.0
+## Adding movies and episodes
 
 Add files or folders with **Add to Playlist**. **Open** also selects the
 first readable file in a file-only selection when idle. Folder scans never
@@ -47,6 +47,15 @@ still look like a series. Right-click a group and choose **Ungroup**. This
 changes only membership. Undo restores the group. No existing entries are
 reclassified on launch or reimport. New siblings follow the last existing
 episode; older interleaved playback order is retained.
+
+If you drop a folder and one of its episodes together, you can select the
+episode immediately. Once the scan finishes, it appears once in the season.
+Moving the episode yourself takes precedence over that automatic placement.
+
+You can remove items during a scan. For example, if you remove episode 2
+while AirCiller finds episode 3, only episode 3 is added. Remove the whole
+season and neither episode returns. Undo restores the previous entries and
+their watched marks. Drop the folder again to look for all its episodes.
 
 When a folder is partially readable, inspect the import details to see
 which items need attention. A missing movie explicitly added by path can

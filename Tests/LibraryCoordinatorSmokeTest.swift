@@ -676,6 +676,40 @@ struct LibraryCoordinatorSmokeTest {
             "Undo restores membership without rearranging an older interleaved playlist")
         try verifyPlaylistEdits(historical)
         let episodes = (1...3).map { season.appendingPathComponent("Tides.S01E0\($0).mp4") }
+        let pair = Array(saved[1...2])
+        func scanningAgain() -> StreamCoordinator {
+            HistoryStore.saveQueue(pair)
+            let library = StreamCoordinator(libraryRecovery: nil)
+            library.handleURLs([season.deletingLastPathComponent(), season, url], analyzeFirst: false)
+            return library
+        }
+        let rescan = scanningAgain()
+        let changes = UndoManager()
+        changes.groupsByEvent = false
+        rescan.setLibraryUndoManager(changes)
+        action(changes) { rescan.removeQueueItem(pair[1]) }
+        changes.undo()
+        changes.redo()
+        try await finish(rescan)
+        try require(
+            rescan.queueItems.map(\.url) == [episodes[1], episodes[2], url] && rescan.importedFileCount == 2
+                && HistoryStore.loadQueue() == rescan.queueItems,
+            "Redo during two pending scans excludes just the removed episode")
+        changes.undo()
+        try require(rescan.queueItems.contains(pair[1]), "Undo after scanning restores the watched flag")
+        let dropSeason = scanningAgain()
+        dropSeason.removeSeason(season.path)
+        try await finish(dropSeason)
+        try require(
+            dropSeason.queueItems.map(\.url) == [url] && dropSeason.importedFileCount == 1,
+            "a removed season stays removed even with a newly discovered episode")
+        let requestAgain = scanningAgain()
+        requestAgain.removeSeason(season.path)
+        requestAgain.handleURLs([season], analyzeFirst: false)
+        try await finish(requestAgain)
+        try require(
+            requestAgain.queueItems.map(\.url) == [url] + episodes && requestAgain.importedFileCount == 4,
+            "a later explicit drop can restore the season before earlier scans finish")
         func beginOverlap() -> StreamCoordinator {
             HistoryStore.saveQueue([])
             HistoryStore.saveSeasons([])
