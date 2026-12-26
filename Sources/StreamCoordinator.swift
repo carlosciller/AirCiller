@@ -146,7 +146,13 @@ final class StreamCoordinator {
     private(set) var libraryImportIssues: [String] = []
     @ObservationIgnored private var libraryImportTask: Task<Void, Never>?
     @ObservationIgnored private var libraryImportID: UUID?
-    @ObservationIgnored private var pendingLibraryURLs: [URL] = []
+    private struct FolderImport {
+        let url: URL
+        let directAdditions: Set<String>
+        let queueEdit: Int
+    }
+    @ObservationIgnored private var pendingFolders: [FolderImport] = []
+    @ObservationIgnored private var queueEdit = 0
     // The sidebar and the app-wide Move commands must agree immediately,
     // including when Undo restores items while Recents is visible.
     var libraryTab: LibraryTab = .playlist {
@@ -867,6 +873,7 @@ final class StreamCoordinator {
             importedFileCount = 0
         }
         var videos: [URL] = []
+        var folders: [URL] = []
         var firstReadable: URL?
         for raw in urls {
             guard raw.isFileURL else {
@@ -877,7 +884,7 @@ final class StreamCoordinator {
             do {
                 let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
                 if values.isDirectory == true {
-                    pendingLibraryURLs.append(url)
+                    folders.append(url)
                     continue
                 }
                 guard MediaFileTypes.accepts(url), values.isRegularFile == true || values.isSymbolicLink == true else {
@@ -909,13 +916,19 @@ final class StreamCoordinator {
                     LibraryImportIssue.failure(error, at: url, directory: url.hasDirectoryPath).message)
             }
         }
-        enqueue(videos)
-        if !pendingLibraryURLs.isEmpty, !isImportingLibrary {
+        let direct = enqueue(videos)
+        if !folders.isEmpty {
+            let paths = Set(direct.map(\.path))
+            for url in folders {
+                pendingFolders.append(FolderImport(url: url, directAdditions: paths, queueEdit: queueEdit))
+            }
+        }
+        if !pendingFolders.isEmpty, !isImportingLibrary {
             importLibraryFolders()
         } else if !isImportingLibrary {
             finishImportReceipt()
         }
-        guard analyzeFirst, let firstReadable, pendingLibraryURLs.isEmpty,
+        guard analyzeFirst, let firstReadable, pendingFolders.isEmpty,
             !commandAvailability.canStop
         else { return }
         loadVideo(firstReadable, autoStart: false)
@@ -939,7 +952,7 @@ final class StreamCoordinator {
     }
 
     func cancelLibraryImport() {
-        pendingLibraryURLs.removeAll()
+        pendingFolders.removeAll()
         libraryImportID = nil
         libraryImportTask?.cancel()
         libraryImportTask = nil
@@ -962,9 +975,10 @@ final class StreamCoordinator {
                     self.isImportingLibrary = false
                 }
             }
-            while !self.pendingLibraryURLs.isEmpty {
+            while !self.pendingFolders.isEmpty {
                 guard !Task.isCancelled, self.libraryImportID == importID else { return }
-                let url = self.pendingLibraryURLs.removeFirst()
+                let folder = self.pendingFolders.removeFirst()
+                let url = folder.url
                 let worker = Task.detached(priority: .userInitiated) {
                     try SeasonFolderImporter.scan(url) { [weak self] count in
                         Task { @MainActor [weak self] in
@@ -984,7 +998,7 @@ final class StreamCoordinator {
                     if !self.unavailableLibraryPaths.isEmpty {
                         self.unavailableLibraryPaths.subtract(result.movies.lazy.map(\.path))
                     }
-                    self.enqueue(result.movies, seasonByMovie: result.seasonByMovie)
+                    self.enqueue(result.movies, seasonByMovie: result.seasonByMovie, from: folder)
                     self.libraryImportIssues.append(contentsOf: result.issues.map(\.message))
                 } catch is CancellationError {
                     return
@@ -1658,6 +1672,8 @@ final class StreamCoordinator {
     private func registerQueueUndo(
         _ edit: LibraryListUndo<QueueMediaItem>, focus: QueueOrdering.Row?, actionName: String
     ) {
+        // A manual move or removal (including Undo/Redo) wins over a pending scan.
+        queueEdit &+= 1
         libraryUndoManager?.registerUndo(withTarget: self) { coordinator in
             MainActor.assumeIsolated {
                 coordinator.registerQueueUndo(
@@ -2590,31 +2606,53 @@ final class StreamCoordinator {
         detail = "AirCiller ha guardado el punto exacto para continuar después."
     }
 
-    private func enqueue(_ urls: [URL], seasonByMovie: [String: String] = [:]) {
-        guard !libraryNeedsRecovery, !urls.isEmpty else { return }
-        var knownPaths = Set(queueItems.map(\.path))
+    @discardableResult
+    private func enqueue(
+        _ urls: [URL], seasonByMovie: [String: String] = [:], from folder: FolderImport? = nil
+    ) -> [QueueMediaItem] {
+        guard !libraryNeedsRecovery, !urls.isEmpty else { return [] }
+        var existing = queueItems
+        var overlapping: [String: QueueMediaItem] = [:]
+        // A file dropped with its folder is already usable. Fold it into this
+        // scan's episode order without reclassifying anything from older drops.
+        if let folder, !folder.directAdditions.isEmpty, folder.queueEdit == queueEdit, !seasonByMovie.isEmpty {
+            existing.removeAll { item in
+                guard item.seasonID == nil, folder.directAdditions.contains(item.path), seasonByMovie[item.path] != nil
+                else { return false }
+                overlapping[item.path] = item
+                return true
+            }
+        }
+        var knownPaths = Set(existing.map(\.path))
         var knownSeasons = Set(seasonFolders.map(\.id))
         var additions: [QueueMediaItem] = []
         var newFolders: [SeasonFolder] = []
         for url in urls where knownPaths.insert(url.path).inserted {
             let season = seasonByMovie[url.path]
+            // Never undo a removal made while walking the folder.
+            guard folder?.directAdditions.contains(url.path) != true || overlapping[url.path] != nil else { continue }
             if let season, knownSeasons.insert(season).inserted {
                 newFolders.append(
                     SeasonFolder(
                         path: season, title: url.deletingLastPathComponent().lastPathComponent, isExpanded: true))
             }
-            additions.append(
-                QueueMediaItem(path: url.path, title: url.deletingPathExtension().lastPathComponent, seasonID: season))
+            var item =
+                overlapping[url.path]
+                ?? QueueMediaItem(path: url.path, title: url.deletingPathExtension().lastPathComponent)
+            item.seasonID = season
+            additions.append(item)
         }
-        guard !additions.isEmpty else { return }
+        guard !additions.isEmpty else { return [] }
         if !newFolders.isEmpty {
             seasonFolders.append(contentsOf: newFolders)
             HistoryStore.saveSeasons(seasonFolders)
         }
-        queueItems = QueueOrdering.appending(additions, to: queueItems)
+        queueItems = QueueOrdering.appending(additions, to: existing)
+        if !overlapping.isEmpty { focusedQueueRow = visibleQueueRow(focusedQueueRow) }
 
-        importedFileCount += additions.count
+        importedFileCount += additions.count - overlapping.count
         HistoryStore.saveQueue(queueItems)
+        return additions
     }
 
     private func touchRecent(url: URL, duration: Double, position: Double) {

@@ -555,12 +555,15 @@ struct LibraryCoordinatorSmokeTest {
         let undo = UndoManager()
         undo.groupsByEvent = false
         demo.setLibraryUndoManager(undo)
-        func add(_ url: URL) async throws {
-            demo.handleURLs([url], analyzeFirst: false)
+        func finish(_ model: StreamCoordinator) async throws {
             let clock = ContinuousClock()
             let end = clock.now.advanced(by: .seconds(5))
-            while demo.isImportingLibrary && clock.now < end { try await Task.sleep(for: .milliseconds(10)) }
-            try require(!demo.isImportingLibrary, "bounded folder import")
+            while model.isImportingLibrary && clock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+            try require(!model.isImportingLibrary, "bounded folder import")
+        }
+        func add(_ url: URL) async throws {
+            demo.handleURLs([url], analyzeFirst: false)
+            try await finish(demo)
         }
         try await add(film)
         try require(
@@ -643,6 +646,45 @@ struct LibraryCoordinatorSmokeTest {
             restored.queueItems == historical && StreamCoordinator(libraryRecovery: nil).queueItems == historical,
             "Undo restores membership without rearranging an older interleaved playlist")
         try verifyPlaylistEdits(historical)
+        let episodes = (1...3).map { season.appendingPathComponent("Tides.S01E0\($0).mp4") }
+        func beginOverlap() -> StreamCoordinator {
+            HistoryStore.saveQueue([])
+            HistoryStore.saveSeasons([])
+            let library = StreamCoordinator(libraryRecovery: nil)
+            library.handleURLs([episodes[1], url, season, episodes[1]], analyzeFirst: false)
+            return library
+        }
+        let overlap = beginOverlap()
+        try require(
+            overlap.queueItems.map(\.url) == [episodes[1], url], "explicit paths are available before a scan ends")
+        overlap.focusQueueItem(overlap.queueItems[0])
+        overlap.setWatched(overlap.queueItems[0], watched: true)
+        try await finish(overlap)
+        try require(
+            overlap.queueItems.map(\.url) == [url] + episodes && overlap.importedFileCount == 4
+                && overlap.queueItems.dropFirst().allSatisfy { $0.seasonID == season.path }
+                && overlap.queueItems[2].watched == true && overlap.focusedQueueItemID == episodes[1].path
+                && overlap.selectedURL == nil && overlap.queueItems == HistoryStore.loadQueue(),
+            "a file included with its season counts once in natural order without losing edits or selection")
+        let removed = beginOverlap()
+        removed.removeQueueItem(removed.queueItems[0])
+        try await finish(removed)
+        try require(removed.queueItems.map(\.url) == [url, episodes[0], episodes[2]], "scan respects a removal")
+        let moved = beginOverlap()
+        try require(moved.moveQueueRow(.item(episodes[1].path), before: nil), "manual reorder during import")
+        try await finish(moved)
+        try require(
+            moved.queueItems.map(\.url) == [url, episodes[1], episodes[0], episodes[2]]
+                && moved.queueItems[1].seasonID == nil, "scan does not override a manual move")
+        let cancelled = beginOverlap()
+        cancelled.cancelLibraryImport()
+        try await finish(cancelled)
+        try require(cancelled.queueItems.map(\.url) == [episodes[1], url], "cancel keeps explicitly dropped files")
+        cancelled.handleURLs([season, episodes[1]], analyzeFirst: false)
+        try await finish(cancelled)
+        try require(
+            cancelled.queueItems[0].seasonID == nil && cancelled.importedFileCount == 2,
+            "later folder import does not regroup a pre-existing file")
         print("Movie/episode classification, append, identity, Undo, unavailable import and native actions: OK")
     }
 
