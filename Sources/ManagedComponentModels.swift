@@ -22,6 +22,11 @@ struct ManagedComponentStatus: Equatable, Sendable {
     let source: String?
     let isCompatible: Bool
 
+    var versionLabel: String? {
+        guard let version else { return nil }
+        return component == .airPlay ? "Python \(version)" : version
+    }
+
     static func missing(_ component: ManagedComponent) -> Self {
         Self(
             component: component,

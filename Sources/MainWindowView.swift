@@ -207,14 +207,7 @@ struct ContentView: View {
     }
 
     private var presentation: SessionPresentation {
-        SessionPresentation(
-            hasFile: coordinator.selectedURL != nil, hasProbe: coordinator.probeInfo != nil,
-            hasError: coordinator.hasError, isAnalyzing: coordinator.isAnalyzing,
-            isWaiting: coordinator.isWaitingToStart || coordinator.airPlay.authorizationState == .checking
-                || coordinator.airPlay.isPairingPresented || coordinator.showConversionAlert,
-            isPreparing: coordinator.isPreparing, isStreaming: coordinator.isStreaming,
-            isPlaying: coordinator.isPlaying
-        )
+        coordinator.sessionPresentation
     }
 
     private var sessionHeader: some View {

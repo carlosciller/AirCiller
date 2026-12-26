@@ -272,13 +272,14 @@ final class StreamCoordinator {
     @ObservationIgnored private var preparingHLSDirectory: URL?
 
     var startupDiagnostics: String {
-        guard let trace = startupTrace else { return "" }
+        guard let trace = startupTrace, activeSessionID == nil || trace.sessionID == activeSessionID else { return "" }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(trace.snapshot()),
             let json = String(data: data, encoding: .utf8)
         else { return "" }
-        return "\n\nHLS startup timing (preparation to receiver request, not first visible frame)\n"
+        let scope = activeSessionID == nil ? "Last" : "Current"
+        return "\n\n\(scope) HLS startup timing (preparation to receiver request, not first visible frame)\n"
             + "Base cache hit: \(startupUsedCache)\n" + json
     }
 
@@ -551,6 +552,16 @@ final class StreamCoordinator {
             subtitleDelay = newValue.subtitleDelay
             audioOutputMode = newValue.audioOutputMode
         }
+    }
+
+    var sessionPresentation: SessionPresentation {
+        SessionPresentation(
+            hasFile: selectedURL != nil, hasProbe: probeInfo != nil,
+            hasError: hasError, isAnalyzing: isAnalyzing,
+            isWaiting: isWaitingToStart || airPlay.authorizationState == .checking
+                || airPlay.isPairingPresented || showConversionAlert,
+            isPreparing: isPreparing, isStreaming: isStreaming, isPlaying: isPlaying
+        )
     }
 
     var diagnosticPlaybackRoute: String {

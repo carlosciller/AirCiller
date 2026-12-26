@@ -171,7 +171,7 @@ struct SupportSettingsView: View {
         let status = components.status(for: component)
         LabeledContent(component.title) {
             HStack(spacing: 6) {
-                if let version = status.version {
+                if let version = status.versionLabel {
                     Text(version)
                         .foregroundStyle(.secondary)
                 }
@@ -217,19 +217,13 @@ struct SupportSettingsView: View {
         let receiver = coordinator.airPlay.selectedDevice
         let ffmpeg = components.status(for: .ffmpeg)
         let airPlay = components.status(for: .airPlay)
-        let playbackState =
-            coordinator.isPreparing
-            ? "preparing"
-            : coordinator.isStreaming
-                ? (coordinator.isPlaying ? "playing" : "paused")
-                : "idle"
         let snapshot = DiagnosticsReportSnapshot(
             appVersion: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?",
             appBuild: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?",
             systemVersion: ProcessInfo.processInfo.operatingSystemVersionString,
             architecture: Self.architecture,
             appLanguage: L10n.locale.identifier,
-            playbackState: playbackState,
+            playbackState: coordinator.sessionPresentation.diagnosticName,
             playbackRoute: coordinator.diagnosticPlaybackRoute,
             currentTime: coordinator.currentTime,
             duration: coordinator.duration,
@@ -249,14 +243,14 @@ struct SupportSettingsView: View {
                 if subtitle.isDescribedAsForced { return "forced" }
                 return subtitle.isDescribedAsSDH ? "sdh" : "standard"
             },
-            receiverModel: receiver?.model,
-            receiverSystem: receiver.map { $0.osVersion.isEmpty ? "unknown" : "tvOS \($0.osVersion)" },
-            receiverProtocol: receiver?.protocolVersion,
+            receiver: receiver.map {
+                DiagnosticReceiver(model: $0.model, osVersion: $0.osVersion, protocolVersion: $0.protocolVersion)
+            },
             authorizationState: authorizationDescription,
-            ffmpegVersion: ffmpeg.version,
-            ffmpegSource: ffmpeg.source,
-            airPlayVersion: airPlay.version,
-            airPlaySource: airPlay.source
+            ffmpeg: DiagnosticComponent(
+                version: ffmpeg.versionLabel, source: ffmpeg.source, isReady: ffmpeg.isCompatible),
+            airPlay: DiagnosticComponent(
+                version: airPlay.versionLabel, source: airPlay.source, isReady: airPlay.isCompatible)
         )
         return DiagnosticsReport.render(snapshot) + coordinator.startupDiagnostics
     }

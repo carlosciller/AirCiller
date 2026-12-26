@@ -2,6 +2,10 @@
 struct SessionPresentationSmokeTest {
     static func main() {
         precondition(phase(hasFile: false, hasProbe: false) == .empty)
+        precondition(phase(hasFile: false, hasProbe: false).diagnosticName == "idle")
+        precondition(phase(analyzing: true).diagnosticName == "analyzing")
+        precondition(phase(waiting: true).diagnosticName == "waiting")
+        precondition(phase(error: true).diagnosticName == "error")
         precondition(phase(hasProbe: false) == .unprepared)
         precondition(phase(hasProbe: false, analyzing: true) == .analyzing)
         precondition(phase() == .ready, "A probed file must not look like active playback")

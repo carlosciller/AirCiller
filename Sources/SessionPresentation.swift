@@ -1,6 +1,6 @@
 /// The visible phase of the session, without changing playback state. Pending
 /// work takes precedence over the previous stream while tracks are replaced.
-enum SessionPresentation: Equatable {
+enum SessionPresentation: String, Equatable {
     case empty, unprepared, analyzing, waiting, preparing, ready, playing, paused, error
 
     init(
@@ -26,6 +26,8 @@ enum SessionPresentation: Equatable {
     }
 
     var isBusy: Bool { self == .analyzing || self == .preparing || self == .waiting }
+
+    var diagnosticName: String { self == .empty ? "idle" : rawValue }
 
     enum Control: Hashable { case primary, cancel, open, selection }
 
