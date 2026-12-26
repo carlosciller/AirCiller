@@ -602,7 +602,7 @@
 "Localizar archivo…" = "Locate File…";
 "No se pudo acceder al archivo. Conecta el disco y vuelve a intentarlo o elige su nueva ubicación." = "AirCiller couldn’t read the file. Reconnect the drive and try again, or choose its new location.";
 "Localizar" = "Locate";
-"La siguiente película no está disponible. Conecta el disco o localiza el archivo desde la biblioteca." = "The next movie is unavailable. Connect the drive or locate the file in the library.";
+"No se ha podido abrir el siguiente archivo. Conecta el disco y reinténtalo o elige su nueva ubicación." = "AirCiller couldn’t open the next file. Reconnect the drive and try again, or choose its new location.";
 "Detén esta película antes de localizar su archivo" = "Stop this movie before locating its file";
 "Elige la misma película. Se conservarán el orden y el progreso; no empezará a reproducirse." = "Choose the same movie. Its order and progress will be kept; playback will not start.";
 "No se ha cambiado la biblioteca" = "The library has not been changed";
@@ -762,6 +762,8 @@
 "Al reproducir, se comparará la velocidad de la red local con lo que necesita la película." = "During playback, AirCiller compares local transfer speeds with what this movie needs.";
 "Sin película" = "No Movie Open";
 "Abre un vídeo para elegir las pistas." = "Open a video to choose its tracks.";
+"Pistas no disponibles" = "Tracks Unavailable";
+"Las pistas aparecerán cuando AirCiller pueda leer el archivo." = "Tracks will appear once AirCiller can read the file.";
 "No se encontraron destinos AirPlay" = "No AirPlay devices found";
 "Buscar destinos AirPlay" = "Find AirPlay Devices";
 "Autorizar AirCiller en %@" = "Authorize AirCiller on %@";

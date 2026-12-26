@@ -31,6 +31,10 @@ struct LibraryCoordinatorSmokeTest {
             try verifyRecoveryIntegration()
             return
         }
+        if CommandLine.arguments.contains("--season-continuation-only") {
+            try SeasonContinuationCoordinatorCheck.run()
+            return
+        }
         try await verifyFolderChoices()
         if CommandLine.arguments.contains("--folder-choices-only") { return }
         try checkInterruptedSeek()

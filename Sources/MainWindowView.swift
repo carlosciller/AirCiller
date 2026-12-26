@@ -224,7 +224,10 @@ struct ContentView: View {
                 .foregroundStyle(coordinator.hasError ? Color.orange : Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             let filename = coordinator.selectedURL?.lastPathComponent ?? ""
-            Text(coordinator.selectedURL?.deletingPathExtension().lastPathComponent.softWrappedFilename ?? "")
+            let title =
+                coordinator.unavailableSessionItem?.displayTitle
+                ?? coordinator.selectedURL?.deletingPathExtension().lastPathComponent ?? ""
+            Text(title.softWrappedFilename)
                 .font(.title.weight(.semibold))
                 .lineLimit(3)
                 .truncationMode(.middle)
@@ -345,8 +348,16 @@ struct ContentView: View {
                     .multilineTextAlignment(.center).frame(maxWidth: 360)
                     .fixedSize(horizontal: false, vertical: true)
                 if let url = coordinator.selectedURL {
-                    if coordinator.probeInfo == nil {
-                        Button("Volver a analizar") { coordinator.loadVideo(url, autoStart: false) }
+                    if let missing = coordinator.unavailableSessionItem {
+                        Button("Reintentar") { coordinator.reanalyzeSelection(missing.url) }
+                            .buttonStyle(.borderedProminent).focused($focusedControl, equals: .primary)
+                        Button("Localizar archivo…") {
+                            guard coordinator.unavailableSessionItem?.id == missing.id else { return }
+                            coordinator.locateLibraryFile(missing.url)
+                        }
+                        .buttonStyle(.link)
+                    } else if coordinator.probeInfo == nil {
+                        Button("Volver a analizar") { coordinator.reanalyzeSelection(url) }
                             .buttonStyle(.borderedProminent).focused($focusedControl, equals: .primary)
                     } else {
                         Button(playTitle) { coordinator.togglePlayback() }

@@ -701,7 +701,19 @@ struct TrackSettingsView: View {
                     .accessibilityLabel(videoURL.lastPathComponent)
                     .padding(.horizontal, 18)
                     .padding(.bottom, 10)
-                editor
+                if coordinator.isAnalyzing {
+                    ProgressView("Analizando la película…")
+                        .controlSize(.small)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if coordinator.probeInfo == nil {
+                    ContentUnavailableView(
+                        "Pistas no disponibles", systemImage: "captions.bubble",
+                        description: Text("Las pistas aparecerán cuando AirCiller pueda leer el archivo.")
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    editor
+                }
             } else {
                 ContentUnavailableView(
                     "Sin película", systemImage: "captions.bubble",

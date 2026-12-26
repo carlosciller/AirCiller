@@ -195,7 +195,7 @@ final class StreamCoordinator {
         } else {
             url = libraryPreview?.url
         }
-        guard let url, unavailableLibraryPaths.contains(url.path),
+        guard let url, unavailableLibraryPaths.contains(url.path), url != unavailableSessionItem?.url,
             !(url == selectedURL && (isPreparing || isStreaming))
         else { return nil }
         return url
@@ -1154,18 +1154,9 @@ final class StreamCoordinator {
         loadVideo(item.url, autoStart: true)
     }
 
-    func loadVideo(
-        _ url: URL, autoStart: Bool, startingAt requestedStart: Double? = nil,
-        continuingPlaylist: Bool = false
-    ) {
-        guard !libraryNeedsRecovery else { return }
-        #if AIRCILLER_PLAYBACK_CHECKS
-            onPlaybackCheckLoad?(url)
-        #endif
-        let commandLineSubtitleIndex = autoStart ? launchOptions.subtitleStreamIndex : nil
-        mediaAnalysisTasks.cancelAll()
-        if autoStart { transitionPower.begin() }
-        stop(resetStatus: false, preservingPlaylist: continuingPlaylist, preservingTransition: autoStart)
+    // A missing successor must not leave the completed movie's tracks and
+    // Play command attached to the new error. Do not mark the successor as opened.
+    private func selectUnpreparedMovie(_ url: URL, startingAt requestedStart: Double? = nil) {
         selectedURL = url
         probeInfo = nil
         audioTracks = []
@@ -1188,6 +1179,21 @@ final class StreamCoordinator {
             requestedStart
             ?? SeasonContinuation.resumePosition(
                 queued: queued, recent: recentItems.first(where: { $0.path == url.path }))
+    }
+
+    func loadVideo(
+        _ url: URL, autoStart: Bool, startingAt requestedStart: Double? = nil,
+        continuingPlaylist: Bool = false
+    ) {
+        guard !libraryNeedsRecovery else { return }
+        #if AIRCILLER_PLAYBACK_CHECKS
+            onPlaybackCheckLoad?(url)
+        #endif
+        let commandLineSubtitleIndex = autoStart ? launchOptions.subtitleStreamIndex : nil
+        mediaAnalysisTasks.cancelAll()
+        if autoStart { transitionPower.begin() }
+        stop(resetStatus: false, preservingPlaylist: continuingPlaylist, preservingTransition: autoStart)
+        selectUnpreparedMovie(url, startingAt: requestedStart)
         hasError = false
         status = "Analizando la película…"
         detail = "Comprobando duración, Dolby Vision, HDR, audio, subtítulos y capítulos."
@@ -1850,6 +1856,19 @@ final class StreamCoordinator {
         registerRecentUndo(before: previousItems, focus: previousFocus, actionName: "Borrar historial")
     }
 
+    var unavailableSessionItem: QueueMediaItem? {
+        guard let url = selectedURL, probeInfo == nil, !isAnalyzing, unavailableLibraryPaths.contains(url.path)
+        else { return nil }
+        return queueItems.first { $0.path == url.path }
+    }
+
+    func reanalyzeSelection(_ url: URL) {
+        guard url == selectedURL, !libraryNeedsRecovery, probeInfo == nil, !isAnalyzing,
+            !unavailableLibraryPaths.contains(url.path) || libraryFileExists(url)
+        else { return }
+        loadVideo(url, autoStart: false)
+    }
+
     private func libraryFileExists(_ url: URL, offerToLocate: Bool = true) -> Bool {
         guard HistoryStore.isAvailable(url) else {
             unavailableLibraryPaths.insert(url.path)
@@ -1862,12 +1881,6 @@ final class StreamCoordinator {
                 alert.addButton(withTitle: L10n.text("Cancelar"))
                 alert.addButton(withTitle: L10n.text("Localizar archivo…"))
                 if alert.runModal() == .alertSecondButtonReturn { locateLibraryFile(url) }
-            } else {
-                presentError(
-                    title: "Archivo no disponible",
-                    detail:
-                        "La siguiente película no está disponible. Conecta el disco o localiza el archivo desde la biblioteca."
-                )
             }
             return false
         }
@@ -2608,8 +2621,14 @@ final class StreamCoordinator {
         {
             let next = queueItems[currentIndex + 1]
             guard libraryFileExists(next.url, offerToLocate: false) else {
-                transitionPower.end()
-                playlistAudioConsent.reset()
+                stop(resetStatus: false)
+                selectUnpreparedMovie(next.url)
+                if focusedQueueItemID == queueItems[currentIndex].id { focusQueueItem(next) }
+                presentError(
+                    title: "Archivo no disponible",
+                    detail:
+                        "No se ha podido abrir el siguiente archivo. Conecta el disco y reinténtalo o elige su nueva ubicación."
+                )
                 return
             }
             loadVideo(next.url, autoStart: true, continuingPlaylist: true)

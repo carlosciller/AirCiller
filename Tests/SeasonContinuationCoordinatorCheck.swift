@@ -66,8 +66,59 @@ enum SeasonContinuationCoordinatorCheck {
         // Exercise that interaction in native QA, not a headless modal loop.
         precondition(!HistoryStore.isAvailable(firstURL))
         precondition(coordinator.selectedURL == secondURL)
+        var pending = first
+        pending.watched = false
+        try checkUnavailableSuccessor(first: second, next: pending)
         print(
             "Continue Season coordinator: selection, busy guard, exact load/resume, active session, completion and missing-file target: OK"
         )
+    }
+
+    @MainActor private static func checkUnavailableSuccessor(first: QueueMediaItem, next: QueueMediaItem) throws {
+        let audio = AudioTrack(
+            streamIndex: 1, codec: "eac3", profile: nil, channels: 6, channelLayout: "5.1",
+            language: "eng", title: nil, isDefault: true)
+        let subtitle = SubtitleTrack(
+            streamIndex: 2, codec: "subrip", language: "spa", title: nil, isDefault: false,
+            isForced: false, isHearingImpaired: false, externalPath: nil)
+        let info = MediaProbe(
+            duration: 100, fileSize: nil, bitRate: nil, videoStreamIndex: 0,
+            videoCodec: "hevc", videoProfile: "Main 10", videoLevel: nil, hevcCodecIdentifier: "hvc1",
+            width: 3840, height: 2160, frameRate: "24", colorTransfer: "smpte2084",
+            isDolbyVision: false, dolbyVisionProfile: nil, dolbyVisionLevel: nil,
+            dolbyVisionCompatibilityID: nil, audioTracks: [audio], subtitleTracks: [subtitle], chapters: [])
+        for direct in [true, false] {
+            HistoryStore.saveQueue([first, next])
+            if let id = first.seasonID {
+                HistoryStore.saveSeasons([SeasonFolder(path: id, title: "Season", isExpanded: true)])
+            }
+            HistoryStore.saveRecent([])
+            let model = StreamCoordinator(libraryRecovery: nil)
+            model.setSyntheticMediaForChecks(info, url: first.url)
+            if direct { model.focusQueueItem(first) } else { model.focusQueueSeason(first.seasonID!) }
+            model.duration = info.duration
+            model.selectedAudioID = audio.id
+            model.selectedSubtitleID = direct ? subtitle.id : nil
+            precondition(model.diagnosticPlaybackRoute.hasPrefix(direct ? "direct MP4" : "HLS"))
+            model.beginSyntheticPlaybackSessionForChecks()
+            let formerSession = model.remoteControlSessionID
+            model.airPlay.onPlaybackEnded?()
+            precondition(model.hasError && model.unavailableSessionItem == next && model.selectedURL == next.url)
+            precondition(direct ? model.focusedQueueItemID == next.id : model.focusedQueueSeasonID == first.seasonID)
+            precondition(model.unavailableSelection == nil, "Show one Locate action for a missing successor")
+            precondition(!model.isStreaming && !model.playbackPowerIsActiveForChecks && !model.isAnalyzing)
+            precondition(model.remoteControlSessionID != formerSession && !model.commandAvailability.canTogglePlayback)
+            precondition(model.audioTracks.isEmpty && model.subtitleTracks.isEmpty && model.probeInfo == nil)
+            precondition(model.queueItems.first?.watched == true && model.queueItems.last == next)
+            precondition(model.currentTime == next.lastPosition && model.recentItems.map(\.id) == [first.id])
+            model.reanalyzeSelection(first.url)
+            precondition(!model.isAnalyzing, "A stale button must never reload the previous file")
+            try Data().write(to: next.url)
+            defer { try? FileManager.default.removeItem(at: next.url) }
+            model.reanalyzeSelection(next.url)
+            precondition(model.isAnalyzing && model.currentTime == next.lastPosition && !model.hasError)
+            precondition(model.unavailableSessionItem == nil && !model.unavailableLibraryPaths.contains(next.id))
+            model.stop()
+        }
     }
 }
