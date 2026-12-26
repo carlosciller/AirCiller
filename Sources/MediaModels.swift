@@ -215,7 +215,7 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
     var originalName: String {
         if let externalPath {
             if codec.lowercased() == "dvd_subtitle", let title = TrackNames.cleaned(title) { return title }
-            return URL(fileURLWithPath: externalPath).deletingPathExtension().lastPathComponent
+            return URL(filePath: externalPath, directoryHint: .notDirectory).deletingPathExtension().lastPathComponent
         }
         return TrackNames.original(
             language: language,
@@ -442,7 +442,7 @@ struct RecentMediaItem: Codable, Identifiable, Hashable {
     var lastPosition: Double
     var duration: Double
 
-    var url: URL { URL(fileURLWithPath: path) }
+    var url: URL { URL(filePath: path, directoryHint: .notDirectory) }
     var progress: Double { duration > 0 ? min(max(lastPosition / duration, 0), 1) : 0 }
 }
 
@@ -462,7 +462,7 @@ struct QueueMediaItem: Codable, Identifiable, Hashable, Sendable {
     var duration: Double? = nil
     var watched: Bool? = nil
     var displayTitleOverride: String? = nil
-    var url: URL { URL(fileURLWithPath: path) }
+    var url: URL { URL(filePath: path, directoryHint: .notDirectory) }
     var displayTitle: String {
         if let value = displayTitleOverride.flatMap(EpisodePresentation.validCorrection) { return value }
         guard seasonID != nil, title == url.deletingPathExtension().lastPathComponent else { return title }

@@ -22,6 +22,18 @@ struct HistoryStoreSmokeTest {
             !HistoryStore.isAvailable(missingURL), !HistoryStore.isAvailable(root)
         else { throw NSError(domain: "HistoryStoreSmokeTest.Availability", code: 11) }
 
+        // A stored movie path must not change its URL identity during rendering,
+        // even if a folder has taken the place of the file since the last launch.
+        let unusual = root.appendingPathComponent("Viaje #04 · 東京 20%?.mkv", isDirectory: false)
+        let queued = QueueMediaItem(path: unusual.path, title: "Viaje")
+        let recentMovie = RecentMediaItem(
+            path: unusual.path, title: "Viaje", lastOpened: Date(), lastPosition: 15, duration: 3600)
+        let initial = queued.url
+        try FileManager.default.createDirectory(at: unusual, withIntermediateDirectories: false)
+        guard initial == unusual, queued.url == initial, recentMovie.url == initial,
+            !queued.url.hasDirectoryPath, !HistoryStore.isAvailable(recentMovie.url)
+        else { throw NSError(domain: "HistoryStoreSmokeTest.PresentationURL", code: 16) }
+
         HistoryStore.saveQueue(
             [
                 QueueMediaItem(path: existingURL.path, title: "Movie"),

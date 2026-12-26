@@ -29,7 +29,7 @@ struct LibraryRecovery {
                 }
                 return Duplicate.groups(items) { item in
                     let position = TimeFormatting.duration(item.lastPosition ?? 0)
-                    let folder = item.seasonID.map { URL(fileURLWithPath: $0).lastPathComponent }
+                    let folder = item.seasonID.map { URL(filePath: $0, directoryHint: .isDirectory).lastPathComponent }
                     return [
                         position, item.watched == true ? L10n.text("Visto") : nil, item.displayTitle, folder,
                     ].compactMap { $0 }.joined(separator: " · ")

@@ -105,7 +105,9 @@ enum HistoryStore {
         for item in queue {
             guard let path = item.seasonID, path.hasPrefix("/"), seen.insert(path).inserted else { continue }
             groups.append(
-                SeasonFolder(path: path, title: URL(fileURLWithPath: path).lastPathComponent, isExpanded: true))
+                SeasonFolder(
+                    path: path, title: URL(filePath: path, directoryHint: .isDirectory).lastPathComponent,
+                    isExpanded: true))
         }
         return groups
     }
