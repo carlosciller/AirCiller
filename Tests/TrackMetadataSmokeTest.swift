@@ -85,8 +85,11 @@ struct TrackMetadataSmokeTest {
         let languageCodes = Set(choices.map(\.code))
         guard languageCodes.count == choices.count,
             choices.allSatisfy({ !$0.name.isEmpty && LanguageNames.canonical($0.code) == $0.code }),
-            languageCodes.isSuperset(of: LanguageNames.subtitlePreferenceOptions.map(\.code)),
-            languageCodes.isSuperset(of: ["nld", "zho", "rus", "tur", "pol"]),
+            languageCodes.isSuperset(of: [
+                "spa", "eng", "cat", "fra", "deu", "ita", "por", "jpn", "kor", "nld", "zho", "rus", "tur", "pol",
+            ]),
+            LanguageNames.canonical("en-US") == "eng", LanguageNames.canonical("dut") == "nld",
+            LanguageNames.canonical("invalid-seed") == nil,
             LanguageNames.canonical("fre") == "fra", LanguageNames.canonical("zh-Hans") == "zho"
         else { throw NSError(domain: "TrackMetadataSmokeTest.PlaybackLanguages", code: 17) }
         let spanishMaster = AudioTrack(

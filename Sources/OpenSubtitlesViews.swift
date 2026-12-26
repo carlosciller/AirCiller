@@ -181,7 +181,8 @@ struct OpenSubtitlesSearchView: View {
         self.onUse = onUse
         _query = AirCillerState(initialValue: Self.defaultQuery(for: videoURL))
         _language = AirCillerState(
-            initialValue: preferredLanguage.isEmpty ? Self.defaultLanguage : preferredLanguage
+            initialValue: preferredLanguage.isEmpty
+                ? Self.defaultLanguage : LanguageNames.canonical(preferredLanguage) ?? ""
         )
     }
 
@@ -209,11 +210,12 @@ struct OpenSubtitlesSearchView: View {
 
                 Picker("Idioma", selection: $language) {
                     Text("Cualquier idioma").tag("")
-                    ForEach(LanguageNames.subtitlePreferenceOptions) { option in
-                        Text(L10n.text(option.name)).tag(option.code)
+                    Divider()
+                    ForEach(LanguageNames.playbackPreferenceOptions) { option in
+                        Text(verbatim: option.name).tag(option.code)
                     }
                 }
-                .frame(width: 180)
+                .frame(width: 216)
 
                 Button("Buscar") { beginSearch() }
                     .disabled(filters.title.isEmpty || isWorking)
@@ -302,7 +304,8 @@ struct OpenSubtitlesSearchView: View {
         .padding(20)
         .frame(width: 760, height: 560)
         .onAppear {
-            if page == nil { beginSearch(exactFirst: true) }
+            // An unrecognized stored preference needs a choice before any request.
+            if page == nil, !language.isEmpty { beginSearch(exactFirst: true) }
         }
         .onDisappear { operationTask?.cancel() }
     }

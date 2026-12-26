@@ -680,12 +680,8 @@ enum LanguageNames {
         return Locale(identifier: "en_US").localizedString(forLanguageCode: base)?.capitalized ?? code.uppercased()
     }
 
-    static let subtitlePreferenceOptions: [LanguageOption] =
-        ["spa", "eng", "cat", "fra", "deu", "ita", "por", "jpn", "kor"].map {
-            LanguageOption(code: $0, name: name(for: $0))
-        }
-
-    // Local file tags and online subtitle searches have different language sets.
+    // Both pickers use the same canonical codes. The subtitle service translates
+    // them at the request boundary; a saved preference is never a raw API filter.
     static let playbackPreferenceOptions: [LanguageOption] = Set(canonicalCodes.values)
         .map { LanguageOption(code: $0, name: name(for: $0)) }
         .sorted {
