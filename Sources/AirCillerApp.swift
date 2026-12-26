@@ -1044,7 +1044,9 @@ struct AirPlayDevicePicker: View {
                         systemImage: "lock.open"
                     )
                 }
-                .disabled(controller.isCheckingAuthorization || controller.isSessionActive)
+                .disabled(
+                    controller.isCheckingAuthorization || controller.isSessionActive || controller.isScanning
+                        || controller.isResettingAuthorization || controller.isPairingPresented)
             }
             Button {
                 Task { await controller.refreshDevices() }
@@ -1073,47 +1075,55 @@ struct AirPlayDevicePicker: View {
 struct AirPlayPairingView: View {
     var controller: AirPlayController
     @AirCillerState private var pin = ""
+    @FocusState private var enteringCode: Bool
 
     var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "airplayvideo.circle.fill")
-                .font(.system(size: 52, weight: .medium))
-                .foregroundStyle(Color.airCillerYellow)
-
-            VStack(spacing: 6) {
-                Text(L10n.format("Autorizar AirCiller en %@", controller.destinationName))
-                    .font(.title2.bold())
-                Text("El código se procesa solo en este Mac.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+        VStack(spacing: 16) {
+            VStack(spacing: 10) {
+                if case .failed = controller.pairingState {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                    Text("No se pudo autorizar")
+                        .font(.title2.bold())
+                } else {
+                    Image(systemName: "airplayvideo")
+                        .foregroundStyle(.secondary)
+                    Text(L10n.format("Autorizar AirCiller en %@", controller.destinationName))
+                        .font(.title2.bold())
+                        .lineLimit(3)
+                        .help(controller.destinationName)
+                }
             }
+            .font(.system(size: 36, weight: .regular))
+            .accessibilityElement(children: .combine)
 
             pairingContent
 
             HStack {
-                Button("Cancelar") {
-                    controller.cancelPairing()
-                }
                 Spacer()
-                if case .waitingForPIN = controller.pairingState {
-                    Button("Autorizar") {
-                        let submittedPIN = pin
-                        pin = ""
-                        controller.submitPairingPIN(submittedPIN)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(pin.count != 4)
+                Button("Cancelar") { controller.cancelPairing() }
+                    .keyboardShortcut(.cancelAction)
+                switch controller.pairingState {
+                case .waitingForPIN:
+                    Button("Autorizar", action: submitPIN)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(pin.count != 4)
+                case .failed:
+                    Button("Volver a intentar") { controller.retryPairing() }
+                        .keyboardShortcut(.defaultAction)
+                default:
+                    EmptyView()
                 }
             }
+            .padding(.top, 4)
         }
-        .padding(26)
+        .multilineTextAlignment(.center)
+        .padding(24)
         .frame(width: 420)
-        .frame(minHeight: 300)
-        .onDisappear {
-            if controller.pairingState != .success {
-                controller.cancelPairing(closeSheet: false)
-            }
+        .frame(minHeight: 272)
+        .onChange(of: controller.pairingState, initial: true) {
+            enteringCode = controller.pairingState == .waitingForPIN
+            if !enteringCode { pin = "" }
         }
     }
 
@@ -1121,52 +1131,43 @@ struct AirPlayPairingView: View {
     private var pairingContent: some View {
         switch controller.pairingState {
         case .idle, .starting:
-            VStack(spacing: 10) {
-                ProgressView()
-                Text("Solicitando un código…")
-                    .foregroundStyle(.secondary)
-            }
+            ProgressView("Solicitando un código…")
         case .waitingForPIN:
             VStack(spacing: 10) {
-                Text(L10n.format("Introduce el código de cuatro cifras que aparece en %@.", controller.destinationName))
-                    .font(.callout.weight(.semibold))
+                Text("Introduce el código de cuatro cifras que aparece en pantalla.")
                 SecureField("Código", text: pinBinding)
                     .textFieldStyle(.roundedBorder)
                     .font(.title2.monospacedDigit())
-                    .multilineTextAlignment(.center)
                     .frame(width: 130)
-                    .onSubmit {
-                        guard pin.count == 4 else { return }
-                        let submittedPIN = pin
-                        pin = ""
-                        controller.submitPairingPIN(submittedPIN)
-                    }
-            }
-        case .verifying:
-            VStack(spacing: 10) {
-                ProgressView()
-                Text("Comprobando el código…")
+                    .focused($enteringCode)
+                    .onSubmit(submitPIN)
+                Text("El código se procesa solo en este Mac.")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
+        case .verifying:
+            ProgressView("Comprobando el código…")
         case .success:
             Label("Autorización completada", systemImage: "checkmark.circle.fill")
                 .font(.headline)
                 .foregroundStyle(.green)
         case .failed(let message):
-            VStack(spacing: 9) {
-                Label("No se pudo autorizar", systemImage: "exclamationmark.triangle.fill")
-                    .font(.headline)
-                    .foregroundStyle(.orange)
-                Text(L10n.text(message))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                Button("Volver a intentar") {
-                    pin = ""
-                    controller.retryPairing()
-                }
+            let explanation = Text(L10n.text(message))
+            ViewThatFits(in: .vertical) {
+                explanation.fixedSize(horizontal: false, vertical: true)
+                ScrollView { explanation.frame(maxWidth: .infinity) }
+                    .frame(height: 140)
             }
+            .frame(maxHeight: 140)
+            .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func submitPIN() {
+        guard controller.pairingState == .waitingForPIN, pin.count == 4 else { return }
+        let submitted = pin
+        pin = ""
+        controller.submitPairingPIN(submitted)
     }
 
     private var pinBinding: Binding<String> {

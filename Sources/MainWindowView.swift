@@ -116,7 +116,11 @@ struct ContentView: View {
         .sheet(
             isPresented: Binding(
                 get: { coordinator.airPlay.isPairingPresented },
-                set: { coordinator.airPlay.isPairingPresented = $0 }
+                set: { presented in
+                    if !presented, coordinator.airPlay.isPairingPresented {
+                        coordinator.airPlay.cancelPairing()
+                    }
+                }
             )
         ) {
             AirPlayPairingView(controller: coordinator.airPlay)

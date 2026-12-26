@@ -769,7 +769,7 @@
 "Autorizar AirCiller en %@" = "Autorizar AirCiller en %@";
 "El código se procesa solo en este Mac." = "El código se procesa solo en este Mac.";
 "Solicitando un código…" = "Solicitando un código…";
-"Introduce el código de cuatro cifras que aparece en %@." = "Introduce el código de cuatro cifras que aparece en %@.";
+"Introduce el código de cuatro cifras que aparece en pantalla." = "Introduce el código de cuatro cifras que aparece en pantalla.";
 "Comprobando el código…" = "Comprobando el código…";
 "Autorización completada" = "Autorización completada";
 "Elige un destino AirPlay antes de reproducir." = "Elige un destino AirPlay antes de reproducir.";

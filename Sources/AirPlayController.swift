@@ -150,7 +150,7 @@ private struct AirPlayHelperEvent: Decodable {
 @MainActor
 final class AirPlayController {
     private(set) var devices: [AirPlayDevice] = []
-    var selectedDeviceID: String?
+    private(set) var selectedDeviceID: String?
     private(set) var isScanning = false
     private(set) var isConnected = false
     private(set) var status = "Buscando destinos AirPlay…"
@@ -227,7 +227,7 @@ final class AirPlayController {
 
     func selectConfiguredDeviceForRemote(_ id: String) -> Bool {
         guard playbackProcess == nil, remotelyConfiguredDevices.contains(where: { $0.id == id }) else { return false }
-        selectedDeviceID = id
+        updateSelection(id)
         authorizationState = .authorized
         validatedAuthorizationDeviceID = nil
         return true
@@ -302,6 +302,10 @@ final class AirPlayController {
         isScanning = true
         scanError = nil
         status = "Buscando destinos AirPlay…"
+        defer {
+            isScanning = false
+            onDiscoverySettled?()
+        }
 
         do {
             let locations = try Self.helperLocations()
@@ -318,28 +322,39 @@ final class AirPlayController {
                 throw DirectAirPlayError.helperFailed("El motor AirPlay devolvió una respuesta de búsqueda no válida.")
             }
             updateDiscoveredDevices(event.devices ?? [])
-            try await refreshAuthorization()
+        } catch {
+            let message = error.localizedDescription
+            scanError = message
+            status = "No se pudieron buscar destinos AirPlay"
+            logger.error("Búsqueda AirPlay fallida: \(message, privacy: .private)")
+            return
+        }
+
+        if await refreshSelectedDevice() {
             status =
                 devices.isEmpty
                 ? "No se encontraron destinos AirPlay"
                 : (devices.count == 1
                     ? L10n.text("1 receptor disponible")
                     : L10n.format("%lld receptores disponibles", Int64(devices.count)))
-        } catch {
-            let message = error.localizedDescription
-            scanError = message
-            status = "No se pudieron buscar destinos AirPlay"
-            logger.error("Búsqueda AirPlay fallida: \(message, privacy: .private)")
         }
-        isScanning = false
-        onDiscoverySettled?()
     }
 
     private func updateDiscoveredDevices(_ found: [AirPlayDevice]) {
         devices = found
         if !found.contains(where: { $0.id == selectedDeviceID }) {
-            selectedDeviceID = found.count == 1 ? found[0].id : nil
+            updateSelection(found.count == 1 ? found[0].id : nil)
         }
+    }
+
+    private func updateSelection(_ id: String?) {
+        guard selectedDeviceID != id else { return }
+        selectedDeviceID = id
+        authorizationState = .unknown
+        validatedAuthorizationDeviceID = nil
+        // A scan can replace the receiver while the user is entering a code,
+        // while storage is pending or during the success confirmation.
+        if isPairingPresented || successfulPairingSessionID != nil { cancelPairing() }
     }
 
     #if AIRCILLER_UI_CHECKS
@@ -355,17 +370,30 @@ final class AirPlayController {
 
     func selectDevice(_ deviceID: String) async {
         guard playbackProcess == nil, selectedDeviceID != deviceID else { return }
-        selectedDeviceID = deviceID
+        updateSelection(deviceID)
         scanError = nil
-        authorizationState = .unknown
-        validatedAuthorizationDeviceID = nil
+        _ = await refreshSelectedDevice()
+        if selectedDeviceID == deviceID { onDiscoverySettled?() }
+    }
+
+    private func refreshSelectedDevice() async -> Bool {
+        let deviceID = selectedDeviceID
         do {
             try await refreshAuthorization()
+            return selectedDeviceID == deviceID
         } catch {
+            guard selectedDeviceID == deviceID, !Task.isCancelled else { return false }
             scanError = error.localizedDescription
             status = "No se pudo comprobar la autorización"
+            return false
         }
-        onDiscoverySettled?()
+    }
+
+    private func checkDestination(_ deviceID: String) throws {
+        try Task.checkCancellation()
+        guard selectedDeviceID == deviceID else {
+            throw DirectAirPlayError.helperFailed(L10n.text("El receptor ha cambiado. Vuelve a confirmar la acción."))
+        }
     }
 
     func refreshAuthorization() async throws {
@@ -390,7 +418,7 @@ final class AirPlayController {
             }
         }
         let credential = try await credentialStore.credential(for: deviceID)
-        guard selectedDeviceID == deviceID else { return }
+        try checkDestination(deviceID)
         if let credential, !credential.isEmpty {
             credentialCache[deviceID] = credential
             authorizationState = .authorized
@@ -424,6 +452,7 @@ final class AirPlayController {
     }
 
     func validateAuthorization() async throws {
+        try Task.checkCancellation()
         guard let selectedDevice else { throw DirectAirPlayError.noDevice }
         guard selectedDevice.pairing == "Mandatory" else {
             authorizationState = .authorized
@@ -442,8 +471,9 @@ final class AirPlayController {
             credential = cached
         } else {
             let stored = try await credentialStore.credential(for: deviceID)
+            try checkDestination(deviceID)
             guard let stored, !stored.isEmpty else {
-                markAuthorizationRequired(for: deviceID)
+                authorizationState = .required
                 throw DirectAirPlayError.authorizationRequired(
                     L10n.format("Autoriza AirCiller en %@ antes de reproducir.", selectedDevice.name)
                 )
@@ -471,7 +501,7 @@ final class AirPlayController {
             arguments: ["authorize", "--address", address, "--timeout", "5"],
             standardInput: input
         )
-        guard selectedDeviceID == deviceID else { throw DirectAirPlayError.noDevice }
+        try checkDestination(deviceID)
 
         if result.status == 0,
             let event = Self.decodeLastEvent(result.output),
@@ -514,6 +544,7 @@ final class AirPlayController {
             } else {
                 let deviceID = selectedDevice.id
                 credential = try await credentialStore.credential(for: deviceID)
+                try checkDestination(deviceID)
                 guard let credential, !credential.isEmpty else {
                     authorizationState = .required
                     throw DirectAirPlayError.authorizationRequired(
@@ -528,6 +559,7 @@ final class AirPlayController {
         }
         try Task.checkCancellation()
         try await finishPreviousPlayback()
+        try checkDestination(selectedDevice.id)
         resetTimeline(position: position, duration: duration)
         playbackDeviceID = selectedDevice.id
         playbackDeviceName = selectedDevice.name
@@ -768,7 +800,7 @@ final class AirPlayController {
         beginPairing(resumePlayback: pairingIntent.shouldResumePlayback)
     }
 
-    func cancelPairing(closeSheet: Bool = true) {
+    func cancelPairing() {
         pairingLifecycle.cancel()
         pairingWasCancelled = true
         successfulPairingSessionID = nil
@@ -778,7 +810,7 @@ final class AirPlayController {
             CancellableProcess(process).terminate()
         }
         pairingState = .idle
-        if closeSheet { isPairingPresented = false }
+        isPairingPresented = false
         onPairingCancelled?()
     }
 
@@ -928,13 +960,12 @@ final class AirPlayController {
                     continue
                 }
                 let deviceName = pairingDeviceName ?? event.deviceName ?? destinationName
-                let shouldResumePlayback = pairingIntent.consumeSuccess()
                 // Mark the verified result before the helper exits. Keychain
                 // storage is serialized asynchronously and may finish just
                 // after the process closes its output channel.
                 successfulPairingSessionID = sessionID
                 Task { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.successfulPairingSessionID == sessionID else { return }
                     do {
                         try await self.credentialStore.storeCredential(credentials, for: deviceID)
                         guard self.successfulPairingSessionID == sessionID,
@@ -946,7 +977,6 @@ final class AirPlayController {
                         // credential on a fresh AirPlay connection.
                         self.validatedAuthorizationDeviceID = deviceID
                         self.pairingState = .success
-                        self.successfulPairingSessionID = sessionID
                         self.status = L10n.format("%@ emparejado", deviceName)
                         try? await Task.sleep(for: .milliseconds(650))
                         guard self.successfulPairingSessionID == sessionID,
@@ -954,8 +984,12 @@ final class AirPlayController {
                         else { return }
                         self.successfulPairingSessionID = nil
                         self.isPairingPresented = false
+                        // Retrying a failed save must retain the original Play,
+                        // but a manual authorization must never start a movie.
+                        let shouldResumePlayback = self.pairingIntent.consumeSuccess()
                         self.onPairingSucceeded?(shouldResumePlayback)
                     } catch {
+                        guard self.successfulPairingSessionID == sessionID else { return }
                         self.successfulPairingSessionID = nil
                         self.pairingState = .failed(
                             L10n.format(
