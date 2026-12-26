@@ -172,6 +172,16 @@ final class StreamCoordinator {
         return id
     }
     var focusedRecentItemID: String?
+    var seasonPreview: (folder: SeasonFolder, target: SeasonContinuation?)? {
+        guard libraryTab == .playlist, let id = focusedQueueSeasonID,
+            let folder = seasonFolders.first(where: { $0.id == id })
+        else { return nil }
+        let target = continuation(forSeason: id)
+        // The player already shows the live position and the resume control.
+        if isStreaming, let target, selectedURL == target.item.url { return nil }
+        return (folder, target)
+    }
+
     var libraryPreview: LibraryPreview? {
         switch libraryTab {
         case .playlist:
@@ -1182,8 +1192,7 @@ final class StreamCoordinator {
     }
 
     func playRecent(_ item: RecentMediaItem) {
-        guard libraryFileExists(item.url) else { return }
-        loadVideo(item.url, autoStart: true)
+        playLibraryItem(item.url)
     }
 
     // A missing successor must not leave the completed movie's tracks and
@@ -1679,8 +1688,19 @@ final class StreamCoordinator {
     }
 
     func playQueueItem(_ item: QueueMediaItem) {
-        guard libraryFileExists(item.url) else { return }
-        loadVideo(item.url, autoStart: true)
+        playLibraryItem(item.url)
+    }
+
+    @discardableResult
+    private func playLibraryItem(_ url: URL, startingAt position: Double? = nil) -> Bool {
+        guard !libraryNeedsRecovery else { return false }
+        if selectedURL == url, isStreaming {
+            if !isPlaying { togglePlayback() }
+            return true
+        }
+        guard libraryFileExists(url) else { return false }
+        loadVideo(url, autoStart: true, startingAt: position)
+        return true
     }
 
     var libraryAnalysis: LibraryProgress.Analysis? {
@@ -1700,15 +1720,11 @@ final class StreamCoordinator {
     }
 
     @discardableResult
-    func continueSeason(_ id: String) -> Bool {
-        guard canContinueSeason, let target = continuation(forSeason: id) else { return false }
-        if selectedURL == target.item.url, isStreaming {
-            if !isPlaying { togglePlayback() }
-            return true
-        }
-        guard libraryFileExists(target.item.url) else { return false }
-        loadVideo(target.item.url, autoStart: true, startingAt: target.position)
-        return true
+    func continueSeason(_ id: String, expecting itemID: String? = nil) -> Bool {
+        guard canContinueSeason, let target = continuation(forSeason: id),
+            itemID == nil || itemID == target.item.id
+        else { return false }
+        return playLibraryItem(target.item.url, startingAt: target.position)
     }
 
     func playQueueItemFromBeginning(_ item: QueueMediaItem) {

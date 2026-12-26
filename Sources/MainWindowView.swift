@@ -169,7 +169,8 @@ struct ContentView: View {
             coordinator.discoveryStartTime != nil && !coordinator.airPlay.isScanning
             && (coordinator.discoveryNeedsRetry || needsDestinationChoice)
         focusedControl = presentation.inspectorFocus(
-            browsing: selectedSeason != nil || coordinator.libraryPreview != nil, discoveryAction: discoveryAction)
+            browsing: coordinator.seasonPreview != nil || coordinator.libraryPreview != nil,
+            discoveryAction: discoveryAction)
     }
 
     private var needsDestinationChoice: Bool {
@@ -179,7 +180,7 @@ struct ContentView: View {
     private var mainContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                let season = selectedSeason
+                let season = coordinator.seasonPreview
                 let preview = coordinator.libraryPreview
                 let browsing = season != nil || preview != nil
                 let showSession = coordinator.selectedURL != nil || !browsing
@@ -191,7 +192,7 @@ struct ContentView: View {
                 }
                 if showSession && browsing { Divider().padding(.vertical, 12) }
                 if let season {
-                    seasonContinuation(season)
+                    seasonContinuation(season.folder, target: season.target)
                 } else if let preview {
                     selectionDetail(preview)
                 }
@@ -561,12 +562,7 @@ struct ContentView: View {
         .disabled(disabled)
     }
 
-    private var selectedSeason: SeasonFolder? {
-        guard coordinator.libraryTab == .playlist, let id = coordinator.focusedQueueSeasonID else { return nil }
-        return coordinator.seasonFolders.first { $0.id == id }
-    }
-
-    private func seasonContinuation(_ season: SeasonFolder) -> some View {
+    private func seasonContinuation(_ season: SeasonFolder, target: SeasonContinuation?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Temporada seleccionada").font(.caption).foregroundStyle(.secondary)
             Text(season.title.softWrappedFilename)
@@ -576,7 +572,7 @@ struct ContentView: View {
                 .help(season.title)
                 .accessibilityLabel(season.title)
                 .fixedSize(horizontal: false, vertical: true)
-            if let target = coordinator.continuation(forSeason: season.id) {
+            if let target {
                 Text(target.item.displayTitle.softWrappedFilename)
                     .font(.subheadline)
                     .lineLimit(2)
@@ -594,7 +590,7 @@ struct ContentView: View {
                 .font(.subheadline).foregroundStyle(.secondary)
                 locateMissingSelection
                 Button {
-                    if coordinator.continueSeason(season.id) { focusedControl = .primary }
+                    if coordinator.continueSeason(season.id, expecting: target.item.id) { focusedControl = .primary }
                 } label: {
                     Label("Continuar temporada", systemImage: "play.fill")
                 }

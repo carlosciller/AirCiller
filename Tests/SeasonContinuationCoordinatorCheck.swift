@@ -33,6 +33,9 @@ enum SeasonContinuationCoordinatorCheck {
             coordinator.selectedURL == nil && !coordinator.isAnalyzing, "Focusing a season must not load media")
         precondition(coordinator.continuation(forSeason: season.id)?.item.id == second.id)
         precondition(coordinator.continuation(forSeason: season.id)?.position == 42)
+        precondition(coordinator.seasonPreview?.target?.item.id == second.id)
+        precondition(
+            !coordinator.continueSeason(season.id, expecting: first.id), "A stale action must not switch episodes")
         precondition(!coordinator.continueSeason("missing-season"))
         coordinator.isPreparing = true
         precondition(!coordinator.canContinueSeason && !coordinator.continueSeason(season.id))
@@ -56,6 +59,29 @@ enum SeasonContinuationCoordinatorCheck {
         precondition(
             coordinator.remoteControlSessionID == sessionID && !coordinator.isAnalyzing,
             "Continuing the active playing episode must not restart it")
+        coordinator.focusQueueSeason(season.id)
+        let recent = RecentMediaItem(
+            path: second.path, title: second.title, lastOpened: Date(), lastPosition: 9, duration: 100)
+        for playing in [true, false] {
+            coordinator.isPlaying = playing
+            precondition(coordinator.seasonPreview == nil, "Only the player shows the active episode's position")
+            let data = try coordinator.airPlay.captureCommandsForChecks {
+                coordinator.playQueueItem(second)
+                coordinator.playRecent(recent)
+            }
+            let commands = try data.split(separator: 10).map {
+                try JSONDecoder().decode([String: String].self, from: $0)["command"]
+            }
+            precondition(commands == (playing ? [] : ["resume", "resume"]), "Play must never become Pause or Stop")
+            precondition(
+                coordinator.isStreaming && coordinator.remoteControlSessionID == sessionID && !coordinator.isAnalyzing,
+                "Play on the current row must keep the session")
+        }
+        coordinator.setWatched(first, watched: false)
+        precondition(coordinator.seasonPreview?.target?.item.id == first.id)
+        coordinator.setWatched(first, watched: true)
+        coordinator.playQueueItemFromBeginning(second)
+        precondition(coordinator.currentTime == 0 && coordinator.isAnalyzing && !coordinator.isStreaming)
         coordinator.stop()
         coordinator.setWatched(second, watched: true)
         precondition(coordinator.continuation(forSeason: season.id) == nil && !coordinator.continueSeason(season.id))

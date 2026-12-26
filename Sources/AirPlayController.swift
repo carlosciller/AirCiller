@@ -362,6 +362,18 @@ final class AirPlayController {
     }
 
     #if AIRCILLER_UI_CHECKS
+        /// Capture a short, synchronous command sequence without starting a helper.
+        func captureCommandsForChecks(_ send: () -> Void) throws -> Data {
+            precondition(CommandLine.arguments.contains("--skip-device-scan"))
+            precondition(playbackProcess == nil && inputPipe == nil)
+            let pipe = Pipe()
+            inputPipe = pipe
+            defer { inputPipe = nil }
+            send()
+            try pipe.fileHandleForWriting.close()
+            return try pipe.fileHandleForReading.readToEnd() ?? Data()
+        }
+
         func simulateDiscovery(_ found: [AirPlayDevice]?) {
             precondition(CommandLine.arguments.contains("--skip-device-scan"))
             isScanning = found == nil

@@ -18,6 +18,12 @@ item starts over. The final 30 seconds also count as a restart, so the
 lists do not offer a timestamp there. Opening a longer copy can make a
 saved position usable again once AirCiller reads the new duration.
 
+Choose **Play** on the active item in either list to resume a pause.
+If it's already playing, the session and track choices stay in place.
+Use **Play from Beginning** to start over. Selecting a season whose next
+episode is already on screen leaves the player and its live position in view.
+The season preview returns when it points to another episode.
+
 Drag an episode or use **Move Up** and **Move Down** (⌥⌘↑ and ⌥⌘↓).
 Only episodes in that season exchange places. For example, if an older
 playlist plays episode 1, a movie and episode 2, moving episode 2 up keeps

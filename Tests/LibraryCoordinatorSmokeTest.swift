@@ -931,6 +931,18 @@ struct LibraryCoordinatorSmokeTest {
         adapter.refresh(outline)
         try require(demo.queueItems == original, "a redundant menu action has no Undo entry")
 
+        let pendingMenu = adapter.menu(outline.row(forItem: group))
+        guard let resume = pendingMenu?.items.first(where: { $0.title == L10n.text("Continuar temporada") }),
+            let resumeAction = resume.action, resume.isEnabled,
+            pendingMenu?.items.contains(where: { $0.title == L10n.text("Reproducir") }) == false
+        else { throw Failure(message: "a pending season should have one playback action") }
+        action(manager) { demo.setWatched(episodes[0], watched: true) }
+        adapter.refresh(outline)
+        _ = NSApp.sendAction(resumeAction, to: resume.target, from: resume)
+        try require(!demo.isAnalyzing, "an older menu cannot start a different episode")
+        manager.undo()
+        adapter.refresh(outline)
+
         let counter = QueueWriteProbe()
         NotificationCenter.default.addObserver(
             counter, selector: #selector(QueueWriteProbe.changed), name: UserDefaults.didChangeNotification,
@@ -944,6 +956,10 @@ struct LibraryCoordinatorSmokeTest {
         action(manager) { _ = NSApp.sendAction(selector, to: mark.target, from: mark) }
         adapter.refresh(outline)
         let allWatchedMenu = adapter.menu(outline.row(forItem: group))
+        try require(
+            allWatchedMenu?.items.first { $0.title == L10n.text("Continuar temporada") }?.isEnabled == false
+                && allWatchedMenu?.items.first { $0.title == L10n.text("Reproducir") }?.isEnabled == true,
+            "a completed season still offers Play")
         try require(
             allWatchedMenu?.items.first { $0.title == L10n.text("Marcar como visto") }?.isEnabled == false
                 && allWatchedMenu?.items.first { $0.title == L10n.text("Marcar como pendiente") }?.isEnabled == true,

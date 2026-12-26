@@ -314,6 +314,11 @@ struct NativeSeasonOutline: NSViewRepresentable {
                 outline.expandItem(node)
             }
         }
+        private struct MenuTarget {
+            let node: Node
+            let episodeID: String?
+        }
+
         func menu(_ row: Int) -> NSMenu? {
             guard acceptsCommands, let outline, row >= 0, row < outline.numberOfRows,
                 let node = outline.item(atRow: row) as? Node
@@ -323,15 +328,20 @@ struct NativeSeasonOutline: NSViewRepresentable {
             outline.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             let menu = NSMenu()
             menu.autoenablesItems = false
+            let pending = node.group.flatMap { owner.continuation(forSeason: $0.id)?.item }
+            let episode = pending ?? node.children.first?.movie
+            let context = MenuTarget(node: node, episodeID: episode?.id)
+            let alreadyPlaying =
+                owner.isStreaming && owner.isPlaying && owner.selectedURL == (node.movie ?? episode)?.url
             func add(_ key: String, _ action: Selector, enabled: Bool = true) {
                 let item = NSMenuItem(title: L10n.text(key), action: action, keyEquivalent: "")
                 item.target = self
-                item.representedObject = node
+                item.representedObject = context
                 item.isEnabled = enabled
                 menu.addItem(item)
             }
             if let movie = node.movie {
-                add("Reproducir", #selector(play))
+                add("Reproducir", #selector(play), enabled: !alreadyPlaying)
                 add("Reproducir desde el inicio", #selector(restart))
                 add("Localizar archivo…", #selector(locate))
                 add("Editar nombre mostrado…", #selector(editTitle), enabled: !owner.isImportingLibrary)
@@ -340,11 +350,11 @@ struct NativeSeasonOutline: NSViewRepresentable {
                 } else {
                     add("Marcar como visto", #selector(markWatched))
                 }
-            } else if let group = node.group {
+            } else if node.group != nil {
                 add(
                     "Continuar temporada", #selector(continueSeason),
-                    enabled: owner.canContinueSeason && owner.continuation(forSeason: group.id) != nil)
-                add("Reproducir", #selector(play))
+                    enabled: owner.canContinueSeason && pending != nil && !alreadyPlaying)
+                if pending == nil { add("Reproducir", #selector(play), enabled: !alreadyPlaying) }
                 add(
                     "Marcar como visto", #selector(markWatched),
                     enabled: node.children.contains { $0.movie?.watched != true })
@@ -363,24 +373,31 @@ struct NativeSeasonOutline: NSViewRepresentable {
 
         // A command belongs to the row that opened its menu. Don't redirect a
         // delayed action to the next selection or a reimported file.
-        private func target(of sender: NSMenuItem) -> Node? {
-            guard sender.isEnabled, let node = sender.representedObject as? Node, selectedNode === node
+        private func menuTarget(_ sender: NSMenuItem) -> MenuTarget? {
+            guard sender.isEnabled, let context = sender.representedObject as? MenuTarget, selectedNode === context.node
             else { return nil }
-            return node
+            return context
+        }
+        private func target(of sender: NSMenuItem) -> Node? {
+            menuTarget(sender)?.node
         }
         @objc private func play(_ sender: NSMenuItem) {
-            guard let node = target(of: sender) else { return }
-            if let movie = node.movie ?? node.children.first(where: { $0.movie?.watched != true })?.movie
-                ?? node.children.first?.movie
-            {
+            guard let context = menuTarget(sender) else { return }
+            if let movie = context.node.movie {
                 owner.playQueueItem(movie)
+            } else if let group = context.node.group, owner.continuation(forSeason: group.id) == nil,
+                let first = owner.queueItems.first(where: { $0.seasonID == group.id }), first.id == context.episodeID
+            {
+                owner.playQueueItem(first)
             }
         }
         @objc private func restart(_ sender: NSMenuItem) {
             if let movie = target(of: sender)?.movie { owner.playQueueItemFromBeginning(movie) }
         }
         @objc private func continueSeason(_ sender: NSMenuItem) {
-            if let group = target(of: sender)?.group { owner.continueSeason(group.id) }
+            if let context = menuTarget(sender), let group = context.node.group, let id = context.episodeID {
+                owner.continueSeason(group.id, expecting: id)
+            }
         }
         @objc private func locate(_ sender: NSMenuItem) {
             if let movie = target(of: sender)?.movie { owner.locateLibraryFile(movie.url) }
