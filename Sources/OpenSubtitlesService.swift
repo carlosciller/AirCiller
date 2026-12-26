@@ -628,7 +628,7 @@ actor OpenSubtitlesService {
         return ["srt", "ass", "vtt"].contains(value) ? value : "srt"
     }
 
-    private static func cachedFileName(
+    static func cachedFileName(
         responseName: String,
         fallbackName: String,
         fileID: Int,
@@ -639,12 +639,22 @@ actor OpenSubtitlesService {
         var base = URL(fileURLWithPath: source).deletingPathExtension().lastPathComponent
         let disallowed = CharacterSet(charactersIn: "/:\u{0}").union(.newlines).union(.controlCharacters)
         base = base.components(separatedBy: disallowed).joined(separator: "-")
-        base = String(base.prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines)
-        if base.isEmpty { base = "subtitle" }
-        let languageCode = apiLanguageCode(language)
-        let cleanLanguage = (languageCode.isEmpty ? "und" : languageCode)
-            .replacingOccurrences(of: "-", with: "_")
-        return "online-\(fileID)-\(base).\(cleanLanguage).\(requestedFormat)"
+        let code = apiLanguageCode(language).replacingOccurrences(of: "-", with: "_")
+        let validCode =
+            (2...12).contains(code.utf8.count)
+            && code.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
+        let prefix = "online-\(fileID)-"
+        let suffix = ".\(validCode ? code : "und").\(requestedFormat)"
+
+        // A single visible character can occupy several UTF-16 units after
+        // filesystem normalization. Keep the ID and the format intact.
+        var remaining = 255 - prefix.utf16.count - suffix.utf16.count
+        let title = base.prefix(120).decomposedStringWithCanonicalMapping.prefix { character in
+            remaining -= character.utf16.count
+            return remaining >= 0
+        }
+        base = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return prefix + (base.isEmpty ? "subtitle" : base) + suffix
     }
 
     private static func looksLikeHTML(_ data: Data) -> Bool {

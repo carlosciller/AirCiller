@@ -8,6 +8,22 @@ struct OpenSubtitlesServiceSmokeTest {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
+        for (title, language, suffix) in [
+            ("Example", "spa", ".es.srt"),
+            (String(repeating: "한글자막입니다", count: 17), "kor", ".ko.srt"),
+            (String(repeating: "🇪🇸", count: 87), "es", ".es.srt"),
+            ("A title", "unknown language", ".und.srt"),
+        ] {
+            let name = OpenSubtitlesService.cachedFileName(
+                responseName: title + ".srt", fallbackName: "", fileID: 456, language: language, requestedFormat: "srt")
+            precondition(name.decomposedStringWithCanonicalMapping.utf16.count <= 255)
+            precondition(name.hasPrefix("online-456-") && name.hasSuffix(suffix))
+            let retained = name.dropFirst("online-456-".count).dropLast(suffix.count)
+            precondition(!retained.isEmpty && title.hasPrefix(retained))
+            if title.count < 50 { precondition(retained == title) }
+            try Data("Subtitle".utf8).write(to: root.appendingPathComponent(name), options: .atomic)
+        }
+
         let movie = root.appendingPathComponent("Movie.mkv")
         var data = Data(capacity: OpenSubtitlesFileHasher.minimumFileSize)
         let word = Data([1, 0, 0, 0, 0, 0, 0, 0])
