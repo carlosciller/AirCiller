@@ -21,7 +21,7 @@ def campaign():
     (bundle / "Resources/Engine").symlink_to(ENGINE.parent.parent)
     (bundle / "Info.plist").write_bytes(plistlib.dumps({"ACBundledEngineRequired": True}))
     names = ["Localization", "AirCillerError", "ProcessDataBuffer", "CancellableProcess", "BundledEngine",
-             "MediaModels", "MediaProbeService", "ExternalVobSub", "PGSSubtitleConverter", "SubtitleOCRService",
+             "MediaModels", "MediaFileTypes", "MediaProbeService", "ExternalVobSub", "PGSSubtitleConverter", "SubtitleOCRService",
              "SubtitleOCRTextNormalizer", "AirCillerStorage"]
     tool = bundle / "MacOS/measure"
     run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-strict-concurrency=complete",

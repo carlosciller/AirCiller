@@ -47,6 +47,28 @@ enum SubtitlePreferenceCoordinatorCheck {
         try require(
             coordinator.automaticSubtitleTrack(in: [track]) == track,
             "saved preference returns after session scope ends")
+        let movie = URL(filePath: "/synthetic/The.English.Patient.mkv", directoryHint: .notDirectory)
+        let previousMovie = URL(filePath: "/synthetic/Previous.mkv", directoryHint: .notDirectory)
+        let sidecar = movie.deletingPathExtension().appendingPathExtension("vtt")
+        let info = MediaProbe(
+            duration: 90, fileSize: nil, bitRate: nil, videoStreamIndex: 0,
+            videoCodec: "h264", videoProfile: nil, videoLevel: nil, hevcCodecIdentifier: nil,
+            width: 320, height: 180, frameRate: "24", colorTransfer: nil,
+            isDolbyVision: false, dolbyVisionProfile: nil, dolbyVisionLevel: nil,
+            dolbyVisionCompatibilityID: nil, audioTracks: [], subtitleTracks: [track], chapters: [])
+        coordinator.setSyntheticMediaForChecks(info, url: movie)
+        coordinator.selectedSubtitleID = track.id
+        try require(
+            coordinator.registerExternalSubtitle(sidecar, for: previousMovie) == nil
+                && coordinator.subtitleTracks == [track], "discard a late picker result after a movie change")
+        guard let added = coordinator.registerExternalSubtitle(sidecar, for: movie) else {
+            throw NSError(domain: "SubtitlePreferences.MissingExternalTrack", code: 2)
+        }
+        try require(
+            added.isSelectable && added.originalName == "The.English.Patient"
+                && coordinator.automaticSubtitleTrack(in: [added]) == nil
+                && coordinator.selectedSubtitleID == track.id,
+            "an untagged manual sidecar is available without inferring the language from the film or applying it")
         print("Subtitle preferences: production selection, persistence, active/manual selection and remote scope: OK")
     }
 }

@@ -48,7 +48,7 @@ if ! /usr/bin/grep -q 'ffmpeg version' "$run_dir/fixture-encoder.txt" \
 fi
 common_names=(
   Localization AirCillerError ProcessDataBuffer CancellableProcess BundledEngine
-  MediaModels MediaProbeService ExternalVobSub VODBuildProcess VODCommandBuilder
+  MediaModels MediaFileTypes MediaProbeService ExternalVobSub VODBuildProcess VODCommandBuilder
   StreamDiagnostics SubtitleService ASSSubtitleConverter PGSSubtitleConverter
   SubtitleOCRService SubtitleOCRTextNormalizer AirCillerStorage HDRConfigurationInjector
 )

@@ -29,7 +29,12 @@ OCR preserves timing and approximate position, but does not reproduce the origin
 
 Missing bitmap-subtitle language labels can be identified locally from the recognized text. Declared languages are preserved. Short or uncertain text stays undetermined and may not enable automatically on Apple TV.
 
-Add external text or bitmap files from the tracks panel, or place matching files beside the movie. VobSub needs both files with the same base name in the same folder; choose either half to add all populated tracks. The supported index is VobSub v7 with a valid canvas and palette, up to 4 MiB for the index and 256 MiB for its bitmap companion. A text-format `.sub` file is not a VobSub bitmap. See the [external VobSub validation](Docs/EXTERNAL_VOBSUB.md).
+Add an external subtitle in Audio & Subtitles, or put it next to the movie.
+For `Film.mkv`, try `Film.es.vtt`, `Film.en.sdh.srt` or `Film.ja.ass`. When
+`Film 2.mp4` is in the same folder, `Film 2.es.srt` belongs to the sequel.
+To choose a file with a different name, choose Subtitle Options > Add File…
+
+VobSub needs both files with the same base name in the same folder; choose either half to add all populated tracks. The supported index is VobSub v7 with a valid canvas and palette, up to 4 MiB for the index and 256 MiB for its bitmap companion. A text-format `.sub` file is not a VobSub bitmap. See the [external VobSub validation](Docs/EXTERNAL_VOBSUB.md).
 
 ## Audio conversion and synchronization
 

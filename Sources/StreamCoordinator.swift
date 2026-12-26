@@ -1150,7 +1150,7 @@ final class StreamCoordinator {
     }
 
     func chooseExternalSubtitle() -> SubtitleTrack? {
-        guard selectedURL != nil else { return nil }
+        guard let movie = selectedURL else { return nil }
         let panel = NSOpenPanel()
         panel.title = L10n.text("Añadir subtítulos")
         panel.prompt = L10n.text("Añadir")
@@ -1161,13 +1161,14 @@ final class StreamCoordinator {
             UTType(filenameExtension: extensionName)
         }
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        return registerExternalSubtitle(url)
+        return registerExternalSubtitle(url, for: movie)
     }
 
-    func registerExternalSubtitle(_ url: URL) -> SubtitleTrack? {
-        guard selectedURL != nil else { return nil }
+    func registerExternalSubtitle(_ url: URL, for movie: URL? = nil) -> SubtitleTrack? {
+        guard let selectedURL, movie == nil || movie == selectedURL else { return nil }
         do {
-            let tracks = try MediaProbeService.externalTracks(url: url)
+            let tracks = try MediaProbeService.externalTracks(
+                url: url, movieStem: selectedURL.deletingPathExtension().lastPathComponent)
             for track in tracks where !subtitleTracks.contains(where: { $0.id == track.id }) {
                 subtitleTracks.append(track)
             }

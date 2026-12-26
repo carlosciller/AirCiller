@@ -737,8 +737,9 @@ struct TrackSettingsView: View {
             if let videoURL {
                 OpenSubtitlesSearchView(videoURL: videoURL, preferredLanguage: coordinator.preferredSubtitleLanguage) {
                     url in
-                    guard coordinator.selectedURL == videoURL else { return }
-                    draft.subtitleID = coordinator.registerExternalSubtitle(url)?.id
+                    if let track = coordinator.registerExternalSubtitle(url, for: videoURL) {
+                        draft.subtitleID = track.id
+                    }
                 }
             }
         }

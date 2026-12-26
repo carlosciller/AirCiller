@@ -26,6 +26,7 @@ struct BitmapTimelineSmokeTest {
         try verifyTerminalBitmap()
         try verifyEmbeddedCacheDuration()
         try await verifyCachedSelection()
+        try verifySidecars()
         try await verifyExternalPGS()
         try verifyExternalVobSub()
 
@@ -145,6 +146,38 @@ struct BitmapTimelineSmokeTest {
             }
         }
         print("Bitmap repeated selection: cached PGS/VobSub returned without decoding; invalid durations rejected: OK")
+    }
+
+    private static func verifySidecars() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("AirCiller-Sidecars-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func file(_ name: String) -> URL { directory.appendingPathComponent(name) }
+        for name in [
+            "Film.mkv", "Film 2.MP4", "Film.3.m4v", "Film 2.es.srt", "Film.3.srt", "Film 20.ja.ass",
+            "Film.es.forced.VTT", "Film.fr_CA.sdh.srt", "Film (English).srt", "Film.ca-ES.vtt",
+            "The.English.Patient.mkv", "The.English.Patient.srt", "Forced Perspective.mkv", "Forced Perspective.es.srt",
+        ] {
+            try Data().write(to: file(name))
+        }
+        let film = MediaProbeService.discoverExternalSubtitles(for: file("Film.mkv"))
+        guard film.count == 5,
+            let spanish = SubtitleTrackSelection.preferredTrack(in: film, language: "spa"),
+            spanish.originalName == "Film.es.forced", spanish.codec == "webvtt", spanish.isForced,
+            spanish.language == "spa", spanish.isTextBased, spanish.isSelectable,
+            film.contains(where: { $0.language == "fra" && $0.isHearingImpaired }),
+            film.contains(where: { $0.language == "cat" && $0.isSelectable }),
+            film.contains(where: { $0.language == "jpn" && $0.usesAdvancedTextStyling }),
+            film.contains(where: { $0.originalName == "Film (English)" }),
+            MediaProbeService.discoverExternalSubtitles(for: file("Film 2.MP4")).map(\.originalName) == ["Film 2.es"],
+            MediaProbeService.discoverExternalSubtitles(for: file("Film.3.m4v")).map(\.originalName) == ["Film.3"]
+        else { throw Failure.timeline }
+        let untagged = MediaProbeService.discoverExternalSubtitles(for: file("The.English.Patient.mkv"))
+        guard untagged.count == 1, SubtitleTrackSelection.preferredTrack(in: untagged, language: "eng") == nil,
+            MediaProbeService.discoverExternalSubtitles(for: file("Forced Perspective.mkv"))
+                .first?.isDescribedAsForced == false
+        else { throw Failure.timeline }
+        print("External subtitles: WebVTT, language tags, overlapping titles and subtitle metadata: OK")
     }
 
     private static func verifyExternalPGS() async throws {
