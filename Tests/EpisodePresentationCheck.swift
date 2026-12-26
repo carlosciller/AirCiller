@@ -7,8 +7,12 @@ enum EpisodePresentationCheck {
         precondition(EpisodePresentation.title(from: base) == "S01E01 · Let You Down")
         precondition(
             EpisodePresentation.title(from: "Example.Show.S01E02.Like.a.Boy.1080p.BluRay") == "S01E02 · Like a Boy")
+        precondition(
+            EpisodePresentation.title(from: "ドラマ.s01e05.MaÑana_en.el.río.2160p.web-dl") == "S01E05 · MaÑana en el río")
+        precondition(EpisodePresentation.title(from: "Series.S01E01.第二話.720p.HDTV") == "S01E01 · 第二話")
         for unknown in [
             "Movie.2026.1080p.BluRay", "Show.S01E01E02.Double.1080p.BluRay",
+            "Show.S01E01.E02.Double.1080p.BluRay", "Show.s01e01.Part.e02.2160p.WEBRip",
             "Show.S01E01.S01E02.Double.1080p.BluRay", "Episode 1", "Show.S01E01.Some.Name.Unknown.Release",
         ] { precondition(EpisodePresentation.title(from: unknown) == nil) }
         let original = QueueMediaItem(

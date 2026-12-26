@@ -477,25 +477,28 @@ struct QueueMediaItem: Codable, Identifiable, Hashable, Sendable {
 
 /// Presentation only. Never derives identity, episode order or metadata from a name.
 enum EpisodePresentation {
+    private static let episodeToken = try? NSRegularExpression(
+        pattern: #"S[0-9]{2}E[0-9]{2}"#, options: [.caseInsensitive])
+    private static let sceneName = try? NSRegularExpression(
+        pattern:
+            #"^.+[. _-](S[0-9]{2}E[0-9]{2})[. _-]+(.+?)[. _-]+(?:720|1080|2160)p[. _-]+(?:BluRay|WEB-DL|WEBRip|HDTV)(?:[. _-].*)?$"#,
+        options: [.caseInsensitive])
+    private static let additionalEpisode = try? NSRegularExpression(
+        pattern: #"(?:^|[^a-z0-9])(?:s[0-9]{2}e[0-9]{2}|e[0-9]{2})(?:$|[^a-z0-9])"#, options: [.caseInsensitive])
+
     static func title(from filename: String) -> String? {
-        guard let token = try? NSRegularExpression(pattern: #"S[0-9]{2}E[0-9]{2}"#, options: [.caseInsensitive]),
-            token.numberOfMatches(in: filename, range: NSRange(filename.startIndex..., in: filename)) == 1
-        else { return nil }
         // Recognize only the observed scene-style single-episode convention.
         // Compound episodes, numbered movies and unknown suffixes stay unchanged.
-        let pattern =
-            #"^.+[. _-](S[0-9]{2}E[0-9]{2})[. _-]+(.+?)[. _-]+(?:720|1080|2160)p[. _-]+(?:BluRay|WEB-DL|WEBRip|HDTV)(?:[. _-].*)?$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-            let match = regex.firstMatch(in: filename, range: NSRange(filename.startIndex..., in: filename)),
+        let range = NSRange(filename.startIndex..., in: filename)
+        guard let episodeToken, let sceneName, let additionalEpisode,
+            episodeToken.numberOfMatches(in: filename, range: range) == 1,
+            let match = sceneName.firstMatch(in: filename, range: range),
             let episodeRange = Range(match.range(at: 1), in: filename),
             let titleRange = Range(match.range(at: 2), in: filename)
         else { return nil }
         let name = filename[titleRange].replacingOccurrences(of: ".", with: " ")
             .replacingOccurrences(of: "_", with: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard !name.isEmpty,
-            name.range(
-                of: #"(?:^|[^a-z0-9])(?:s[0-9]{2}e[0-9]{2}|e[0-9]{2})(?:$|[^a-z0-9])"#,
-                options: [.regularExpression, .caseInsensitive]) == nil
+        guard !name.isEmpty, additionalEpisode.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) == nil
         else { return nil }
         return "\(filename[episodeRange].uppercased()) · \(name)"
     }
