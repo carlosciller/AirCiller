@@ -50,9 +50,51 @@ enum AuthorizationResetCheck {
         precondition(controller.selectedDeviceID == "A" && controller.authorizationState == .unknown)
         controller.simulateDiscovery(replacement)
         precondition(cancellations == 1 && backend.removals == ["A"])
+        // The movie was prepared for B. Even an identically named A cannot take over.
+        do {
+            try await controller.startPlayback(
+                on: "B", url: URL(filePath: "/synthetic-library/not-sent.mp4"), position: 0)
+            preconditionFailure("An automatic destination change must require a new Play")
+        } catch DirectAirPlayError.destinationChanged {}
+        precondition(controller.authorizationState == .unknown && !controller.isSessionActive)
         try await checkLateRead(devices: originalDevices, failing: true)
         try await checkLateRead(devices: originalDevices, failing: false)
+        try await checkPendingStart(devices: originalDevices)
         print("Authorization reset and pairing stay with the confirmed receiver: OK")
+    }
+
+    @MainActor private static func checkPendingStart(devices: [AirPlayDevice]) async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = AirPlayCredentialStore(backend: DelayedCredentials(.noAccess))
+        let model = StreamCoordinator(libraryRecovery: nil, credentialStore: store)
+        defer { model.stop() }
+        let info = MediaProbe(
+            duration: 90, fileSize: nil, bitRate: nil, videoStreamIndex: 0,
+            videoCodec: "h264", videoProfile: nil, videoLevel: nil, hevcCodecIdentifier: nil,
+            width: 320, height: 180, frameRate: "24", colorTransfer: nil,
+            isDolbyVision: false, dolbyVisionProfile: nil, dolbyVisionLevel: nil,
+            dolbyVisionCompatibilityID: nil, audioTracks: [], subtitleTracks: [], chapters: [])
+        model.setSyntheticMediaForChecks(info, url: file)
+        model.duration = info.duration
+        model.currentTime = 12
+        model.network.simulateReadyForChecks()
+        var starts: [Double] = []
+        model.captureHLSRequestForChecks = { time, _, _, _ in starts.append(time) }
+        model.airPlay.simulateDiscovery([devices[0]])
+        model.togglePlayback()
+        precondition(model.isPreparing && starts.isEmpty)
+        model.airPlay.simulateDiscovery([devices[1]])
+        let deadline = ContinuousClock.now + .seconds(3)
+        while model.isPreparing, starts.isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        precondition(starts.isEmpty && !model.isPreparing && !model.airPlay.isPairingPresented)
+        precondition(model.hasError && model.status == DirectAirPlayError.destinationChanged.localizedDescription)
+        model.network.simulateReadyForChecks()
+        model.togglePlayback()
+        precondition(starts == [12], "Only a new Play may target the replacement receiver")
     }
 
     @MainActor private static func checkLateRead(devices: [AirPlayDevice], failing: Bool) async throws {
@@ -69,7 +111,7 @@ enum AuthorizationResetCheck {
                 do {
                     try await controller.validateAuthorization()
                     preconditionFailure("An obsolete verification cannot authorize a different destination")
-                } catch DirectAirPlayError.helperFailed {}
+                } catch DirectAirPlayError.destinationChanged {}
             }
         }
         defer { backend.resume.signal() }
@@ -90,7 +132,7 @@ enum AuthorizationResetCheck {
 
 private final class DelayedCredentials: AirPlayCredentialBackend, @unchecked Sendable {
     enum Delay {
-        case removal, failingRead, missingCredential
+        case removal, failingRead, missingCredential, noAccess
     }
 
     let resume = DispatchSemaphore(value: 0)
@@ -106,6 +148,7 @@ private final class DelayedCredentials: AirPlayCredentialBackend, @unchecked Sen
     }
 
     func credential(for deviceID: String) throws -> String? {
+        precondition(delay != .noAccess)
         if delay != .removal {
             precondition(deviceID == "A")
             lock.withLock { reading = true }

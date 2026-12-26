@@ -57,6 +57,7 @@ struct ContentView: View {
                     }
                     ToolbarItem(placement: .primaryAction) {
                         AirPlayDevicePicker(controller: coordinator.airPlay)
+                            .disabled(coordinator.isPreparing)
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
                         Button {
@@ -285,9 +286,6 @@ struct ContentView: View {
     @ViewBuilder
     private var session: some View {
         VStack(spacing: 20) {
-            let playTitle =
-                coordinator.airPlay.selectedDevice.map { L10n.format("Reproducir en %@", $0.name) }
-                ?? L10n.text("Reproducir por AirPlay")
             switch presentation {
             case .empty:
                 ContentUnavailableView {
@@ -357,15 +355,11 @@ struct ContentView: View {
                         Button("Volver a analizar") { coordinator.reanalyzeSelection(url) }
                             .buttonStyle(.borderedProminent).focused($focusedControl, equals: .primary)
                     } else {
-                        Button(playTitle) { coordinator.togglePlayback() }
-                            .buttonStyle(.borderedProminent).focused($focusedControl, equals: .primary)
-                            .disabled(!coordinator.commandAvailability.canTogglePlayback)
+                        playAction
                     }
                 }
             case .ready:
-                Button(playTitle) { coordinator.togglePlayback() }
-                    .buttonStyle(.borderedProminent).focused($focusedControl, equals: .primary)
-                    .disabled(!coordinator.commandAvailability.canTogglePlayback)
+                playAction
                 if coordinator.currentTime > 0 {
                     Text(L10n.format("Continuar en %@", TimeFormatting.duration(coordinator.currentTime)))
                         .font(.caption).monospacedDigit().foregroundStyle(.secondary)
@@ -391,6 +385,34 @@ struct ContentView: View {
                 .buttonStyle(.link)
             }
         }
+    }
+
+    private var playAction: some View {
+        let destination = coordinator.airPlay.selectedDevice?.name
+        let title = destination.map { L10n.format("Reproducir en %@", $0) } ?? L10n.text("Reproducir por AirPlay")
+        return ViewThatFits(in: .horizontal) {
+            playbackButton(title).fixedSize()
+            VStack(spacing: 8) {
+                if let destination {
+                    Text(destination)
+                        .font(.callout.weight(.medium))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
+                }
+                playbackButton(L10n.text("Reproducir"))
+                    .accessibilityLabel(title)
+            }
+        }
+        .help(title)
+    }
+
+    private func playbackButton(_ title: String) -> some View {
+        Button(title) { coordinator.togglePlayback() }
+            .buttonStyle(.borderedProminent)
+            .focused($focusedControl, equals: .primary)
+            .disabled(!coordinator.commandAvailability.canTogglePlayback)
     }
 
     private var transport: some View {

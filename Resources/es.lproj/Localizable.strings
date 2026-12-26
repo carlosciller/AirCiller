@@ -791,6 +791,8 @@
 "Solo se eliminará del Llavero la autorización del receptor seleccionado. Puede que tengas que introducir otro código." = "Solo se eliminará del Llavero la autorización del receptor seleccionado. Puede que tengas que introducir otro código.";
 "¿Restablecer la autorización de %@?" = "¿Restablecer la autorización de %@?";
 "El receptor ha cambiado. Vuelve a confirmar la acción." = "El receptor ha cambiado. Vuelve a confirmar la acción.";
+"Ha cambiado el destino AirPlay" = "Ha cambiado el destino AirPlay";
+"Elige dónde quieres ver el vídeo y vuelve a pulsar Reproducir." = "Elige dónde quieres ver el vídeo y vuelve a pulsar Reproducir.";
 "Puede que el receptor pida un código al volver a reproducir." = "Puede que el receptor pida un código al volver a reproducir.";
 "%@: la carpeta está vacía." = "%@: la carpeta está vacía.";
 "%@: no hay vídeos compatibles en la carpeta." = "%@: no hay vídeos compatibles en la carpeta.";

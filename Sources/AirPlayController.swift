@@ -87,6 +87,7 @@ struct AirPlayReceiverObservation {
 enum DirectAirPlayError: LocalizedError {
     case helperMissing
     case noDevice
+    case destinationChanged
     case helperFailed(String)
     case authorizationRequired(String)
     case connectionTimedOut
@@ -97,6 +98,8 @@ enum DirectAirPlayError: LocalizedError {
             return L10n.text("Falta el motor AirPlay incluido en AirCiller. Vuelve a instalar la aplicación.")
         case .noDevice:
             return L10n.text("Elige un destino AirPlay antes de reproducir.")
+        case .destinationChanged:
+            return L10n.text("Ha cambiado el destino AirPlay")
         case .helperFailed(let message):
             return L10n.helperText(message)
         case .authorizationRequired(let message):
@@ -391,9 +394,7 @@ final class AirPlayController {
 
     private func checkDestination(_ deviceID: String) throws {
         try Task.checkCancellation()
-        guard selectedDeviceID == deviceID else {
-            throw DirectAirPlayError.helperFailed(L10n.text("El receptor ha cambiado. Vuelve a confirmar la acción."))
-        }
+        guard selectedDeviceID == deviceID else { throw DirectAirPlayError.destinationChanged }
     }
 
     func refreshAuthorization() async throws {
@@ -524,6 +525,7 @@ final class AirPlayController {
     }
 
     func startPlayback(
+        on destinationID: String?,
         url: URL,
         position: Double,
         duration: Double = 0,
@@ -536,6 +538,8 @@ final class AirPlayController {
                 throw DirectAirPlayError.noDevice
             }
         #endif
+        guard let destinationID else { throw DirectAirPlayError.noDevice }
+        try checkDestination(destinationID)
         guard let selectedDevice else { throw DirectAirPlayError.noDevice }
         let credential: String?
         if selectedDevice.pairing == "Mandatory" {

@@ -220,7 +220,7 @@ final class StreamCoordinator {
 
     let player = AVPlayer()
     let network = NetworkMonitor()
-    let airPlay = AirPlayController()
+    let airPlay: AirPlayController
     private let nowPlaying = SystemNowPlayingController()
     private let playbackPower = PlaybackPowerAssertion()
     private let transitionPower = PlaybackPowerAssertion()
@@ -329,7 +329,11 @@ final class StreamCoordinator {
     @ObservationIgnored private var activeSessionID: UUID?
     @ObservationIgnored private var lastRebufferEvent = Date.distantPast
 
-    init(libraryRecovery: LibraryRecovery? = LibraryRecovery.production()) {
+    init(
+        libraryRecovery: LibraryRecovery? = LibraryRecovery.production(),
+        credentialStore: AirPlayCredentialStore = AirPlayCredentialStore()
+    ) {
+        airPlay = AirPlayController(credentialStore: credentialStore)
         self.libraryRecovery = libraryRecovery
         refreshLibraryRecovery()
         seasonFolders = HistoryStore.recoveringSeasons(queue: queueItems, stored: seasonFolders)
@@ -478,7 +482,8 @@ final class StreamCoordinator {
                         self.isPreparing = true
                         self.status = "Prueba AirPlay directa…"
                         self.detail = L10n.format("Esperando la confirmación de %@.", self.airPlay.destinationName)
-                        try await self.airPlay.startPlayback(url: directTestURL, position: 0)
+                        try await self.airPlay.startPlayback(
+                            on: self.airPlay.selectedDeviceID, url: directTestURL, position: 0)
                         self.isPreparing = false
                         self.isStreaming = true
                         self.isPlaying = true
@@ -1363,19 +1368,10 @@ final class StreamCoordinator {
             return
         }
         if airPlay.isCheckingAuthorization {
-            pendingStartTime = requestedTime
-            isPreparing = true
             status = "Comprobando autorización de AirPlay…"
             detail = "AirCiller continuará automáticamente cuando macOS confirme el acceso seguro."
-            authorizationPreflight.start {
-                try await self.airPlay.refreshAuthorization()
-            } onSuccess: { [weak self] in
-                guard let self, self.selectedURL == selectedURL else { return }
-                self.isPreparing = false
-                self.continueStart(at: requestedTime)
-            } onFailure: { [weak self] error in
-                self?.isPreparing = false
-                self?.presentError(title: "No se pudo comprobar la autorización", detail: error.localizedDescription)
+            checkPlaybackAccess(for: selectedURL, at: requestedTime) { controller in
+                try await controller.refreshAuthorization()
             }
             return
         }
@@ -1439,23 +1435,10 @@ final class StreamCoordinator {
             return
         }
         if airPlay.needsAuthorizationValidation {
-            pendingStartTime = requestedTime
-            isPreparing = true
             status = L10n.format("Comprobando autorización con %@…", airPlay.destinationName)
             detail = "Se comprueba el acceso antes de preparar la película."
-            authorizationPreflight.start {
-                try await self.airPlay.validateAuthorization()
-            } onSuccess: { [weak self] in
-                guard let self, self.selectedURL == selectedURL else { return }
-                self.isPreparing = false
-                self.continueStart(at: requestedTime)
-            } onFailure: { [weak self] error in
-                guard let self else { return }
-                self.isPreparing = false
-                if self.requestAuthorizationRenewalIfNeeded(error, retryAt: requestedTime) {
-                    return
-                }
-                self.presentError(title: "No se pudo comprobar la autorización", detail: error.localizedDescription)
+            checkPlaybackAccess(for: selectedURL, at: requestedTime) { controller in
+                try await controller.validateAuthorization()
             }
             return
         }
@@ -1471,6 +1454,29 @@ final class StreamCoordinator {
             beginDirectHDRSubtitleStreaming(url: selectedURL, info: info, requestedTime: requestedTime)
         } else {
             beginStreaming(url: selectedURL, info: info, requestedTime: requestedTime)
+        }
+    }
+
+    private func checkPlaybackAccess(
+        for movie: URL, at requestedTime: Double,
+        operation: @escaping @MainActor (AirPlayController) async throws -> Void
+    ) {
+        let destinationID = airPlay.selectedDeviceID
+        pendingStartTime = requestedTime
+        isPreparing = true
+        authorizationPreflight.start { [airPlay] in
+            // Discovery can finish before this task even begins.
+            guard airPlay.selectedDeviceID == destinationID else { throw DirectAirPlayError.destinationChanged }
+            try await operation(airPlay)
+            guard airPlay.selectedDeviceID == destinationID else { throw DirectAirPlayError.destinationChanged }
+        } onSuccess: { [weak self] in
+            guard let self, self.selectedURL == movie else { return }
+            self.isPreparing = false
+            self.continueStart(at: requestedTime)
+        } onFailure: { [weak self] error in
+            guard let self, self.selectedURL == movie else { return }
+            self.isPreparing = false
+            self.handleStartFailure(error, title: "No se pudo comprobar la autorización", retryAt: requestedTime)
         }
     }
 
@@ -2010,7 +2016,7 @@ final class StreamCoordinator {
         duration: Double,
         status preparationStatus: String,
         detail preparationDetail: String
-    ) -> (id: UUID, startTime: Double) {
+    ) -> (id: UUID, startTime: Double, destinationID: String?) {
         streamTask?.cancel()
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -2032,7 +2038,9 @@ final class StreamCoordinator {
         preparationProgress = 0
         status = L10n.text(preparationStatus)
         detail = L10n.text(preparationDetail)
-        return (sessionID, startTime)
+        // A discovery result may change the picker while preparing the movie.
+        // That is not a request to send it to the newly discovered receiver.
+        return (sessionID, startTime, airPlay.selectedDeviceID)
     }
 
     private func beginDirectHDRSubtitleStreaming(url: URL, info: MediaProbe, requestedTime: Double) {
@@ -2257,6 +2265,7 @@ final class StreamCoordinator {
                     "Conectando con %@…", self.airPlay.destinationName)
                 self.detail = "Enviando HDR y la pista de subtítulos integrada por AirPlay 2."
                 try await self.airPlay.startPlayback(
+                    on: session.destinationID,
                     url: playbackURL,
                     position: playableStartTime,
                     duration: prepared.duration,
@@ -2293,10 +2302,7 @@ final class StreamCoordinator {
                 self.isStreaming = false
                 self.isPlaying = false
                 self.preparationProgress = 0
-                if self.requestAuthorizationRenewalIfNeeded(error, retryAt: startTime) {
-                    return
-                }
-                self.presentError(title: "No se pudo iniciar HDR con subtítulos", detail: error.localizedDescription)
+                self.handleStartFailure(error, title: "No se pudo iniciar HDR con subtítulos", retryAt: startTime)
             }
         }
     }
@@ -2445,6 +2451,7 @@ final class StreamCoordinator {
                     "Conectando con %@…", self.airPlay.destinationName)
                 self.detail = "Enviando la orden directamente por AirPlay y esperando confirmación real de duración."
                 try await self.airPlay.startPlayback(
+                    on: session.destinationID,
                     url: playbackURL,
                     position: playableStartTime,
                     duration: packagedDuration,
@@ -2510,10 +2517,7 @@ final class StreamCoordinator {
                 self.isStreaming = false
                 self.isPlaying = false
                 self.preparationProgress = 0
-                if self.requestAuthorizationRenewalIfNeeded(error, retryAt: startTime) {
-                    return
-                }
-                self.presentError(title: "No se pudo iniciar la reproducción", detail: error.localizedDescription)
+                self.handleStartFailure(error, title: "No se pudo iniciar la reproducción", retryAt: startTime)
             }
         }
     }
@@ -2812,14 +2816,17 @@ final class StreamCoordinator {
         self.detail = detail
     }
 
-    private func requestAuthorizationRenewalIfNeeded(_ error: Error, retryAt: Double) -> Bool {
-        guard let directError = error as? DirectAirPlayError,
-            case .authorizationRequired = directError
-        else {
-            return false
+    private func handleStartFailure(_ error: Error, title: String, retryAt: Double) {
+        switch error {
+        case DirectAirPlayError.authorizationRequired:
+            requestAuthorizationRenewal(retryAt: retryAt)
+        case DirectAirPlayError.destinationChanged:
+            presentError(
+                title: error.localizedDescription,
+                detail: "Elige dónde quieres ver el vídeo y vuelve a pulsar Reproducir.")
+        default:
+            presentError(title: title, detail: error.localizedDescription)
         }
-        requestAuthorizationRenewal(retryAt: retryAt)
-        return true
     }
 
     private func requestAuthorizationRenewal(retryAt: Double) {

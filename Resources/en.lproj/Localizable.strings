@@ -791,6 +791,8 @@
 "Solo se eliminará del Llavero la autorización del receptor seleccionado. Puede que tengas que introducir otro código." = "This removes only the selected receiver’s authorization from Keychain. You may need to enter a new code.";
 "¿Restablecer la autorización de %@?" = "Reset authorization for %@?";
 "El receptor ha cambiado. Vuelve a confirmar la acción." = "The receiver changed. Confirm the action again.";
+"Ha cambiado el destino AirPlay" = "AirPlay destination changed";
+"Elige dónde quieres ver el vídeo y vuelve a pulsar Reproducir." = "Choose a destination and press Play again.";
 "Puede que el receptor pida un código al volver a reproducir." = "The receiver may ask for a code the next time you play.";
 "%@: la carpeta está vacía." = "%@: This folder is empty.";
 "%@: no hay vídeos compatibles en la carpeta." = "%@: No supported videos in this folder.";
