@@ -95,6 +95,9 @@ final class RemotePlaybackControl {
             }
     }
 
+    // Local to the owning operation; never part of a relay payload.
+    var trackChange: StreamCoordinator.TrackChange? { coordinator.trackChange }
+
     func snapshot() -> Snapshot {
         let phase: String
         if coordinator.hasError {

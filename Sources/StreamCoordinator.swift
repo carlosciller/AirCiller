@@ -234,6 +234,12 @@ final class StreamCoordinator {
 
     // Edits needing a decision are only a proposal. While the sheet is
     // open the receiver can keep playing, advance to another item or stop.
+    struct TrackChange {
+        let id = UUID()
+        var declined = false
+    }
+
+    @ObservationIgnored private(set) var trackChange: TrackChange?
     private var pendingTrackEdit: TrackSettings?
     var audioForConversion: AudioTrack? {
         guard let pendingTrackEdit else { return selectedAudio }
@@ -1360,7 +1366,12 @@ final class StreamCoordinator {
     }
 
     func start(at requestedTime: Double) {
+        start(at: requestedTime, change: nil)
+    }
+
+    private func start(at requestedTime: Double, change: TrackChange?) {
         guard discoveryStartTime == nil else { return }
+        trackChange = change
         remoteReceiverObservation = nil
         cancelAuthorizationPreflight()
         authorizationRetryPolicy.reset()
@@ -1586,7 +1597,7 @@ final class StreamCoordinator {
         apply(audio)
         if edit != nil {
             // Use the movie clock at acceptance, not when the panel opened.
-            start(at: moviePosition)
+            start(at: moviePosition, change: trackChange)
         } else {
             continueStart(at: pendingStartTime)
         }
@@ -1618,7 +1629,10 @@ final class StreamCoordinator {
         guard showConversionAlert else { return }
         let editing = pendingTrackEdit != nil
         showConversionAlert = false
-        guard !editing else { return }
+        if editing {
+            trackChange?.declined = true
+            return
+        }
         playlistAudioConsent.reset()
         transitionPower.end()
         status = "Conversión cancelada"
@@ -1648,6 +1662,7 @@ final class StreamCoordinator {
             if isStreaming, proposed.audioOutputMode == .original,
                 let audio = audioTracks.first(where: { $0.id == proposed.audioID }), !audio.canPassThrough
             {
+                trackChange = TrackChange()
                 requestAudioConversion(for: audio, edit: proposed)
                 return
             }
@@ -1657,7 +1672,7 @@ final class StreamCoordinator {
             let target = moviePosition
             status = "Aplicando pistas…"
             detail = "Se preparará de nuevo la película completa y continuará desde el mismo punto."
-            start(at: target)
+            start(at: target, change: TrackChange())
         } else {
             hasError = false
             status = "Pistas preparadas"
@@ -2193,7 +2208,7 @@ final class StreamCoordinator {
         status preparationStatus: String,
         detail preparationDetail: String
     ) -> (id: UUID, startTime: Double, destinationID: String?) {
-        cleanupRuntime()
+        cleanupRuntime(preservingTrackChange: true)
         resetStreamSessionMetrics()
 
         let sessionID = UUID()
@@ -3070,7 +3085,8 @@ final class StreamCoordinator {
         throw CancellationError()
     }
 
-    private func cleanupRuntime() {
+    private func cleanupRuntime(preservingTrackChange: Bool = false) {
+        if !preservingTrackChange { trackChange = nil }
         if pendingTrackEdit != nil { showConversionAlert = false }
         awaitingSeekPosition = false
         recoveryMoviePosition = nil

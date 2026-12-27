@@ -1693,6 +1693,45 @@ struct LibraryCoordinatorSmokeTest {
             let cancelled = try gateway.receive(cancellation, now: now)
             try require(cancelled.code == "operation_not_cancellable", "no-op cannot own playback cancellation")
         }
+        // A live edit owns its own prompt, not the stream, and an update
+        // from the previous audio cannot confirm the rejected new track.
+        let dts = AudioTrack(
+            streamIndex: 2, codec: "dts", profile: nil, channels: 6,
+            channelLayout: "5.1", language: "eng", title: nil, isDefault: false)
+        coordinator.audioTracks.append(dts)
+        let select = RemoteCommand.selectTracks(audioID: control.tracks()[1].id, subtitleID: nil)
+        let active = coordinator.timelineSessionID
+        let now = Date()
+        func send(_ command: RemoteCommand) throws -> RemoteCommandGateway.Response {
+            let bytes = try cipher.seal(
+                .init(
+                    operationID: UUID(), sessionID: session, expiresAt: now.addingTimeInterval(30), command: command))
+            return try gateway.receive(bytes, now: now)
+        }
+        let pending = try send(select)
+        try require(pending.snapshot.awaitingConversion, "incompatible switch asks for permission")
+        let cancel = try send(.cancelOperation(id: pending.operationID))
+        try require(
+            cancel.code == "cancelled_locally" && !coordinator.showConversionAlert
+                && coordinator.timelineSessionID == active && coordinator.selectedAudio == audio,
+            "cancelling an edit must preserve the playing movie")
+        let rejected = try send(select)
+        coordinator.airPlay.onReceiverPlaybackUpdate?(
+            .init(at: now.addingTimeInterval(0.1), position: 15, duration: 120, playing: true))
+        coordinator.cancelAudioConversion()
+        let status = try send(.operation(id: rejected.operationID))
+        try require(status.code == "declined", "old track activity cannot confirm a declined edit")
+        let superseded = try send(select)
+        coordinator.cancelAudioConversion()
+        coordinator.applyTrackSettings(TrackSettings(audioID: dts.id, subtitleID: nil))
+        let replacement = coordinator.remoteConversionDecisionID
+        let late = try send(.cancelOperation(id: superseded.operationID))
+        try require(
+            late.code == "operation_not_cancellable" && replacement != nil
+                && coordinator.remoteConversionDecisionID == replacement && coordinator.timelineSessionID == active,
+            "a stale edit cannot cancel a later local prompt")
+        coordinator.cancelAudioConversion()
+
         // A real idle change still applies, and explicitly selecting an audio
         // track still resets its output to Original rather than hiding conversion.
         coordinator.isStreaming = false

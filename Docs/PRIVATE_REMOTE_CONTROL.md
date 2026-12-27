@@ -59,6 +59,17 @@ original audio stays preferred. Stop, including a receiver-reported Stop, ends
 playlist conversion consent. A later prompt after Stop is not permission to
 silently approve a new decision.
 
+During playback a track edit that needs conversion stays pending. `tracks`
+still reports the playing selection. Declining on the Mac or through the
+dispatcher keeps that selection, including subtitle and timing settings.
+Approving an edit uses the movie clock at approval. Stop or the end of the
+movie dismisses the pending choice.
+
+Cancelling the pending *operation* dismisses only its prompt. Use Stop to
+stop the movie. A later edit to the same movie replaces the earlier operation:
+its control ID cannot cancel the new edit. The app associates this identity
+locally; it does not change the command format or the deployed relay.
+
 Acceptance is not receiver confirmation. Status distinguishes preparation,
 conversion decisions, fresh receiver state and errors. Receiver confirmation
 does not establish physical picture or sound. Declining conversion is a completed
