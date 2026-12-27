@@ -96,7 +96,8 @@ final class RemotePlaybackControl {
     }
 
     // Local to the owning operation; never part of a relay payload.
-    var trackChange: StreamCoordinator.TrackChange? { coordinator.trackChange }
+    var playbackRequest: StreamCoordinator.PlaybackRequest? { coordinator.playbackRequest }
+    var isStreaming: Bool { coordinator.isStreaming }
 
     func snapshot() -> Snapshot {
         let phase: String
@@ -134,7 +135,7 @@ final class RemotePlaybackControl {
 
     /// Returns dispatch acceptance, never audiovisual confirmation. Relative
     /// commands require the transport's ledger admission before this call.
-    /// False means the validated track/settings request was already satisfied.
+    /// False means the validated request needed no new work.
     @discardableResult
     func dispatch(_ command: RemoteCommand, sessionID: UUID) throws -> Bool {
         _ = try command.validatedEncoding()
@@ -182,17 +183,29 @@ final class RemotePlaybackControl {
             settings.subtitleDelay = subtitles
             guard coordinator.applyTrackSettings(settings) else { throw Failure.missingTrack }
         case .play(let itemID, let fromBeginning):
-            guard let item = library.resolve(itemID, queue: coordinator.queueItems),
-                FileManager.default.fileExists(atPath: item.path)
-            else { throw Failure.missingItem }
-            if fromBeginning { coordinator.playQueueItemFromBeginning(item) } else { coordinator.playQueueItem(item) }
+            guard !coordinator.libraryNeedsRecovery else { throw Failure.unavailable }
+            guard let item = library.resolve(itemID, queue: coordinator.queueItems) else { throw Failure.missingItem }
+            if !fromBeginning, item.url == coordinator.selectedURL {
+                if coordinator.playbackStartPending || (coordinator.isStreaming && coordinator.isPlaying) {
+                    return false
+                }
+                if coordinator.isStreaming {
+                    guard coordinator.commandAvailability.canTogglePlayback, coordinator.airPlay.resume()
+                    else { throw Failure.unavailable }
+                    return true
+                }
+            }
+            guard coordinator.requestRemotePlayback(item, fromBeginning: fromBeginning) else {
+                throw Failure.missingItem
+            }
         case .next:
             guard let selected = coordinator.selectedURL,
                 let current = coordinator.queueItems.firstIndex(where: { $0.url == selected }),
                 coordinator.queueItems.indices.contains(current + 1)
             else { throw Failure.noNextItem }
             let next = coordinator.queueItems[current + 1]
-            guard FileManager.default.fileExists(atPath: next.path) else { throw Failure.missingItem }
+            guard !coordinator.libraryNeedsRecovery else { throw Failure.unavailable }
+            guard HistoryStore.isAvailable(next.url) else { throw Failure.missingItem }
             coordinator.loadVideo(next.url, autoStart: true, continuingPlaylist: true)
         case .pause:
             guard coordinator.isStreaming, coordinator.commandAvailability.canTogglePlayback else {

@@ -70,6 +70,18 @@ stop the movie. A later edit to the same movie replaces the earlier operation:
 its control ID cannot cancel the new edit. The app associates this identity
 locally; it does not change the command format or the deployed relay.
 
+An explicit Play has one local identity through analysis, discovery and
+preparation. Repeating Play for the same item does not take cancellation
+away from the original request. A new attempt after a failure has a new
+identity even when the file and control session are unchanged. Once the
+preparation ends, cancellation cannot stop the movie, including when paused
+or awaiting a fresh receiver report. Use **Stop** for that. A new Play on
+a paused movie asks to resume; it does not inherit a past conversion decision.
+
+Remote Play and Next reject unavailable files and paths that are now
+directories. There is no modal Locate File prompt for a remote request.
+Reconnect the drive, or use Locate File on the Mac to repair the entry.
+
 Acceptance is not receiver confirmation. Status distinguishes preparation,
 conversion decisions, fresh receiver state and errors. Receiver confirmation
 does not establish physical picture or sound. Declining conversion is a completed

@@ -234,14 +234,14 @@ final class StreamCoordinator {
         return url
     }
 
-    // Edits needing a decision are only a proposal. While the sheet is
-    // open the receiver can keep playing, advance to another item or stop.
-    struct TrackChange {
+    // A movie can have several preparation attempts in the same control
+    // session. Only the command that started this one may cancel it.
+    struct PlaybackRequest {
         let id = UUID()
         var declined = false
     }
 
-    @ObservationIgnored private(set) var trackChange: TrackChange?
+    @ObservationIgnored private(set) var playbackRequest: PlaybackRequest?
     private var pendingTrackEdit: TrackSettings?
     var audioForConversion: AudioTrack? {
         guard let pendingTrackEdit else { return selectedAudio }
@@ -1295,6 +1295,7 @@ final class StreamCoordinator {
         status = "Analizando la película…"
         detail = "Comprobando duración, Dolby Vision, HDR, audio, subtítulos y capítulos."
         let analysisID = UUID()
+        if autoStart { playbackRequest = PlaybackRequest() }
         activeAnalysis = (analysisID, autoStart)
         touchRecent(url: url, duration: 0, position: currentTime)
 
@@ -1381,12 +1382,12 @@ final class StreamCoordinator {
     }
 
     func start(at requestedTime: Double) {
-        start(at: requestedTime, change: nil)
+        start(at: requestedTime, request: PlaybackRequest())
     }
 
-    private func start(at requestedTime: Double, change: TrackChange?) {
+    private func start(at requestedTime: Double, request: PlaybackRequest) {
         guard discoveryStartTime == nil else { return }
-        trackChange = change
+        playbackRequest = request
         remoteReceiverObservation = nil
         cancelAuthorizationPreflight()
         authorizationRetryPolicy.reset()
@@ -1401,8 +1402,8 @@ final class StreamCoordinator {
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled, automaticStartWait.id == waitID else { return }
         }
-        guard !Task.isCancelled, automaticStartWait.finish(waitID) else { return }
-        start()
+        guard !Task.isCancelled, automaticStartWait.finish(waitID), let playbackRequest else { return }
+        start(at: moviePosition, request: playbackRequest)
     }
 
     private func startDemandAnalysis(url: URL, probe: MediaProbe) {
@@ -1607,12 +1608,12 @@ final class StreamCoordinator {
         let edit = pendingTrackEdit
         showConversionAlert = false
         guard let selectedURL, validateMovieSource(selectedURL) else {
-            trackChange?.declined = true
+            playbackRequest?.declined = true
             return
         }
         if let edit {
             guard validateSubtitleSource(edit.subtitleID) else {
-                trackChange?.declined = true
+                playbackRequest?.declined = true
                 return
             }
             trackSettings = edit
@@ -1620,7 +1621,7 @@ final class StreamCoordinator {
         apply(audio)
         if edit != nil {
             // Use the movie clock at acceptance, not when the panel opened.
-            start(at: moviePosition, change: trackChange)
+            start(at: moviePosition, request: playbackRequest ?? PlaybackRequest())
         } else {
             continueStart(at: pendingStartTime)
         }
@@ -1664,10 +1665,8 @@ final class StreamCoordinator {
         guard showConversionAlert else { return }
         let editing = pendingTrackEdit != nil
         showConversionAlert = false
-        if editing {
-            trackChange?.declined = true
-            return
-        }
+        playbackRequest?.declined = true
+        if editing { return }
         playlistAudioConsent.reset()
         transitionPower.end()
         status = "Conversión cancelada"
@@ -1751,7 +1750,7 @@ final class StreamCoordinator {
             if isStreaming, proposed.audioOutputMode == .original,
                 let audio = audioTracks.first(where: { $0.id == proposed.audioID }), !audio.canPassThrough
             {
-                trackChange = TrackChange()
+                playbackRequest = PlaybackRequest()
                 requestAudioConversion(for: audio, edit: proposed)
                 return true
             }
@@ -1761,7 +1760,7 @@ final class StreamCoordinator {
             let target = moviePosition
             status = "Aplicando pistas…"
             detail = "Se preparará de nuevo la película completa y continuará desde el mismo punto."
-            start(at: target, change: TrackChange())
+            start(at: target)
         } else {
             hasError = false
             status = "Pistas preparadas"
@@ -1865,6 +1864,16 @@ final class StreamCoordinator {
         playLibraryItem(item.url)
     }
 
+    // Remote callers cannot use a modal Locate File alert on the Mac.
+    func requestRemotePlayback(_ item: QueueMediaItem, fromBeginning: Bool) -> Bool {
+        playLibraryItem(item.url, action: fromBeginning ? .restart : .play, offerToLocate: false)
+    }
+
+    var playbackStartPending: Bool {
+        activeAnalysis?.autoStart == true || isWaitingToStart || isPreparing || showConversionAlert
+            || airPlay.isPairingPresented
+    }
+
     private enum LibraryPlay: Equatable {
         case play
         case continueSeason(at: Double)
@@ -1872,7 +1881,7 @@ final class StreamCoordinator {
     }
 
     @discardableResult
-    private func playLibraryItem(_ url: URL, action: LibraryPlay = .play) -> Bool {
+    private func playLibraryItem(_ url: URL, action: LibraryPlay = .play, offerToLocate: Bool = true) -> Bool {
         guard !libraryNeedsRecovery else { return false }
         if selectedURL == url, action != .restart {
             if isStreaming {
@@ -1884,15 +1893,14 @@ final class StreamCoordinator {
                 // Subsequent clicks must not restart that same probe.
                 if activeAnalysis?.autoStart == false {
                     transitionPower.begin()
+                    playbackRequest = PlaybackRequest()
                     activeAnalysis?.autoStart = true
                 }
                 return true
             }
-            if isWaitingToStart || isPreparing || showConversionAlert || airPlay.isPairingPresented {
-                return true
-            }
+            if playbackStartPending { return true }
         }
-        guard libraryFileExists(url) else { return false }
+        guard libraryFileExists(url, offerToLocate: offerToLocate) else { return false }
         let position: Double? =
             switch action {
             case .play: nil
@@ -2298,7 +2306,7 @@ final class StreamCoordinator {
         status preparationStatus: String,
         detail preparationDetail: String
     ) -> (id: UUID, startTime: Double, destinationID: String?) {
-        cleanupRuntime(preservingTrackChange: true)
+        cleanupRuntime(preservingRequest: true)
         resetStreamSessionMetrics()
 
         let sessionID = UUID()
@@ -3175,10 +3183,10 @@ final class StreamCoordinator {
         throw CancellationError()
     }
 
-    private func cleanupRuntime(preservingTrackChange: Bool = false) {
+    private func cleanupRuntime(preservingRequest: Bool = false) {
         movieFileIssue = nil
         subtitleFileIssue = nil
-        if !preservingTrackChange { trackChange = nil }
+        if !preservingRequest { playbackRequest = nil }
         if pendingTrackEdit != nil { showConversionAlert = false }
         awaitingSeekPosition = false
         recoveryMoviePosition = nil

@@ -1656,6 +1656,10 @@ struct LibraryCoordinatorSmokeTest {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data().write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
+        HistoryStore.saveQueue([
+            QueueMediaItem(path: file.path, title: "Coast"),
+            QueueMediaItem(path: file.deletingLastPathComponent().path, title: "Replaced"),
+        ])
         let coordinator = StreamCoordinator(libraryRecovery: nil)
         let audio = AudioTrack(
             streamIndex: 1, codec: "aac", profile: nil, channels: 2,
@@ -1714,9 +1718,24 @@ struct LibraryCoordinatorSmokeTest {
         func send(_ command: RemoteCommand) throws -> RemoteCommandGateway.Response {
             let bytes = try cipher.seal(
                 .init(
-                    operationID: UUID(), sessionID: session, expiresAt: now.addingTimeInterval(30), command: command))
+                    operationID: UUID(), sessionID: coordinator.remoteControlSessionID,
+                    expiresAt: now.addingTimeInterval(30), command: command))
             return try gateway.receive(bytes, now: now)
         }
+        // A second Play can arrive before the first receiver sample. It
+        // does not acquire the right to stop an already running movie.
+        coordinator.isPlaying = true
+        let first = try control.search("Coast")[0]
+        let play = RemoteCommand.play(itemID: first.id, fromBeginning: false)
+        let repeated = try send(play)
+        let ignored = try send(.cancelOperation(id: repeated.operationID))
+        try require(
+            repeated.code == "completed_locally" && ignored.code == "operation_not_cancellable"
+                && coordinator.timelineSessionID == active, "A repeated Play cannot stop an existing stream")
+        let folderInstead = try send(.next)
+        try require(
+            folderInstead.code == "missingItem" && coordinator.timelineSessionID == active,
+            "The next path must still be a regular file")
         let pending = try send(select)
         try require(pending.snapshot.awaitingConversion, "incompatible switch asks for permission")
         let cancel = try send(.cancelOperation(id: pending.operationID))
@@ -1741,6 +1760,18 @@ struct LibraryCoordinatorSmokeTest {
             "a stale edit cannot cancel a later local prompt")
         coordinator.cancelAudioConversion()
 
+        coordinator.isPlaying = false
+        var resumed: RemoteCommandGateway.Response?
+        let commands = try coordinator.airPlay.captureCommandsForChecks { resumed = try? send(play) }
+        guard let resumed else { throw Failure(message: "No response to resume") }
+        let message = try JSONSerialization.jsonObject(with: commands) as? [String: String]
+        coordinator.airPlay.onReceiverPlaybackUpdate?(
+            .init(at: now.addingTimeInterval(0.2), position: 15.1, duration: 120, playing: true))
+        let confirmation = try send(.operation(id: resumed.operationID))
+        try require(
+            message?["command"] == "resume" && confirmation.code == "receiver_confirmed",
+            "A new Play must not report a declined edit when the paused movie resumes")
+
         // A real idle change still applies, and explicitly selecting an audio
         // track still resets its output to Original rather than hiding conversion.
         coordinator.isStreaming = false
@@ -1752,6 +1783,42 @@ struct LibraryCoordinatorSmokeTest {
         try require(
             synchronized && coordinator.audioDelay == 0.25 && coordinator.subtitleDelay == -0.5,
             "real synchronization change is applied")
+        let receiver = AirPlayDevice(
+            id: "local", name: "Synthetic", address: "", port: 0, model: "", osVersion: "",
+            protocolVersion: "", pairing: "", requiresPassword: false)
+        coordinator.network.simulateReadyForChecks()
+        coordinator.airPlay.simulateDiscovery([receiver])
+        var preparations = 0
+        coordinator.captureHLSRequestForChecks = { _, _, _, _ in preparations += 1 }
+        let start = try send(play)
+        let duplicate = try send(play)
+        try require(
+            duplicate.code == "completed_locally" && preparations == 1, "A retry shares the original preparation")
+        let cancelled = try send(.cancelOperation(id: start.operationID))
+        try require(
+            cancelled.code == "cancelled_locally" && !coordinator.isPreparing,
+            "Cancellation belongs to the command that actually started preparation")
+        let retry = try send(play)
+        coordinator.airPlay.onPlaybackError?("Synthetic failure")
+        coordinator.togglePlayback()
+        let obsolete = try send(.cancelOperation(id: retry.operationID))
+        try require(
+            obsolete.code == "operation_not_cancellable" && preparations == 3 && coordinator.isPreparing,
+            "An old attempt cannot cancel a new local retry of the same movie")
+        coordinator.isPreparing = false
+        coordinator.isStreaming = true
+        coordinator.isPlaying = true
+        let liveEdit = try send(.synchronize(audio: 0.5, subtitles: 0.5))
+        try require(coordinator.isPreparing && preparations == 4, "Edit did begin a new preparation")
+        coordinator.isPreparing = false
+        coordinator.isStreaming = true
+        coordinator.airPlay.onPlaybackUpdate?(17, 120, false)
+        coordinator.airPlay.onReceiverPlaybackUpdate?(
+            .init(at: now.addingTimeInterval(0.5), position: 17, duration: 120, playing: false))
+        let paused = try send(.cancelOperation(id: liveEdit.operationID))
+        try require(
+            paused.code == "operation_not_cancellable" && coordinator.isStreaming && !coordinator.isPlaying,
+            "Cancelling a completed preparation is not Stop, even if the receiver is paused")
         print("Remote settings: unchanged requests preserve playback; real changes and cancellation ownership: OK")
     }
 
