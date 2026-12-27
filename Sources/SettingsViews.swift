@@ -229,7 +229,7 @@ struct SupportSettingsView: View {
             duration: coordinator.duration,
             rebufferEvents: coordinator.rebufferEvents,
             networkReady: coordinator.network.isReady,
-            videoCodec: probe?.videoCodec,
+            videoCodec: probe?.videoCodec ?? coordinator.unsupportedVideoCodec,
             videoDimensions: probe.flatMap { probe in
                 guard let width = probe.width, let height = probe.height else { return nil }
                 return "\(width)x\(height)"

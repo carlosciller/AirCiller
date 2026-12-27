@@ -287,7 +287,9 @@
 "Pulsa Buscar Apple TV y selecciona el receptor antes de reproducir." = "Choose Find Apple TV and select the receiver before playing.";
 "Comprobando autorización de AirPlay…" = "Checking AirPlay Authorization…";
 "AirCiller continuará automáticamente cuando macOS confirme el acceso seguro." = "AirCiller will continue automatically when macOS confirms secure access.";
-"Vídeo no compatible sin conversión" = "Video Is Not Compatible Without Conversion";
+"Formato de vídeo no compatible" = "Unsupported Video Format";
+"un formato desconocido" = "an unknown format";
+"Abrir otro vídeo…" = "Open Another Video…";
 "Esta pista no puede enviarse todavía" = "This Track Cannot Be Sent Yet";
 "No se pudo comprobar la autorización" = "Authorization Could Not Be Checked";
 "No hay espacio temporal suficiente" = "Not Enough Temporary Storage";
@@ -394,7 +396,7 @@
 "No se encontró una dirección de red local. Conecta el Mac y el Apple TV a la misma red." = "No local network address was found. Connect the Mac and Apple TV to the same network.";
 "El servidor local se canceló antes de iniciarse." = "The local server was cancelled before it started.";
 "El archivo terminó antes de completar el rango solicitado." = "The file ended before completing the requested range.";
-"El archivo usa %@. AirCiller no recodificará el vídeo sin pedirlo." = "The file uses %@. AirCiller will not transcode the video without asking.";
+"Este vídeo usa %@. Elige una copia en H.264 o HEVC. AirCiller no convierte el vídeo." = "This video uses %@. Choose an H.264 or HEVC copy. AirCiller doesn’t convert video.";
 "No hay segmentos para medir el caudal del stream." = "There are no segments available to measure stream throughput.";
 "No se pudo medir %@." = "%@ could not be measured.";
 "AirCiller está preparando o enviando una película al Apple TV." = "AirCiller is preparing or sending a movie to Apple TV.";

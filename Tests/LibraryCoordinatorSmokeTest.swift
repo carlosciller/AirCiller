@@ -1587,12 +1587,30 @@ struct LibraryCoordinatorSmokeTest {
         try Data().write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         let coordinator = StreamCoordinator(libraryRecovery: nil)
-        let info = MediaProbe(
-            duration: 90, fileSize: nil, bitRate: nil, videoStreamIndex: 0,
-            videoCodec: "h264", videoProfile: nil, videoLevel: nil, hevcCodecIdentifier: nil,
-            width: 320, height: 180, frameRate: "24", colorTransfer: nil,
-            isDolbyVision: false, dolbyVisionProfile: nil, dolbyVisionLevel: nil,
-            dolbyVisionCompatibilityID: nil, audioTracks: [], subtitleTracks: [], chapters: [])
+        func media(_ codec: String) -> MediaProbe {
+            MediaProbe(
+                duration: 90, fileSize: nil, bitRate: nil, videoStreamIndex: 0,
+                videoCodec: codec, videoProfile: nil, videoLevel: nil, hevcCodecIdentifier: nil,
+                width: 320, height: 180, frameRate: "24", colorTransfer: nil,
+                isDolbyVision: false, dolbyVisionProfile: nil, dolbyVisionLevel: nil,
+                dolbyVisionCompatibilityID: nil, audioTracks: [], subtitleTracks: [], chapters: [])
+        }
+        for codec in ["av1", "vp9", "mpeg2video", "unknown"] {
+            let blocked = StreamCoordinator(libraryRecovery: nil)
+            blocked.airPlay.simulateDiscovery(nil)
+            blocked.setSyntheticMediaForChecks(media(codec), url: file)
+            blocked.togglePlayback()
+            blocked.start()
+            try require(
+                blocked.hasError && blocked.unsupportedVideoCodec == codec && blocked.probeInfo == nil
+                    && !blocked.commandAvailability.canTogglePlayback && !blocked.commandAvailability.canEditTracks
+                    && !blocked.playbackStartPending && blocked.discoveryStartTime == nil
+                    && !blocked.playbackPowerIsActiveForChecks && blocked.diagnosticPlaybackRoute == "not prepared"
+                    && blocked.videoPlan == L10n.text(blocked.status),
+                "Reject unsupported video before offering Play or waiting for AirPlay")
+            blocked.stop()
+        }
+        let info = media("h264")
         coordinator.setSyntheticMediaForChecks(info, url: file)
         let controller = coordinator.airPlay
         let devices = ["A", "B"].map {

@@ -71,6 +71,7 @@ final class StreamCoordinator {
     private(set) var preparedPlaybackInformation: PreparedPlaybackInformation?
     private(set) var selectedURL: URL?
     private(set) var probeInfo: MediaProbe?
+    private(set) var unsupportedVideoCodec: String?
     @ObservationIgnored private var probedSource: PreparedMediaCache.SourceIdentity?
     var status = "Listo"
     var detail = "Elige una película y AirCiller comprobará todas sus pistas."
@@ -277,10 +278,8 @@ final class StreamCoordinator {
         func setSyntheticMediaForChecks(_ info: MediaProbe, url: URL) {
             precondition(CommandLine.arguments.contains("--skip-device-scan"))
             selectedURL = url
-            probeInfo = info
             probedSource = Self.movieSource(url)
-            audioTracks = info.audioTracks
-            subtitleTracks = info.subtitleTracks
+            _ = acceptProbe(info)
         }
         func beginSyntheticPlaybackSessionForChecks(preparedInformation: PreparedPlaybackInformation? = nil) {
             precondition(CommandLine.arguments.contains("--skip-device-scan"))
@@ -712,7 +711,8 @@ final class StreamCoordinator {
     }
 
     var videoPlan: String {
-        L10n.text(probeInfo == nil ? "Vídeo sin analizar" : "Vídeo · copia exacta, sin recodificar")
+        if unsupportedVideoCodec != nil { return L10n.text("Formato de vídeo no compatible") }
+        return L10n.text(probeInfo == nil ? "Vídeo sin analizar" : "Vídeo · copia exacta, sin recodificar")
     }
 
     var audioPlan: String {
@@ -1248,6 +1248,7 @@ final class StreamCoordinator {
 
     private func clearAnalysis() {
         probeInfo = nil
+        unsupportedVideoCodec = nil
         probedSource = nil
         audioTracks = []
         subtitleTracks = []
@@ -1261,6 +1262,34 @@ final class StreamCoordinator {
         duration = 0
         demandAnalysis = nil
         resetStreamSessionMetrics()
+    }
+
+    // Install only probes which can feed one of the two copy-only routes.
+    // Unknown formats never need bitrate analysis, discovery or authorization.
+    private func acceptProbe(_ info: MediaProbe) -> Bool {
+        guard ["h264", "hevc"].contains(info.videoCodec.lowercased()) else {
+            clearAnalysis()
+            playlistAudioConsent.reset()
+            unsupportedVideoCodec = info.videoCodec
+            let name =
+                switch info.videoCodec.lowercased() {
+                case "mpeg2video": "MPEG-2"
+                case "mpeg4": "MPEG-4 Part 2"
+                case "unknown", "": L10n.text("un formato desconocido")
+                default: info.videoCodec.uppercased()
+                }
+            presentError(
+                title: "Formato de vídeo no compatible",
+                detail: L10n.format(
+                    "Este vídeo usa %@. Elige una copia en H.264 o HEVC. AirCiller no convierte el vídeo.", name)
+            )
+            return false
+        }
+        unsupportedVideoCodec = nil
+        probeInfo = info
+        audioTracks = info.audioTracks
+        subtitleTracks = info.subtitleTracks
+        return true
     }
 
     // A missing successor must not leave the completed movie's tracks and
@@ -1309,13 +1338,10 @@ final class StreamCoordinator {
                     let automaticStartID = analysis.autoStart ? self.automaticStartWait.begin() : nil
                     self.activeAnalysis = nil
                     self.probedSource = source
-                    guard self.validateMovieSource(url) else {
+                    guard self.validateMovieSource(url), self.acceptProbe(info) else {
                         if let automaticStartID { self.automaticStartWait.finish(automaticStartID) }
                         return
                     }
-                    self.probeInfo = info
-                    self.audioTracks = info.audioTracks
-                    self.subtitleTracks = info.subtitleTracks
                     self.chapters = info.chapters
                     if !self.effectiveAudioLanguage.isEmpty,
                         let preferredAudio = AudioTrackSelection.preferredTrack(
@@ -1458,15 +1484,6 @@ final class StreamCoordinator {
             checkPlaybackAccess(for: selectedURL, at: requestedTime) { controller in
                 try await controller.refreshAuthorization()
             }
-            return
-        }
-        guard ["hevc", "h264"].contains(info.videoCodec.lowercased()) else {
-            presentError(
-                title: "Vídeo no compatible sin conversión",
-                detail: L10n.format(
-                    "El archivo usa %@. AirCiller no recodificará el vídeo sin pedirlo.",
-                    info.videoCodec.uppercased())
-            )
             return
         }
         if let subtitle = selectedSubtitle, let reason = subtitle.unsupportedReason {

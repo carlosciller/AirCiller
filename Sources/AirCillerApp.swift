@@ -773,7 +773,8 @@ struct TrackSettingsView: View {
                 } else if coordinator.probeInfo == nil {
                     ContentUnavailableView(
                         "Pistas no disponibles", systemImage: "captions.bubble",
-                        description: Text("Las pistas aparecerán cuando AirCiller pueda leer el archivo.")
+                        description: coordinator.unsupportedVideoCodec == nil
+                            ? Text("Las pistas aparecerán cuando AirCiller pueda leer el archivo.") : nil
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {

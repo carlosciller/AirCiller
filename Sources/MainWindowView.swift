@@ -365,6 +365,10 @@ struct ContentView: View {
                             coordinator.locateLibraryFile(missing.url)
                         }
                         .buttonStyle(.link)
+                    } else if coordinator.unsupportedVideoCodec != nil {
+                        Button("Abrir otro vídeo…") { coordinator.chooseVideos() }
+                            .buttonStyle(.borderedProminent).focused($focusedControl, equals: .primary)
+                            .disabled(coordinator.libraryNeedsRecovery)
                     } else if coordinator.probeInfo == nil {
                         Button("Volver a analizar") { coordinator.reanalyzeSelection(url) }
                             .buttonStyle(.borderedProminent).focused($focusedControl, equals: .primary)
