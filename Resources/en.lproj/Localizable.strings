@@ -208,7 +208,7 @@
 "No se pudo enviar el código al motor AirPlay." = "The code could not be sent to the AirPlay engine.";
 "Deteniendo AirPlay…" = "Stopping AirPlay…";
 "Se perdió el canal de control con el Apple TV." = "The control channel with Apple TV was lost.";
-"El Apple TV aceptó la orden, pero no solicitó ningún dato de la película. AirCiller ha cerrado la sesión fantasma." = "Apple TV accepted the command but did not request any movie data. AirCiller closed the ghost session.";
+"AirCiller no recibió ninguna solicitud de vídeo. Comprueba que el destino sigue conectado y pulsa Reproducir para reintentarlo." = "AirCiller didn’t receive a request for the video. Check that the destination is still connected and press Play to try again.";
 "Introduce en AirCiller el código mostrado en %@" = "Enter the code shown on %@ in AirCiller";
 "el Apple TV" = "Apple TV";
 "%@ emparejado" = "%@ Paired";
@@ -744,6 +744,13 @@
 "Audio preparado" = "Prepared Audio";
 "Subtítulo preparado" = "Prepared Subtitle";
 "Estado del receptor" = "Receiver State";
+"Petición del destino" = "Request from Destination";
+"Sin identificar" = "Unidentified";
+"Lista HLS" = "HLS playlist";
+"Cabecera de pista" = "Track header";
+"Segmento de audio" = "Audio segment";
+"Segmento de vídeo" = "Video segment";
+"Archivo MP4" = "MP4 file";
 "Comunica reproducción" = "Reports playback";
 "Comunica pausa" = "Reports pause";
 "Sin confirmación de estado" = "No state confirmation";
@@ -829,7 +836,7 @@
 "Pausando en %@…" = "Pausing on %@…";
 "Reanudando en %@…" = "Resuming on %@…";
 "Cambiando de posición…" = "Seeking…";
-"Esperando a que el receptor solicite el vídeo." = "Waiting for the receiver to request the video.";
+"Comprobando el acceso al vídeo." = "Checking video access.";
 "El vídeo se conserva sin recodificar." = "The video won’t be re-encoded.";
 "Se perdió la conexión local. Comprueba que el Mac y el receptor sigan en la misma red. %@" = "Local connection lost. Check that this Mac and the receiver are still on the same network. %@";
 "Reproducción detenida desde %@" = "Playback stopped from %@";

@@ -261,6 +261,7 @@ struct PlaybackInformationView: View {
                                 value: coordinator.remoteReceiverObservation.map {
                                     L10n.text($0.playing ? "Comunica reproducción" : "Comunica pausa")
                                 } ?? L10n.text("Sin confirmación de estado"))
+                            PlaybackInformationRow(title: "Petición del destino", value: destinationRequest)
                         }
                         Text(
                             "El archivo y la preparación en el Mac no confirman la salida de vídeo o audio del receptor."
@@ -365,6 +366,18 @@ struct PlaybackInformationView: View {
         PlaybackInformationRow(title: "Datos enviados", value: byteCount(telemetry.totalBytesSent))
         PlaybackInformationRow(title: "Transferencias completadas", value: "\(telemetry.completedTransfers)")
         PlaybackInformationRow(title: "Esperas", value: "\(coordinator.rebufferEvents)")
+    }
+
+    private var destinationRequest: String {
+        switch coordinator.streamTelemetry.requests.mostSpecificRequest {
+        case .mp4: return L10n.text("Archivo MP4")
+        case .videoSegment: return L10n.text("Segmento de vídeo")
+        case .audioSegment: return L10n.text("Segmento de audio")
+        case .subtitles: return L10n.text("Subtítulos")
+        case .initialization: return L10n.text("Cabecera de pista")
+        case .playlist: return L10n.text("Lista HLS")
+        case nil: return L10n.text("Sin identificar")
+        }
     }
 
     private func marginText(_ demand: StreamDemandProfile?, capacity: Double?) -> String {

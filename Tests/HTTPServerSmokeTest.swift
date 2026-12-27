@@ -188,6 +188,10 @@ struct HTTPServerSmokeTest {
         }
 
         mark("telemetry filter")
+        verifyRequestEvidence()
+        precondition(telemetryRecorder.snapshot.requests.destination.isEmpty, "Unfiltered traffic is unattributed")
+        let numberedVideo = "video-00000001.m4s"
+        try segment.write(to: directory.appendingPathComponent(numberedVideo))
         let excludedRecorder = TelemetryRecorder()
         let filteredServer = LocalHTTPServer(
             rootDirectory: directory,
@@ -199,11 +203,12 @@ struct HTTPServerSmokeTest {
         )
         let filteredBaseURL = try await filteredServer.start()
         let (filteredData, _) = try await session.data(
-            from: filteredBaseURL.appendingPathComponent("segment.m4s")
+            from: filteredBaseURL.appendingPathComponent(numberedVideo)
         )
         filteredServer.stop()
         guard filteredData == segment,
             excludedRecorder.snapshot.hasConfirmedMediaRequest,
+            excludedRecorder.snapshot.requests.destination.isEmpty,
             excludedRecorder.snapshot.totalBytesSent == 0,
             excludedRecorder.snapshot.completedTransfers == 0
         else {
@@ -227,7 +232,7 @@ struct HTTPServerSmokeTest {
         )
         let measuredBaseURL = try await measuredServer.start()
         let (measuredData, _) = try await session.data(
-            from: measuredBaseURL.appendingPathComponent("segment.m4s")
+            from: measuredBaseURL.appendingPathComponent(numberedVideo)
         )
         guard completionGate.waitUntilHeld() else {
             throw NSError(domain: "HTTPServerSmokeTest.CompletionNotDeferred", code: 20)
@@ -242,6 +247,7 @@ struct HTTPServerSmokeTest {
         measuredServer.stop()
         guard measuredData == segment,
             measuredTelemetry.hasConfirmedMediaRequest,
+            measuredTelemetry.requests.mostSpecificRequest == .videoSegment,
             measuredTelemetry.totalBytesSent == Int64(segment.count),
             measuredTelemetry.completedTransfers == 1
         else {
@@ -256,6 +262,31 @@ struct HTTPServerSmokeTest {
         print(
             "Private HTTP, Range, >4 GB, abandoned ranges, keep-alive, cache, filtered telemetry, MIME, and HLS: OK"
         )
+    }
+
+    private static func verifyRequestEvidence() {
+        var requests = HTTPFileRequests()
+        precondition(!requests.hasAccess && requests.diagnostics.isEmpty)
+        requests.record(file: "movie.mp4", expectedBytes: 4, fromDestination: false, at: 101)
+        precondition(requests.hasAccess && requests.destination.isEmpty)
+        requests.record(file: "movie.mp4", expectedBytes: 0, fromDestination: true, at: 102)
+        for file in ["video-leading-gap.m4s", "video-1.m4s", "video-00000abc.m4s", "other.mp4", "private.vtt"] {
+            requests.record(file: file, expectedBytes: 4, fromDestination: true, at: 102)
+        }
+        precondition(requests.mostSpecificRequest == nil)
+        let samples: [(String, HTTPFileRequests.Resource)] = [
+            ("master.m3u8", .playlist), ("video-init.mp4", .initialization),
+            ("subtitles-00000000.vtt", .subtitles), ("audio-00000001.m4s", .audioSegment),
+            ("video-00000003.m4s", .videoSegment), ("movie.mp4", .mp4),
+        ]
+        for (index, sample) in samples.enumerated() {
+            let time = 103 + Double(index)
+            requests.record(file: sample.0, expectedBytes: 10, fromDestination: true, at: time)
+            requests.record(file: sample.0, expectedBytes: 10, fromDestination: true, at: time + 0.125)
+            precondition(requests.mostSpecificRequest == sample.1 && requests.destination[sample.1] == time - 101)
+        }
+        precondition(requests.diagnostics.contains("videoSegment=6000"))
+        precondition(!requests.diagnostics.contains("private") && !requests.diagnostics.contains("movie.mp4"))
     }
 
     private static func mark(_ message: String) {

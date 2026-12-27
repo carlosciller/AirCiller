@@ -319,15 +319,17 @@ final class StreamCoordinator {
     @ObservationIgnored private var preparingHLSDirectory: URL?
 
     var startupDiagnostics: String {
-        guard let trace = startupTrace, activeSessionID == nil || trace.sessionID == activeSessionID else { return "" }
+        let http = streamTelemetry.requests.diagnostics
+        guard let trace = startupTrace, activeSessionID == nil || trace.sessionID == activeSessionID
+        else { return http }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(trace.snapshot()),
             let json = String(data: data, encoding: .utf8)
-        else { return "" }
+        else { return http }
         let scope = activeSessionID == nil ? "Last" : "Current"
-        return "\n\n\(scope) HLS startup timing (preparation to receiver request, not first visible frame)\n"
-            + "Base cache hit: \(startupUsedCache)\n" + json
+        return "\n\n\(scope) HLS startup timing (AirPlay start and any client GET; not video output)\n"
+            + "Base cache hit: \(startupUsedCache)\n" + json + http
     }
 
     var activePreparedDirectory: URL? { temporaryDirectory }
@@ -1258,10 +1260,7 @@ final class StreamCoordinator {
         mediaDescription = nil
         duration = 0
         demandAnalysis = nil
-        packagedDemandProfile = nil
-        streamTelemetry = .empty
-        rebufferEvents = 0
-        lastRebufferEvent = .distantPast
+        resetStreamSessionMetrics()
     }
 
     // A missing successor must not leave the completed movie's tracks and
@@ -2543,8 +2542,8 @@ final class StreamCoordinator {
                 )
                 try self.requireCurrentStreamSession(sessionID)
                 self.status = L10n.format("Conectando con %@…", self.airPlay.destinationName)
-                self.detail = "Esperando a que el receptor solicite el vídeo."
-                try await self.waitForReceiverMediaRequest(sessionID: sessionID)
+                self.detail = "Comprobando el acceso al vídeo."
+                try await self.waitForMediaAccess(sessionID: sessionID)
                 try self.requireCurrentStreamSession(sessionID)
                 self.authorizationRetryPolicy.reset()
 
@@ -2593,8 +2592,6 @@ final class StreamCoordinator {
         // with remuxing by scanning every source packet at the same time.
         mediaAnalysisTasks.cancelDemand()
         startupTrace = PlaybackStartupTrace(sessionID: sessionID)
-        startupSpans.removeAll()
-        startupUsedCache = false
 
         let audio = selectedAudio
         let subtitle = selectedSubtitle
@@ -2728,8 +2725,8 @@ final class StreamCoordinator {
                 guard self.activeSessionID == sessionID else { throw CancellationError() }
                 self.beginStartupStage(.receiverRequest, sessionID: sessionID)
                 self.status = L10n.format("Conectando con %@…", self.airPlay.destinationName)
-                self.detail = "Esperando a que el receptor solicite el vídeo."
-                try await self.waitForReceiverMediaRequest(sessionID: sessionID)
+                self.detail = "Comprobando el acceso al vídeo."
+                try await self.waitForMediaAccess(sessionID: sessionID)
                 self.endStartupStage(.receiverRequest, sessionID: sessionID)
                 self.startupTrace?.finish(.receiverMediaRequest, sessionID: sessionID)
                 self.authorizationRetryPolicy.reset()
@@ -3132,6 +3129,9 @@ final class StreamCoordinator {
     }
 
     private func resetStreamSessionMetrics() {
+        startupTrace = nil
+        startupSpans.removeAll()
+        startupUsedCache = false
         packagedDemandProfile = nil
         streamTelemetry = .empty
         rebufferEvents = 0
@@ -3167,7 +3167,7 @@ final class StreamCoordinator {
         )
     }
 
-    private func waitForReceiverMediaRequest(sessionID: UUID) async throws {
+    private func waitForMediaAccess(sessionID: UUID) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(20))
         while activeSessionID == sessionID {
@@ -3176,7 +3176,7 @@ final class StreamCoordinator {
             }
             if clock.now >= deadline {
                 airPlay.stop(silently: true)
-                throw AirCillerError.receiverDidNotRequestMedia
+                throw AirCillerError.noMediaRequest
             }
             try await Task.sleep(for: .milliseconds(200))
         }

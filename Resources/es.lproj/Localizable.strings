@@ -210,7 +210,7 @@
 "No se pudo enviar el código al motor AirPlay." = "No se pudo enviar el código al motor AirPlay.";
 "Deteniendo AirPlay…" = "Deteniendo AirPlay…";
 "Se perdió el canal de control con el Apple TV." = "Se perdió el canal de control con el Apple TV.";
-"El Apple TV aceptó la orden, pero no solicitó ningún dato de la película. AirCiller ha cerrado la sesión fantasma." = "El Apple TV aceptó la orden, pero no solicitó ningún dato de la película. AirCiller ha cerrado la sesión fantasma.";
+"AirCiller no recibió ninguna solicitud de vídeo. Comprueba que el destino sigue conectado y pulsa Reproducir para reintentarlo." = "AirCiller no recibió ninguna solicitud de vídeo. Comprueba que el destino sigue conectado y pulsa Reproducir para reintentarlo.";
 "Introduce en AirCiller el código mostrado en %@" = "Introduce en AirCiller el código mostrado en %@";
 "el Apple TV" = "el Apple TV";
 "%@ emparejado" = "%@ emparejado";
@@ -744,6 +744,13 @@
 "Audio preparado" = "Audio preparado";
 "Subtítulo preparado" = "Subtítulo preparado";
 "Estado del receptor" = "Estado del receptor";
+"Petición del destino" = "Petición del destino";
+"Sin identificar" = "Sin identificar";
+"Lista HLS" = "Lista HLS";
+"Cabecera de pista" = "Cabecera de pista";
+"Segmento de audio" = "Segmento de audio";
+"Segmento de vídeo" = "Segmento de vídeo";
+"Archivo MP4" = "Archivo MP4";
 "Comunica reproducción" = "Comunica reproducción";
 "Comunica pausa" = "Comunica pausa";
 "Sin confirmación de estado" = "Sin confirmación de estado";
@@ -829,7 +836,7 @@
 "Pausando en %@…" = "Pausando en %@…";
 "Reanudando en %@…" = "Reanudando en %@…";
 "Cambiando de posición…" = "Cambiando de posición…";
-"Esperando a que el receptor solicite el vídeo." = "Esperando a que el receptor solicite el vídeo.";
+"Comprobando el acceso al vídeo." = "Comprobando el acceso al vídeo.";
 "El vídeo se conserva sin recodificar." = "El vídeo se conserva sin recodificar.";
 "Se perdió la conexión local. Comprueba que el Mac y el receptor sigan en la misma red. %@" = "Se perdió la conexión local. Comprueba que el Mac y el receptor sigan en la misma red. %@";
 "Reproducción detenida desde %@" = "Reproducción detenida desde %@";

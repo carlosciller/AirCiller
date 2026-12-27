@@ -49,6 +49,26 @@ and text extraction before segmenting subtitles against the finalized timeline.
 Bitmap OCR runs after packaging. `StreamCoordinator` owns cancellation, temporary
 serving, receiver startup and the local per-attempt timing trace.
 
+### What a request means
+
+The startup check requires the AirPlay start handshake and an opened HTTP GET.
+The Mac's own preflight can cause the GET. The historical HLS trace names
+`receiverRequest` and `receiverMediaRequest` refer to that joint condition.
+
+Technical Details and exported diagnostics separately distinguish requests
+from the selected destination address. Each reported time is the first
+successful open and seek for that file class, in milliseconds since the first
+GET opened a file for **any** client. This precedes sending the response.
+Playlists, initialization files, audio, subtitles, numbered video segments and
+the direct MP4 are distinct. A range of the MP4 may cover metadata only.
+No address, URL or media name is stored in this summary. Missing or shared
+addresses do not identify a destination request. Stop retains the last
+attempt until a different file loads or another preparation begins.
+
+An HTTP message ends independently of the connection lifetime. In particular,
+a keep-alive response must finish even when the file is empty. Otherwise a
+following HEAD or error reply that closes the connection can stall behind it.
+
 ## Audio and presentation clocks
 
 Keep Original is the default. Compatible audio is copied; an unsupported track

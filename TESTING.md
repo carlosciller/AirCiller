@@ -153,7 +153,10 @@ that source cannot be guaranteed.
 
 Select applicable cases from this catalogue according to the changed boundary.
 Use separate evidence for the two media paths and distinguish command
-acknowledgements from receiver-confirmed behavior.
+acknowledgements from receiver-confirmed behavior. The legacy startup trace
+can include the Mac's own GET. Compare [destination requests](ARCHITECTURE.md#what-a-request-means)
+separately if timing HTTP access. A playlist, an MP4 range or even a video
+segment request cannot confirm picture or sound.
 
 | Path | Case | Expected result |
 | --- | --- | --- |

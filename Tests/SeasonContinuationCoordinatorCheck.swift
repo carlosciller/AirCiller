@@ -361,5 +361,9 @@ enum SeasonContinuationCoordinatorCheck {
         model.playQueueItemFromBeginning(item)
         precondition(model.showConversionAlert && requests.count == 5, "Restart ends the previous session grant")
         model.stop()
+        precondition(!model.startupDiagnostics.isEmpty, "Keep the last attempt available after Stop")
+        model.loadVideo(item.url.deletingLastPathComponent().appendingPathComponent("Other.mkv"), autoStart: false)
+        precondition(model.startupDiagnostics.isEmpty, "Never attach the previous trace to another title")
+        model.stop()
     }
 }
