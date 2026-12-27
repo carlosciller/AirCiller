@@ -114,7 +114,7 @@ final class StreamCoordinator {
     var selectedAudioID: String?
     var selectedSubtitleID: String?
     private(set) var movieFileIssue: String?
-    private(set) var subtitleFileIssue: String?
+    private(set) var trackChangeIssue: String?
     var audioDelay: Double = 0
     var subtitleDelay: Double = 0
     // The conversion dialog grants permission for this session only. It
@@ -1530,11 +1530,7 @@ final class StreamCoordinator {
         {
             sessionAudioOutput = authorized
         }
-        guard
-            audioOutputMode.isAvailable(
-                audio: selectedAudio, isDirectMP4: info.isHDR && selectedSubtitle != nil
-            ), audioOutputMode != .losslessFLAC || (audioDelay.isFinite && abs(audioDelay) < 0.001)
-        else {
+        guard trackSettings.hasSupportedAudioOutput(audio: selectedAudio, isHDR: info.isHDR) else {
             presentError(
                 title: "Conversión de audio no disponible",
                 detail:
@@ -1662,7 +1658,10 @@ final class StreamCoordinator {
             return
         }
         if let edit {
-            guard validateSubtitleSource(edit.subtitleID) else {
+            // The network, source or available space may have changed while
+            // the sheet was open. Do not grant consent for a rejected edit.
+            trackChangeIssue = trackEditIssue(edit)?.message
+            guard trackChangeIssue == nil else {
                 playbackRequest?.declined = true
                 return
             }
@@ -1745,7 +1744,7 @@ final class StreamCoordinator {
             return true
         }
         let missing = current == nil
-        subtitleFileIssue = nil
+        trackChangeIssue = nil
         if isStreaming {
             movieFileIssue = L10n.text(
                 missing
@@ -1774,30 +1773,66 @@ final class StreamCoordinator {
     }
 
     private func validateSubtitleSource(_ id: String?) -> Bool {
-        subtitleFileIssue = subtitleSourceIssue(id)
-        guard let subtitleFileIssue else { return true }
+        trackChangeIssue = subtitleSourceIssue(id)
+        guard let trackChangeIssue else { return true }
         if !isStreaming {
-            presentError(title: "No se pueden leer los subtítulos", detail: subtitleFileIssue)
+            presentError(title: "No se pueden leer los subtítulos", detail: trackChangeIssue)
         }
         return false
     }
 
+    enum TrackEditIssue {
+        case missingTrack(String)
+        case unavailable(String)
+
+        var message: String {
+            switch self {
+            case .missingTrack(let text), .unavailable(let text): text
+            }
+        }
+    }
+
+    private func trackEditIssue(_ settings: TrackSettings) -> TrackEditIssue? {
+        if let reason = subtitleSourceIssue(settings.subtitleID)
+            ?? subtitleTracks.first(where: { $0.id == settings.subtitleID })?.unsupportedReason
+        {
+            return .missingTrack(reason)
+        }
+        let audio = audioTracks.first { $0.id == settings.audioID }
+        if settings.audioID != nil, audio == nil {
+            return .missingTrack(
+                L10n.text("La pista de audio ya no está disponible. Elige otra en Audio y subtítulos."))
+        }
+        guard settings.hasSupportedAudioOutput(audio: audio, isHDR: probeInfo?.isHDR) else {
+            return .unavailable(
+                L10n.text("No se puede aplicar esta salida de audio. Elige otro formato o restablece la sincronía."))
+        }
+        guard isStreaming else { return nil }
+        guard network.isReady, airPlay.selectedDevice != nil else {
+            return .unavailable(L10n.text("Comprueba la conexión y vuelve a aplicar los cambios."))
+        }
+        if let info = probeInfo, info.isHDR, settings.subtitleID != nil,
+            let reason = Self.storagePreflightError(fileSize: info.fileSize, sizeMultiplier: 1.12)
+        {
+            return .unavailable(reason)
+        }
+        return nil
+    }
+
     @discardableResult
     func applyTrackSettings(
-        _ proposed: TrackSettings? = nil, onSubtitleIssue: (String) -> Void = { _ in }
+        _ proposed: TrackSettings? = nil, onTrackIssue: (TrackEditIssue) -> Void = { _ in }
     ) -> Bool {
         if let proposed, !commandAvailability.canEditTracks || proposed == trackSettings { return false }
         let settings = proposed ?? trackSettings
         guard probeInfo != nil, let selectedURL, validateMovieSource(selectedURL) else { return false }
         // A rejected draft is not a failed Play. Only the editor (or remote
         // caller) needs to know; keep any existing session error intact.
-        if let reason = subtitleSourceIssue(settings.subtitleID)
-            ?? subtitleTracks.first(where: { $0.id == settings.subtitleID })?.unsupportedReason
-        {
-            onSubtitleIssue(reason)
+        if let reason = trackEditIssue(settings) {
+            onTrackIssue(reason)
             return false
         }
-        subtitleFileIssue = nil
+        trackChangeIssue = nil
         if let proposed {
             if isStreaming, proposed.audioOutputMode == .original,
                 let audio = audioTracks.first(where: { $0.id == proposed.audioID }), !audio.canPassThrough
@@ -3247,7 +3282,7 @@ final class StreamCoordinator {
 
     private func cleanupRuntime(preservingRequest: Bool = false) {
         movieFileIssue = nil
-        subtitleFileIssue = nil
+        trackChangeIssue = nil
         if !preservingRequest { playbackRequest = nil }
         if pendingTrackEdit != nil { showConversionAlert = false }
         awaitingSeekPosition = false

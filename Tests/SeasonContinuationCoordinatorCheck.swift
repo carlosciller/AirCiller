@@ -250,7 +250,7 @@ enum SeasonContinuationCoordinatorCheck {
         let receiver = AirPlayDevice(
             id: "local", name: "Synthetic", address: "", port: 0, model: "", osVersion: "",
             protocolVersion: "", pairing: "", requiresPassword: false)
-        enum Exit: CaseIterable { case cancel, stopped, ended, interrupted, accept, alternate }
+        enum Exit: CaseIterable { case cancel, stopped, ended, interrupted, accept, alternate, offline, retry }
         HistoryStore.saveQueue([item])
         for exit in Exit.allCases {
             let model = StreamCoordinator(libraryRecovery: nil)
@@ -281,7 +281,23 @@ enum SeasonContinuationCoordinatorCheck {
                         && request == nil && !model.showConversionAlert)
             }
             var edit = TrackSettings(audioID: dts.id, subtitleID: nil, audioDelay: 0.3, subtitleDelay: -1)
-            model.applyTrackSettings(edit)
+            if exit == .retry {
+                var invalid = original
+                invalid.audioID = "missing"
+                precondition(!model.applyTrackSettings(invalid), "A stale ID is not a request for silence")
+                invalid = edit
+                invalid.audioOutputMode = .losslessFLAC
+                precondition(!model.applyTrackSettings(invalid), "A stale lossless draft cannot replace the original")
+                model.network.simulateReadyForChecks(false)
+                for draft in [edit, TrackSettings(audioID: original.audioID, subtitleID: nil)] {
+                    var explanation: String?
+                    precondition(!model.applyTrackSettings(draft) { explanation = $0.message })
+                    precondition(explanation != nil && !model.showConversionAlert && !model.hasError)
+                    precondition(model.timelineSessionID == active && model.trackSettings == original && request == nil)
+                }
+                model.network.simulateReadyForChecks()
+            }
+            precondition(model.applyTrackSettings(edit))
             guard let decision = model.remoteConversionDecisionID else { preconditionFailure("Missing audio prompt") }
             precondition(model.audioForConversion == dts && model.trackSettings == original)
             precondition(model.unchangedOriginalID == nil, "A new subtitle or offset still requires Apply")
@@ -292,7 +308,12 @@ enum SeasonContinuationCoordinatorCheck {
             case .stopped: model.airPlay.onPlaybackStopped?()
             case .ended: model.airPlay.onPlaybackEnded?()
             case .interrupted: model.airPlay.onPlaybackError?("Synthetic")
-            case .accept:
+            case .offline:
+                model.network.simulateReadyForChecks(false)
+                model.confirmAudioConversion()
+                precondition(
+                    model.trackChangeIssue != nil && !model.hasError && model.playbackRequest?.declined == true)
+            case .accept, .retry:
                 model.confirmAudioConversion(rememberForPlaylist: false)
                 edit.audioOutputMode = .compatible
             case .alternate:
@@ -301,13 +322,22 @@ enum SeasonContinuationCoordinatorCheck {
             }
             precondition(!model.showConversionAlert && model.remoteConversionDecisionID == nil)
             precondition(!model.resolveRemoteConversion(decisionID: decision, approve: true, equivalentEpisodes: true))
-            if exit == .accept || exit == .alternate {
+            if exit == .accept || exit == .alternate || exit == .retry {
                 precondition(request?.audio?.id == edit.audioID && request?.output == edit.audioOutputMode)
                 precondition(model.trackSettings == edit)
             } else {
                 precondition(request == nil && model.trackSettings == original)
                 precondition(
-                    exit == .cancel ? model.timelineSessionID == active : !model.playbackPowerIsActiveForChecks)
+                    exit == .cancel || exit == .offline
+                        ? model.timelineSessionID == active : !model.playbackPowerIsActiveForChecks)
+            }
+            if exit == .offline {
+                model.stop(preservingPlaylist: true)
+                model.network.simulateReadyForChecks()
+                model.selectedAudioID = dts.id
+                model.start()
+                precondition(
+                    model.showConversionAlert && request == nil, "A rejected edit cannot grant playlist consent")
             }
         }
     }

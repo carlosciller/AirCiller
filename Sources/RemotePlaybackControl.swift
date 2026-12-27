@@ -174,14 +174,14 @@ final class RemotePlaybackControl {
             }
             settings.subtitleID = subtitle?.id
             guard settings != coordinator.trackSettings else { return false }
-            guard coordinator.applyTrackSettings(settings) else { throw Failure.missingTrack }
+            try applyTrackEdit(settings)
         case .synchronize(let audio, let subtitles):
             guard coordinator.commandAvailability.canEditTracks else { throw Failure.unavailable }
             guard audio != coordinator.audioDelay || subtitles != coordinator.subtitleDelay else { return false }
             var settings = coordinator.trackSettings
             settings.audioDelay = audio
             settings.subtitleDelay = subtitles
-            guard coordinator.applyTrackSettings(settings) else { throw Failure.missingTrack }
+            try applyTrackEdit(settings)
         case .play(let itemID, let fromBeginning):
             guard !coordinator.libraryNeedsRecovery else { throw Failure.unavailable }
             guard let item = library.resolve(itemID, queue: coordinator.queueItems) else { throw Failure.missingItem }
@@ -231,5 +231,13 @@ final class RemotePlaybackControl {
             throw Failure.unsupportedCommand
         }
         return true
+    }
+
+    private func applyTrackEdit(_ settings: TrackSettings) throws {
+        var failure = Failure.unavailable
+        let accepted = coordinator.applyTrackSettings(settings) { issue in
+            if case .missingTrack = issue { failure = .missingTrack }
+        }
+        guard accepted else { throw failure }
     }
 }

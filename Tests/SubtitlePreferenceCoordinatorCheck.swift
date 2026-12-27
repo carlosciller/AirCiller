@@ -165,7 +165,7 @@ enum SubtitlePreferenceCoordinatorCheck {
         var proposed = live
         proposed.subtitleID = old.id
         issue = nil
-        precondition(!model.applyTrackSettings(proposed, onSubtitleIssue: { issue = $0 }) && issue != nil)
+        precondition(!model.applyTrackSettings(proposed, onTrackIssue: { issue = $0.message }) && issue != nil)
         guard let fresh = model.registerExternalSubtitle(idx) else { preconditionFailure("updated pair") }
         precondition(fresh.id != old.id && fresh.language == "spa" && control.tracks().last?.id != oldRemoteID)
         precondition(model.subtitleTracks == media.subtitleTracks + [fresh])
@@ -212,28 +212,28 @@ enum SubtitlePreferenceCoordinatorCheck {
         try AirCillerStorage.clearSubtitleCache(in: cache)
         model.airPlay.simulateDiscovery(nil)
         model.togglePlayback()
-        precondition(model.hasError && model.subtitleFileIssue != nil && model.discoveryStartTime == nil)
+        precondition(model.hasError && model.trackChangeIssue != nil && model.discoveryStartTime == nil)
         precondition(model.trackSettings == edit && model.currentTime == 27)
         precondition(model.applyTrackSettings(live))
         let status = model.status
         let control = RemotePlaybackControl(coordinator: model, installationKey: Data(repeating: 1, count: 32))
         let phase = control.snapshot().phase
         var issue: String?
-        precondition(!model.applyTrackSettings(edit, onSubtitleIssue: { issue = $0 }))
-        precondition(issue != nil && model.status == status && !model.hasError && model.subtitleFileIssue == nil)
+        precondition(!model.applyTrackSettings(edit, onTrackIssue: { issue = $0.message }))
+        precondition(issue != nil && model.status == status && !model.hasError && model.trackChangeIssue == nil)
         precondition(control.snapshot().phase == phase && model.trackSettings == live)
         model.beginSyntheticPlaybackSessionForChecks()
         let session = model.timelineSessionID
         issue = nil
-        precondition(!model.applyTrackSettings(edit, onSubtitleIssue: { issue = $0 }))
-        precondition(issue != nil && model.subtitleFileIssue == nil)
+        precondition(!model.applyTrackSettings(edit, onTrackIssue: { issue = $0.message }))
+        precondition(issue != nil && model.trackChangeIssue == nil)
         precondition(model.timelineSessionID == session && model.trackSettings == live && !model.hasError)
         model.stop()
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: false)
         try Data().write(to: url)
         precondition(!model.applyTrackSettings(edit), "Reject empty files")
         try captions.write(to: url)
-        precondition(model.applyTrackSettings(edit) && model.subtitleFileIssue == nil)
+        precondition(model.applyTrackSettings(edit) && model.trackChangeIssue == nil)
         model.togglePlayback()
         precondition(model.discoveryStartTime == 27 && model.selectedSubtitle == track)
     }

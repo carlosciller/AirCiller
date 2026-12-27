@@ -380,7 +380,7 @@ struct ContentView: View {
                 playAction
             case .playing, .paused:
                 transport
-                if let message = coordinator.movieFileIssue ?? coordinator.subtitleFileIssue
+                if let message = coordinator.movieFileIssue ?? coordinator.trackChangeIssue
                     ?? (coordinator.hasError ? L10n.text(coordinator.detail) : nil)
                 {
                     Text(message)
@@ -389,7 +389,7 @@ struct ContentView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if coordinator.subtitleFileIssue != nil, !showingTracks {
+            if coordinator.trackChangeIssue != nil, !showingTracks {
                 Button("Mostrar audio y subtítulos", action: presentTracks)
                     .buttonStyle(.link)
             }

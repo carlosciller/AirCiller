@@ -1754,6 +1754,16 @@ struct LibraryCoordinatorSmokeTest {
         try require(
             folderInstead.code == "missingItem" && coordinator.timelineSessionID == active,
             "The next path must still be a regular file")
+        let offline = try send(select)
+        try require(
+            offline.code == "unavailable" && !coordinator.showConversionAlert && !coordinator.hasError
+                && coordinator.selectedAudio == audio && coordinator.timelineSessionID == active,
+            "An unavailable destination cannot start a silent edit or prompt for conversion")
+        let receiver = AirPlayDevice(
+            id: "local", name: "Synthetic", address: "", port: 0, model: "", osVersion: "",
+            protocolVersion: "", pairing: "", requiresPassword: false)
+        coordinator.network.simulateReadyForChecks()
+        coordinator.airPlay.simulateDiscovery([receiver])
         let pending = try send(select)
         try require(pending.snapshot.awaitingConversion, "incompatible switch asks for permission")
         let cancel = try send(.cancelOperation(id: pending.operationID))
@@ -1801,11 +1811,6 @@ struct LibraryCoordinatorSmokeTest {
         try require(
             synchronized && coordinator.audioDelay == 0.25 && coordinator.subtitleDelay == -0.5,
             "real synchronization change is applied")
-        let receiver = AirPlayDevice(
-            id: "local", name: "Synthetic", address: "", port: 0, model: "", osVersion: "",
-            protocolVersion: "", pairing: "", requiresPassword: false)
-        coordinator.network.simulateReadyForChecks()
-        coordinator.airPlay.simulateDiscovery([receiver])
         var preparations = 0
         coordinator.captureHLSRequestForChecks = { _, _, _, _ in preparations += 1 }
         let start = try send(play)

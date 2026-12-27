@@ -671,6 +671,8 @@
 "La conversión a FLAC necesita una pista compatible con precisión y canales conocidos y la ruta HLS. Elige otra salida de audio." = "FLAC conversion requires a compatible track with known precision and channels and the HLS route. Choose another audio output.";
 "VOD completo · %@ · vídeo intacto · audio convertido a FLAC sin pérdida." = "Complete VOD · %@ · unchanged video · audio converted to lossless FLAC.";
 "No se puede aplicar esta salida de audio. Elige otro formato o restablece la sincronía." = "This audio output cannot be applied. Choose another format or reset audio timing.";
+"Comprueba la conexión y vuelve a aplicar los cambios." = "Check the connection and apply your changes again.";
+"La pista de audio ya no está disponible. Elige otra en Audio y subtítulos." = "This audio track is no longer available. Choose another in Audio & Subtitles.";
 "El envío de PCM original no está validado en esta ruta de AirCiller. E-AC-3 añade pérdida. Para conservar las muestras, cancela y elige FLAC sin pérdida en las opciones de audio, si está disponible. El vídeo y el archivo original no cambiarán." = "Original PCM delivery has not been validated on this AirCiller route. E-AC-3 adds loss. To preserve the samples, cancel and choose lossless FLAC in the audio options, if available. The video and original file will not change.";
 "Ocultar audio y subtítulos" = "Hide audio and subtitles";
 "Mostrar audio y subtítulos" = "Show audio and subtitles";
