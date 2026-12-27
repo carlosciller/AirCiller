@@ -232,14 +232,23 @@ final class StreamCoordinator {
         return url
     }
 
+    // Edits needing a decision are only a proposal. While the sheet is
+    // open the receiver can keep playing, advance to another item or stop.
+    private var pendingTrackEdit: TrackSettings?
+    var audioForConversion: AudioTrack? {
+        guard let pendingTrackEdit else { return selectedAudio }
+        return audioTracks.first { $0.id == pendingTrackEdit.audioID }
+    }
+
     var showConversionAlert = false {
         didSet {
             if showConversionAlert && !oldValue {
                 remoteConversionDecisionID = UUID()
-                remoteConversionAudio = selectedAudio
+                remoteConversionAudio = audioForConversion
             } else if !showConversionAlert {
                 remoteConversionDecisionID = nil
                 remoteConversionAudio = nil
+                pendingTrackEdit = nil
             }
         }
     }
@@ -717,9 +726,9 @@ final class StreamCoordinator {
     }
 
     var canOfferLosslessAudioConversion: Bool {
-        var settings = trackSettings
+        var settings = pendingTrackEdit ?? trackSettings
         settings.audioOutputMode = .losslessFLAC
-        return settings.hasSupportedAudioOutput(audio: selectedAudio, isHDR: probeInfo?.isHDR)
+        return settings.hasSupportedAudioOutput(audio: audioForConversion, isHDR: probeInfo?.isHDR)
     }
 
     var subtitlePlan: String {
@@ -1463,27 +1472,7 @@ final class StreamCoordinator {
             !audio.canPassThrough
         {
             pendingStartTime = requestedTime
-            conversionReason = L10n.format(
-                "La pista %@ necesita conversión. E-AC-3 tiene pérdida y admite hasta 5.1 canales. El vídeo y el archivo original no cambian.",
-                audio.codec.uppercased())
-            if canOfferLosslessAudioConversion {
-                conversionReason = L10n.text(
-                    "Esta pista necesita conversión para reproducirse. FLAC conserva las muestras y todos los canales; E-AC-3 añade pérdida y admite hasta 5.1 canales. Los objetos Atmos no se conservan. El vídeo y el archivo original no cambiarán."
-                )
-            } else if audio.codec.lowercased().hasPrefix("pcm_") {
-                conversionReason = L10n.text(
-                    "El envío de PCM original no está validado en esta ruta de AirCiller. E-AC-3 añade pérdida. Para conservar las muestras, cancela y elige FLAC sin pérdida en las opciones de audio, si está disponible. El vídeo y el archivo original no cambiarán."
-                )
-            } else if audio.codec.lowercased() == "flac" {
-                conversionReason = L10n.format(
-                    "La distribución de canales FLAC (%@) no se conserva con el empaquetado actual. Elige otra pista o autoriza convertir solo el audio a E-AC-3. No se cambiará el vídeo ni el archivo original.",
-                    audio.channelLayout ?? L10n.text("Desconocido"))
-            }
-            transitionPower.begin()
-            status = "Esperando autorización de audio"
-            detail = "Autoriza la conversión en el Mac para continuar la playlist."
-
-            showConversionAlert = true
+            requestAudioConversion(for: audio)
             return
         }
         if airPlay.needsAuthorizationValidation {
@@ -1563,30 +1552,73 @@ final class StreamCoordinator {
         }
     }
 
+    private func requestAudioConversion(for audio: AudioTrack, edit: TrackSettings? = nil) {
+        pendingTrackEdit = edit
+        conversionReason = L10n.format(
+            "La pista %@ necesita conversión. E-AC-3 tiene pérdida y admite hasta 5.1 canales. El vídeo y el archivo original no cambian.",
+            audio.codec.uppercased())
+        if canOfferLosslessAudioConversion {
+            conversionReason = L10n.text(
+                "Esta pista necesita conversión para reproducirse. FLAC conserva las muestras y todos los canales; E-AC-3 añade pérdida y admite hasta 5.1 canales. Los objetos Atmos no se conservan. El vídeo y el archivo original no cambiarán."
+            )
+        } else if audio.codec.lowercased().hasPrefix("pcm_") {
+            conversionReason = L10n.text(
+                "El envío de PCM original no está validado en esta ruta de AirCiller. E-AC-3 añade pérdida. Para conservar las muestras, cancela y elige FLAC sin pérdida en las opciones de audio, si está disponible. El vídeo y el archivo original no cambiarán."
+            )
+        } else if audio.codec.lowercased() == "flac" {
+            conversionReason = L10n.format(
+                "La distribución de canales FLAC (%@) no se conserva con el empaquetado actual. Elige otra pista o autoriza convertir solo el audio a E-AC-3. No se cambiará el vídeo ni el archivo original.",
+                audio.channelLayout ?? L10n.text("Desconocido"))
+        }
+        if edit == nil {
+            transitionPower.begin()
+            status = "Esperando autorización de audio"
+            detail = "Autoriza la conversión en el Mac para continuar la playlist."
+        }
+        showConversionAlert = true
+    }
+
+    private func acceptAudioChoice(_ apply: (AudioTrack) -> Void) {
+        guard showConversionAlert, let audio = remoteConversionAudio, audio == audioForConversion else { return }
+        let edit = pendingTrackEdit
+        showConversionAlert = false
+        if let edit { trackSettings = edit }
+        apply(audio)
+        if edit != nil {
+            // Use the movie clock at acceptance, not when the panel opened.
+            start(at: moviePosition)
+        } else {
+            continueStart(at: pendingStartTime)
+        }
+    }
+
     func confirmAudioConversion(to mode: AudioOutputMode = .compatible, rememberForPlaylist: Bool = true) {
         guard mode == .compatible || (mode == .losslessFLAC && canOfferLosslessAudioConversion)
         else { return }
-        showConversionAlert = false
-        if rememberForPlaylist, let audio = selectedAudio {
-            playlistAudioConsent.authorize(audio: audio, output: mode)
-        } else {
-            playlistAudioConsent.reset()
+        acceptAudioChoice { audio in
+            if rememberForPlaylist {
+                playlistAudioConsent.authorize(audio: audio, output: mode)
+            } else {
+                playlistAudioConsent.reset()
+            }
+            sessionAudioOutput = mode
         }
-        sessionAudioOutput = mode
-        continueStart(at: pendingStartTime)
     }
 
     func useOriginalAlternative(_ track: AudioTrack) {
-        guard selectedAudio?.originalAlternatives(in: audioTracks).contains(track) == true else { return }
-        showConversionAlert = false
-        playlistAudioConsent.reset()
-        selectedAudioID = track.id
-        audioOutputMode = .original
-        continueStart(at: pendingStartTime)
+        guard audioForConversion?.originalAlternatives(in: audioTracks).contains(track) == true else { return }
+        acceptAudioChoice { _ in
+            playlistAudioConsent.reset()
+            selectedAudioID = track.id
+            audioOutputMode = .original
+        }
     }
 
     func cancelAudioConversion() {
+        guard showConversionAlert else { return }
+        let editing = pendingTrackEdit != nil
         showConversionAlert = false
+        guard !editing else { return }
         playlistAudioConsent.reset()
         transitionPower.end()
         status = "Conversión cancelada"
@@ -1595,7 +1627,7 @@ final class StreamCoordinator {
 
     func resolveRemoteConversion(decisionID: UUID, approve: Bool, equivalentEpisodes: Bool) -> Bool {
         guard showConversionAlert, remoteConversionDecisionID == decisionID,
-            let expectedAudio = remoteConversionAudio, expectedAudio == selectedAudio
+            let expectedAudio = remoteConversionAudio, expectedAudio == audioForConversion
         else { return false }
         if approve {
             confirmAudioConversion(to: .compatible, rememberForPlaylist: equivalentEpisodes)
@@ -1605,10 +1637,21 @@ final class StreamCoordinator {
         return true
     }
 
-    func applyTrackSettings() {
-        if let subtitle = selectedSubtitle, let reason = subtitle.unsupportedReason {
+    func applyTrackSettings(_ proposed: TrackSettings? = nil) {
+        let settings = proposed ?? trackSettings
+        if let reason = subtitleTracks.first(where: { $0.id == settings.subtitleID })?.unsupportedReason {
             presentError(title: "Subtítulo no disponible todavía", detail: reason)
             return
+        }
+        if let proposed {
+            guard commandAvailability.canEditTracks, proposed != trackSettings else { return }
+            if isStreaming, proposed.audioOutputMode == .original,
+                let audio = audioTracks.first(where: { $0.id == proposed.audioID }), !audio.canPassThrough
+            {
+                requestAudioConversion(for: audio, edit: proposed)
+                return
+            }
+            trackSettings = proposed
         }
         if isStreaming || isPreparing {
             let target = moviePosition
@@ -3028,6 +3071,7 @@ final class StreamCoordinator {
     }
 
     private func cleanupRuntime() {
+        if pendingTrackEdit != nil { showConversionAlert = false }
         awaitingSeekPosition = false
         recoveryMoviePosition = nil
         preparedPlaybackInformation = nil

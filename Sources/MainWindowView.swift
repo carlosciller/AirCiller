@@ -94,7 +94,7 @@ struct ContentView: View {
         .navigationSplitViewStyle(.balanced)
         .sheet(isPresented: $coordinator.showConversionAlert) {
             let request = coordinator.remoteConversionDecisionID
-            let selected = coordinator.selectedAudio
+            let selected = coordinator.audioForConversion
             AudioPlaybackOptions(
                 reason: coordinator.conversionReason,
                 alternatives: selected?.originalAlternatives(in: coordinator.audioTracks) ?? [],
@@ -105,10 +105,10 @@ struct ContentView: View {
                 case .cancel:
                     coordinator.cancelAudioConversion()
                 case .use(let track):
-                    guard selected == coordinator.selectedAudio else { return }
+                    guard selected == coordinator.audioForConversion else { return }
                     coordinator.useOriginalAlternative(track)
                 case .convert(let mode):
-                    guard selected == coordinator.selectedAudio else { return }
+                    guard selected == coordinator.audioForConversion else { return }
                     coordinator.confirmAudioConversion(to: mode)
                 }
             }

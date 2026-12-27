@@ -115,6 +115,7 @@ enum SeasonContinuationCoordinatorCheck {
             dolbyVisionCompatibilityID: nil, audioTracks: [audio], subtitleTracks: [subtitle], chapters: [])
         try checkPreparedRow(first, info: info)
         checkConversionScope(first, info: info)
+        checkLiveTrackDecision(first, info: info)
         for direct in [true, false] {
             HistoryStore.saveQueue([first, next])
             if let id = first.seasonID {
@@ -220,6 +221,65 @@ enum SeasonContinuationCoordinatorCheck {
         try Data().write(to: item.url, options: .atomic)
         model.playQueueItem(item)
         precondition(model.isAnalyzing && model.selectedSubtitleID == nil)
+    }
+
+    @MainActor private static func checkLiveTrackDecision(_ item: QueueMediaItem, info: MediaProbe) {
+        let dts = AudioTrack(
+            streamIndex: 3, codec: "dts", profile: "DTS-HD MA", channels: 6, channelLayout: "5.1",
+            language: "eng", title: nil, isDefault: false)
+        let receiver = AirPlayDevice(
+            id: "local", name: "Synthetic", address: "", port: 0, model: "", osVersion: "",
+            protocolVersion: "", pairing: "", requiresPassword: false)
+        enum Exit: CaseIterable { case cancel, stopped, ended, interrupted, accept, alternate }
+        HistoryStore.saveQueue([item])
+        for exit in Exit.allCases {
+            let model = StreamCoordinator(libraryRecovery: nil)
+            defer { model.stop() }
+            model.setSyntheticMediaForChecks(info, url: item.url)
+            model.audioTracks.append(dts)
+            model.selectedAudioID = info.audioTracks[0].id
+            model.selectedSubtitleID = info.subtitleTracks[0].id
+            model.duration = info.duration
+            model.currentTime = 31
+            model.network.simulateReadyForChecks()
+            model.airPlay.simulateDiscovery([receiver])
+            model.beginSyntheticPlaybackSessionForChecks()
+            let active = model.timelineSessionID
+            let original = model.trackSettings
+            var request: (audio: AudioTrack?, output: AudioOutputMode)?
+            model.captureHLSRequestForChecks = { time, audio, subtitle, output in
+                precondition(request == nil && time == 47 && subtitle == nil)
+                request = (audio, output)
+            }
+            var edit = TrackSettings(audioID: dts.id, subtitleID: nil, audioDelay: 0.3, subtitleDelay: -1)
+            model.applyTrackSettings(edit)
+            guard let decision = model.remoteConversionDecisionID else { preconditionFailure("Missing audio prompt") }
+            precondition(model.audioForConversion == dts && model.trackSettings == original)
+            precondition(model.timelineSessionID == active && request == nil)
+            model.airPlay.onPlaybackUpdate?(47, info.duration, true)
+            switch exit {
+            case .cancel: model.cancelAudioConversion()
+            case .stopped: model.airPlay.onPlaybackStopped?()
+            case .ended: model.airPlay.onPlaybackEnded?()
+            case .interrupted: model.airPlay.onPlaybackError?("Synthetic")
+            case .accept:
+                model.confirmAudioConversion(rememberForPlaylist: false)
+                edit.audioOutputMode = .compatible
+            case .alternate:
+                model.useOriginalAlternative(info.audioTracks[0])
+                edit.audioID = info.audioTracks[0].id
+            }
+            precondition(!model.showConversionAlert && model.remoteConversionDecisionID == nil)
+            precondition(!model.resolveRemoteConversion(decisionID: decision, approve: true, equivalentEpisodes: true))
+            if exit == .accept || exit == .alternate {
+                precondition(request?.audio?.id == edit.audioID && request?.output == edit.audioOutputMode)
+                precondition(model.trackSettings == edit)
+            } else {
+                precondition(request == nil && model.trackSettings == original)
+                precondition(
+                    exit == .cancel ? model.timelineSessionID == active : !model.playbackPowerIsActiveForChecks)
+            }
+        }
     }
 
     @MainActor private static func checkConversionScope(_ item: QueueMediaItem, info: MediaProbe) {

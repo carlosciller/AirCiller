@@ -170,14 +170,14 @@ final class RemotePlaybackControl {
             }
             settings.subtitleID = subtitle?.id
             guard settings != coordinator.trackSettings else { return false }
-            coordinator.trackSettings = settings
-            coordinator.applyTrackSettings()
+            coordinator.applyTrackSettings(settings)
         case .synchronize(let audio, let subtitles):
             guard coordinator.commandAvailability.canEditTracks else { throw Failure.unavailable }
             guard audio != coordinator.audioDelay || subtitles != coordinator.subtitleDelay else { return false }
-            coordinator.audioDelay = audio
-            coordinator.subtitleDelay = subtitles
-            coordinator.applyTrackSettings()
+            var settings = coordinator.trackSettings
+            settings.audioDelay = audio
+            settings.subtitleDelay = subtitles
+            coordinator.applyTrackSettings(settings)
         case .play(let itemID, let fromBeginning):
             guard let item = library.resolve(itemID, queue: coordinator.queueItems),
                 FileManager.default.fileExists(atPath: item.path)
