@@ -75,7 +75,15 @@ select another track. For a download removed from the cache, download it
 again. You can also choose Off. AirCiller won’t silently switch to a
 different language or remove the subtitles to get past a missing file.
 
-VobSub needs both files with the same base name in the same folder; choose either half to add all populated tracks. The supported index is VobSub v7 with a valid canvas and palette, up to 4 MiB for the index and 256 MiB for its bitmap companion. A text-format `.sub` file is not a VobSub bitmap. See the [external VobSub validation](Docs/EXTERNAL_VOBSUB.md).
+VobSub needs a matching `.idx` and `.sub` in the same folder. Pick either
+file to add all populated tracks. If you replace the index, add it again.
+If the selected track has changed, choose another track or turn subtitles
+off before adding the new pair.
+
+The supported index is VobSub v7 with a valid canvas and palette, up to
+4 MiB for the index and 256 MiB for its bitmap companion. A text-format
+`.sub` file is not a VobSub bitmap. See the
+[external VobSub validation](Docs/EXTERNAL_VOBSUB.md).
 
 ## HDR10 with subtitles
 

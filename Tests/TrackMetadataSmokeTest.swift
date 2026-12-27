@@ -141,12 +141,17 @@ struct TrackMetadataSmokeTest {
         let untagged = SubtitleTrack(
             streamIndex: 6, codec: "ass", language: nil, title: "Captions",
             isDefault: false, isForced: true, isHearingImpaired: true, externalPath: nil)
+        let sidecar = SubtitleTrack(
+            streamIndex: nil, codec: "subrip", language: "spa", title: "SDH",
+            isDefault: false, isForced: false, isHearingImpaired: true, externalPath: "/sample/Film.spa.SDH.srt")
         guard englishSDH.displayName == "English SDH", englishSDH.inspectorDetail == nil,
+            sidecar.inspectorDetail == LanguageNames.name(for: "spa") + " · SDH",
+            sidecar.displayName.contains(L10n.text("externos")) && sidecar.displayName.contains("Film.spa.SDH"),
             external.inspectorDetail == L10n.text("externos"),
             external.interpretedName == L10n.text("Subtítulos") + " " + L10n.text("externos"),
             untagged.inspectorDetail == L10n.text("forzados") + " SDH",
             untagged.interpretedName == L10n.text("Subtítulos") + " " + L10n.text("forzados") + " SDH",
-            longPGS.inspectorDetail == "English SDH", longPGS.displayName.contains("Music and dialogue"),
+            longPGS.inspectorDetail == "English · SDH", longPGS.displayName.contains("Music and dialogue"),
             longPGS.selectionNotice != nil, longPGS.stylingNotice != nil, englishSDH.selectionNotice == nil
         else {
             throw NSError(domain: "TrackMetadataSmokeTest.SubtitleName", code: 2)

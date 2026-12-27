@@ -207,28 +207,40 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
     // and title (which can supply missing tags for local files).
     var downloadName: String? = nil
     var bitmapCompanionPath: String? = nil
+    var dvdStreamID: Int? = nil
+    var bitmapIndexDate: Date? = nil
 
-    // Only on explicit Play/Apply, never while rendering a track menu. The
+    // Only on Add/Play/Apply, never while rendering a track menu. The
     // extractor still validates content; this protects an existing stream
     // from being torn down for a missing or empty external input.
     func externalFileIssue() -> String? {
         guard let externalPath else { return nil }
-        func available(_ path: String) -> Bool {
+        func properties(_ path: String) -> URLResourceValues? {
             let url = URL(filePath: path, directoryHint: .notDirectory).resolvingSymlinksInPath()
-            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isReadableKey, .fileSizeKey])
-            else { return false }
-            return values.isRegularFile == true && values.isReadable == true && (values.fileSize ?? 0) > 0
+            guard
+                let values = try? url.resourceValues(forKeys: [
+                    .isRegularFileKey, .isReadableKey, .fileSizeKey, .contentModificationDateKey,
+                ]), values.isRegularFile == true, values.isReadable == true
+            else { return nil }
+            return values
         }
 
+        let source = properties(externalPath)
         if let bitmapCompanionPath {
-            guard available(externalPath), available(bitmapCompanionPath) else {
+            guard (source?.fileSize ?? 0) > 0, (properties(bitmapCompanionPath)?.fileSize ?? 0) > 0 else {
                 return L10n.text(
                     "Comprueba que los archivos .idx y .sub sigan juntos o elige otra pista en Audio y subtítulos."
                 )
             }
+            if let bitmapIndexDate, source?.contentModificationDate != bitmapIndexDate {
+                return L10n.text("El índice VobSub ha cambiado. Vuelve a añadirlo o elige otra pista.")
+            }
             return nil
         }
-        guard !available(externalPath) else { return nil }
+        if (source?.fileSize ?? 0) > 0 { return nil }
+        if source?.fileSize == 0, downloadName == nil {
+            return L10n.text("El archivo de subtítulos está vacío. Elige otro archivo.")
+        }
         return downloadName == nil
             ? L10n.text("Comprueba el archivo de subtítulos o elige otra opción en Audio y subtítulos.")
             : L10n.text("Vuelve a descargar los subtítulos o elige otra opción en Audio y subtítulos.")
@@ -236,7 +248,11 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
 
     var id: String {
         if let externalPath {
-            if codec.lowercased() == "dvd_subtitle" { return "external-\(externalPath)-\(streamIndex ?? -1)" }
+            if codec.lowercased() == "dvd_subtitle" {
+                // A revised IDX can reuse the same demuxer position for a
+                // different language or DVD substream.
+                return "vobsub-\(streamIndex ?? -1)-\(dvdStreamID ?? -1)-\(language ?? "und")-\(externalPath)"
+            }
             return "external-\(externalPath)"
         }
         return "subtitle-\(streamIndex ?? -1)"
@@ -260,8 +276,13 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
 
     var inspectorDetail: String? {
         let name = TrackNames.cleaned(language).map(LanguageNames.name(for:))
-        let detail = ([name].compactMap { $0 } + qualifiers).joined(separator: " ")
-        return detail.isEmpty || detail == originalName ? nil : detail
+        // Origin and filename are in the menu. Keep the two facts that
+        // change what you read together in the narrow inspector.
+        let roles = qualifiers(includeOrigin: false)
+        let facts = [name, roles.isEmpty ? nil : roles.joined(separator: " ")].compactMap { $0 }
+        if facts.isEmpty { return externalPath == nil ? nil : L10n.text("externos") }
+        guard facts.joined(separator: " ") != originalName else { return nil }
+        return facts.joined(separator: " · ")
     }
 
     var selectionNotice: String? {
@@ -314,12 +335,12 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
 
     var interpretedName: String {
         let base = TrackNames.cleaned(language).map(LanguageNames.name(for:)) ?? L10n.text("Subtítulos")
-        return ([base] + qualifiers).joined(separator: " ")
+        return ([base] + qualifiers(includeOrigin: true)).joined(separator: " ")
     }
 
-    private var qualifiers: [String] {
+    private func qualifiers(includeOrigin: Bool) -> [String] {
         var qualifiers: [String] = []
-        if externalPath != nil {
+        if includeOrigin, externalPath != nil {
             qualifiers.append(L10n.text("externos"))
         }
         let roles = describedRoles

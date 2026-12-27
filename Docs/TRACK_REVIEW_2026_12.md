@@ -58,6 +58,19 @@ All eight kept the prior state after the change and accepted a retry
 once the file was restored. The remote command still fails explicitly.
 See [subtitle checks](../Tests/SubtitlePreferenceCoordinatorCheck.swift).
 
+Adding subtitles is an edit too. In 14 local import cases, 12 exposed
+a session-level error, an unreadable entry or the wrong VobSub label.
+All 14 now keep the original playback state and return the expected
+selection or rejection. Hidden inspector views in both languages also
+showed a failed add followed by a valid file without applying it.
+The test supplied the file URLs; it did not drive Finder.
+
+Choosing either half of a VobSub pair refreshes its populated tracks.
+A changed index can't silently reassign an active choice. Even when the
+demuxer position stays the same, a different DVD ID or language fails
+the [pre-OCR check](../Tests/BitmapTimelineSmokeTest.swift). The early
+index check uses modification time, not a content hash.
+
 ## Reading track metadata
 
 An exact subtitle match is not proof of quality. Local download fixtures

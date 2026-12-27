@@ -1191,7 +1191,7 @@ final class StreamCoordinator {
         HistoryStore.saveQueue(queueItems)
     }
 
-    func chooseExternalSubtitle() -> SubtitleTrack? {
+    func chooseExternalSubtitle(onIssue: (String) -> Void) -> SubtitleTrack? {
         guard let movie = selectedURL else { return nil }
         let panel = NSOpenPanel()
         panel.title = L10n.text("Añadir subtítulos")
@@ -1203,7 +1203,7 @@ final class StreamCoordinator {
             UTType(filenameExtension: extensionName)
         }
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        return registerExternalSubtitle(url, for: movie)
+        return registerExternalSubtitle(url, for: movie, onIssue: onIssue)
     }
 
     func registerDownloadedSubtitle(_ url: URL, result: OpenSubtitlesSearchResult, for movie: URL) -> SubtitleTrack? {
@@ -1218,19 +1218,43 @@ final class StreamCoordinator {
         return track
     }
 
-    func registerExternalSubtitle(_ url: URL, for movie: URL? = nil) -> SubtitleTrack? {
+    func registerExternalSubtitle(
+        _ url: URL, for movie: URL? = nil, onIssue: (String) -> Void = { _ in }
+    ) -> SubtitleTrack? {
         guard let selectedURL, movie == nil || movie == selectedURL else { return nil }
+        guard url.isFileURL else {
+            onIssue(L10n.text("No se pudieron añadir los subtítulos"))
+            return nil
+        }
         do {
             let tracks = try MediaProbeService.externalTracks(
                 url: url, movieStem: selectedURL.deletingPathExtension().lastPathComponent)
-            for track in tracks where !subtitleTracks.contains(where: { $0.id == track.id }) {
-                subtitleTracks.append(track)
+            guard let choice = tracks.first(where: \.isDefault) ?? tracks.first else { return nil }
+            if let issue = choice.externalFileIssue() {
+                onIssue(issue)
+                return nil
             }
-            return tracks.first(where: \.isDefault) ?? tracks.first
+            if choice.bitmapCompanionPath != nil {
+                // Both halves refer to the same set of tracks. Refresh that
+                // set in place, never replace an applied selection by index.
+                let path = choice.externalPath
+                if let active = selectedSubtitle, active.externalPath == path,
+                    !tracks.contains(where: { $0.id == active.id })
+                {
+                    onIssue(L10n.text("El índice VobSub ha cambiado. Elige otra pista antes de volver a añadirlo."))
+                    return nil
+                }
+                let index = subtitleTracks.firstIndex(where: { $0.externalPath == path }) ?? subtitleTracks.endIndex
+                subtitleTracks.removeAll { $0.externalPath == path }
+                subtitleTracks.insert(contentsOf: tracks, at: index)
+            } else if let existing = subtitleTracks.first(where: { $0.id == choice.id }) {
+                return existing
+            } else {
+                subtitleTracks.append(choice)
+            }
+            return choice
         } catch {
-            hasError = true
-            status = "No se pudieron añadir los subtítulos"
-            detail = error.localizedDescription
+            onIssue(error.localizedDescription)
             return nil
         }
     }

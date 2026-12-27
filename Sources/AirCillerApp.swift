@@ -906,7 +906,7 @@ struct TrackSettingsView: View {
             }
             DisclosureGroup("Opciones de subtítulos", isExpanded: $showingSubtitleOptions) {
                 Button {
-                    if let track = coordinator.chooseExternalSubtitle() {
+                    if let track = coordinator.chooseExternalSubtitle(onIssue: { draftSubtitleIssue = $0 }) {
                         draftSubtitleIssue = nil
                         draft.subtitleID = track.id
                     }
@@ -955,7 +955,7 @@ struct TrackSettingsView: View {
                 Text("No se puede aplicar esta salida de audio. Elige otro formato o restablece la sincronía.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            } else if let draftSubtitleIssue, draft != original {
+            } else if let draftSubtitleIssue {
                 Label(draftSubtitleIssue, systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .fixedSize(horizontal: false, vertical: true)

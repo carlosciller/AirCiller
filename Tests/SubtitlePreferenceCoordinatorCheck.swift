@@ -47,9 +47,13 @@ enum SubtitlePreferenceCoordinatorCheck {
         try require(
             coordinator.automaticSubtitleTrack(in: [track]) == track,
             "saved preference returns after session scope ends")
-        let movie = URL(filePath: "/synthetic/The.English.Patient.mkv", directoryHint: .notDirectory)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let movie = root.appendingPathComponent("The.English.Patient.mkv")
         let previousMovie = URL(filePath: "/synthetic/Previous.mkv", directoryHint: .notDirectory)
         let sidecar = movie.deletingPathExtension().appendingPathExtension("vtt")
+        try Data("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n".utf8).write(to: sidecar)
         let info = MediaProbe(
             duration: 90, fileSize: nil, bitRate: nil, videoStreamIndex: 0,
             videoCodec: "h264", videoProfile: nil, videoLevel: nil, hevcCodecIdentifier: nil,
@@ -116,7 +120,67 @@ enum SubtitlePreferenceCoordinatorCheck {
                 "a download is offered only once and stays pending until Apply")
         }
         try checkUnavailableExternalTrack(results.first { $0.fileID == 1 }!, media: info)
+        try checkManualImport(in: root, media: info)
         print("Subtitle preferences: selection, persistence, external files, downloads and remote scope: OK")
+    }
+
+    @MainActor private static func checkManualImport(in directory: URL, media: MediaProbe) throws {
+        let model = StreamCoordinator(libraryRecovery: nil)
+        defer { model.stop() }
+        let movie = directory.appendingPathComponent("DVD.mkv")
+        try Data().write(to: movie)
+        model.setSyntheticMediaForChecks(media, url: movie)
+        model.selectedSubtitleID = media.subtitleTracks[0].id
+        model.beginSyntheticPlaybackSessionForChecks()
+        let control = RemotePlaybackControl(coordinator: model, installationKey: Data(repeating: 1, count: 32))
+        let phase = control.snapshot().phase
+        let live = model.trackSettings
+        let session = model.timelineSessionID
+        let status = model.status
+        let idx = directory.appendingPathComponent("Alt.idx")
+        let sub = directory.appendingPathComponent("Alt.sub")
+        let text = directory.appendingPathComponent("Empty.srt")
+        try Data().write(to: text)
+        let header =
+            "# VobSub index file, v7\nsize: 720x576\npalette: "
+            + Array(repeating: "ffffff", count: 16).joined(separator: ", ") + "\n"
+        let entry = "\ntimestamp: 00:00:01:000, filepos: 0\n"
+        try (header + "id: en, index: 7" + entry).write(to: idx, atomically: true, encoding: .utf8)
+        var issue: String?
+        for url in [text, idx] {
+            issue = nil
+            precondition(model.registerExternalSubtitle(url, for: movie, onIssue: { issue = $0 }) == nil)
+            precondition(issue != nil && model.subtitleTracks == media.subtitleTracks)
+            precondition(!model.hasError && model.status == status && control.snapshot().phase == phase)
+            precondition(model.trackSettings == live && model.timelineSessionID == session)
+        }
+        try Data([0, 0, 1, 0xBA, 0, 0, 0, 0]).write(to: sub)
+        guard let old = model.registerExternalSubtitle(sub, for: movie) else { preconditionFailure("valid pair") }
+        precondition(model.registerExternalSubtitle(idx, for: movie) == old && old.language == "eng")
+        let oldRemoteID = control.tracks().last?.id
+        precondition(model.subtitleTracks == media.subtitleTracks + [old])
+        try (header + "id: es, index: 2" + entry).write(to: idx, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 123)], ofItemAtPath: idx.path)
+        var proposed = live
+        proposed.subtitleID = old.id
+        issue = nil
+        precondition(!model.applyTrackSettings(proposed, onSubtitleIssue: { issue = $0 }) && issue != nil)
+        guard let fresh = model.registerExternalSubtitle(idx) else { preconditionFailure("updated pair") }
+        precondition(fresh.id != old.id && fresh.language == "spa" && control.tracks().last?.id != oldRemoteID)
+        precondition(model.subtitleTracks == media.subtitleTracks + [fresh])
+        guard let oldRemoteID else { preconditionFailure("missing previous remote identifier") }
+        do {
+            _ = try control.dispatch(
+                .selectTracks(audioID: nil, subtitleID: oldRemoteID), sessionID: model.remoteControlSessionID)
+            preconditionFailure("stale track request")
+        } catch RemotePlaybackControl.Failure.missingTrack {}
+        precondition(model.trackSettings == live && model.timelineSessionID == session)
+        model.selectedSubtitleID = fresh.id
+        try (header + "id: es, index: 6" + entry).write(to: idx, atomically: true, encoding: .utf8)
+        issue = nil
+        precondition(model.registerExternalSubtitle(sub, onIssue: { issue = $0 }) == nil && issue != nil)
+        precondition(model.timelineSessionID == session && model.selectedSubtitle == fresh && !model.hasError)
     }
 
     @MainActor private static func checkUnavailableExternalTrack(

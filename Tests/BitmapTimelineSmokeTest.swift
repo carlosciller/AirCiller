@@ -28,7 +28,7 @@ struct BitmapTimelineSmokeTest {
         try await verifyCachedSelection()
         try verifySidecars()
         try await verifyExternalPGS()
-        try verifyExternalVobSub()
+        try await verifyExternalVobSub()
 
         // Optional real-media regression: first cue start/end are independent
         // expectations from the source packet clock, not generated WebVTT.
@@ -219,7 +219,7 @@ struct BitmapTimelineSmokeTest {
         print("External PGS: track metadata, source/duration cache identity, malformed and missing files: OK")
     }
 
-    private static func verifyExternalVobSub() throws {
+    private static func verifyExternalVobSub() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("AirCiller-VobSub-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -259,6 +259,20 @@ struct BitmapTimelineSmokeTest {
             .replacingOccurrences(of: "timestamp: ", with: "timestamp:\t")
         try spaced.write(to: idx, atomically: true, encoding: .utf8)
         guard try ExternalVobSub(url: idx).tracks.map(\.id) == tracks.map(\.id) else { throw Failure.timeline }
+        for updated in [
+            spaced.replacingOccurrences(of: "index: 7", with: "index: 6"),
+            spaced.replacingOccurrences(of: "id:  en", with: "id:  it"),
+        ] {
+            try updated.write(to: idx, atomically: true, encoding: .utf8)
+            guard try ExternalVobSub(url: idx).tracks.first?.id != tracks[0].id else { throw Failure.timeline }
+            do {
+                _ = try await PGSSubtitleConverter.convert(
+                    track: tracks[0], videoURL: movie, videoDuration: 120, cacheDirectory: directory)
+                throw Failure.timeline
+            } catch AirCillerError.unsupportedSubtitle(let reason) {
+                guard reason == "La pista VobSub seleccionada ya no está disponible." else { throw Failure.timeline }
+            }
+        }
         for invalid in [
             "{1}{100}MicroDVD text", header, header + "timestamp: 00:00:00:000, filepos: 0\n",
             (header + entries).replacingOccurrences(of: "index: 7", with: "index: 32"),
