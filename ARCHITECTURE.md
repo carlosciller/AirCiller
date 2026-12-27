@@ -102,6 +102,12 @@ The direct MP4 route can retain its finalized file in the same cache and budget.
 Its identity includes exact mux settings, external subtitle dependencies and
 recognized bitmap text. A hit skips muxing and HDR injection, but still passes
 the usual probe and HTTP/AVPlayer checks. Admission follows those player checks.
+[DirectPlayerPreflight](Sources/DirectPlayerPreflight.swift) validates the
+HTTP asset and checks the local file in parallel. The paused Mac player
+uses the file only if duration and selected subtitle metadata agree.
+A failed HTTP check is fatal even if the file is readable. The receiver
+always uses the HTTP URL. Terminal cleanup detaches the player before
+the session files are released.
 Changing direct subtitles requires a different entry; HLS still reuses its base
 independently of subtitles. Settings Off, size reporting, eviction and Clear
 cover both routes. The historical `PreparedHLS` directory and preference key

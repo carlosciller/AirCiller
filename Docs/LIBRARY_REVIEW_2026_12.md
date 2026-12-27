@@ -190,10 +190,10 @@ and text subtitles. This is not a measure of disk reads, Wi-Fi traffic,
 system energy or time to first picture. Both methods selected full
 Spanish subtitles and paused at the expected position.
 
-The prototype stays outside the app. Before considering a change, check
-the CPU result at a representative movie bitrate and verify Stop during
-both loads, prepared-file lifetime, track selection and error handling.
-Keep the HTTP checks. There is no demonstrated startup gain.
+This prototype was not part of the reviewed build. The
+[follow-up](DIRECT_PLAYER_READS_2026_12.md) covers the higher-bitrate
+measurement, lifetime checks and the subsequent implementation. There
+is no demonstrated startup gain.
 
 ## What remains unverified
 
