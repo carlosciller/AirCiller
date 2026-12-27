@@ -1624,8 +1624,20 @@ final class StreamCoordinator {
         }
     }
 
+    var unchangedOriginalID: String? {
+        guard var edit = pendingTrackEdit, let selectedAudio, selectedAudio.canPassThrough else { return nil }
+        // Keep the action if this same soundtrack would also change a
+        // subtitle, a delay or an explicitly converted output.
+        edit.audioID = selectedAudio.id
+        return edit == trackSettings ? selectedAudio.id : nil
+    }
+
     func useOriginalAlternative(_ track: AudioTrack) {
         guard audioForConversion?.originalAlternatives(in: audioTracks).contains(track) == true else { return }
+        if track.id == unchangedOriginalID {
+            cancelAudioConversion()
+            return
+        }
         acceptAudioChoice { _ in
             playlistAudioConsent.reset()
             selectedAudioID = track.id

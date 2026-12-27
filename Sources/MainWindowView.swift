@@ -98,6 +98,7 @@ struct ContentView: View {
             AudioPlaybackOptions(
                 reason: coordinator.conversionReason,
                 alternatives: selected?.originalAlternatives(in: coordinator.audioTracks) ?? [],
+                unchangedOriginalID: coordinator.unchangedOriginalID,
                 offersFLAC: coordinator.canOfferLosslessAudioConversion
             ) { choice in
                 guard request != nil, request == coordinator.remoteConversionDecisionID else { return }
@@ -709,6 +710,7 @@ struct AudioPlaybackOptions: View {
 
     let reason: String
     let alternatives: [AudioTrack]
+    let unchangedOriginalID: String?
     let offersFLAC: Bool
     let choose: (Choice) -> Void
 
@@ -772,9 +774,15 @@ struct AudioPlaybackOptions: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .help(track.displayName)
                     Spacer(minLength: 0)
-                    Button("Usar sin convertir") { choose(.use(track)) }
-                        .fixedSize()
-                        .accessibilityLabel(L10n.format("Usar %@ sin convertir", format + " · " + track.displayName))
+                    if track.id == unchangedOriginalID {
+                        Label("En uso", systemImage: "checkmark")
+                            .foregroundStyle(.secondary).fixedSize()
+                    } else {
+                        Button("Usar sin convertir") { choose(.use(track)) }
+                            .fixedSize()
+                            .accessibilityLabel(
+                                L10n.format("Usar %@ sin convertir", format + " · " + track.displayName))
+                    }
                 }
                 .padding(.vertical, 7)
             }

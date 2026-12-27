@@ -749,6 +749,7 @@
 "Usar %@ sin convertir" = "Use %@ without conversion";
 "Otra pista del mismo idioma" = "Another track in the same language";
 "Usar sin convertir" = "Use Without Converting";
+"En uso" = "In Use";
 "Otras pistas del mismo idioma (%lld)" = "Other tracks in the same language (%lld)";
 "Reintentar búsqueda" = "Search again";
 "Vaciar playlist…" = "Clear Playlist…";

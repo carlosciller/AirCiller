@@ -251,10 +251,20 @@ enum SeasonContinuationCoordinatorCheck {
                 precondition(request == nil && time == 47 && subtitle == nil)
                 request = (audio, output)
             }
+            if exit == .cancel {
+                var same = original
+                same.audioID = dts.id
+                precondition(model.applyTrackSettings(same) && model.unchangedOriginalID == original.audioID)
+                model.useOriginalAlternative(info.audioTracks[0])
+                precondition(
+                    model.timelineSessionID == active && model.trackSettings == original
+                        && request == nil && !model.showConversionAlert)
+            }
             var edit = TrackSettings(audioID: dts.id, subtitleID: nil, audioDelay: 0.3, subtitleDelay: -1)
             model.applyTrackSettings(edit)
             guard let decision = model.remoteConversionDecisionID else { preconditionFailure("Missing audio prompt") }
             precondition(model.audioForConversion == dts && model.trackSettings == original)
+            precondition(model.unchangedOriginalID == nil, "A new subtitle or offset still requires Apply")
             precondition(model.timelineSessionID == active && request == nil)
             model.airPlay.onPlaybackUpdate?(47, info.duration, true)
             switch exit {
