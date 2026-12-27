@@ -781,8 +781,8 @@ struct TrackSettingsView: View {
         .sheet(isPresented: $showingOpenSubtitles) {
             if let videoURL {
                 OpenSubtitlesSearchView(videoURL: videoURL, preferredLanguage: coordinator.preferredSubtitleLanguage) {
-                    url in
-                    if let track = coordinator.registerExternalSubtitle(url, for: videoURL) {
+                    url, result in
+                    if let track = coordinator.registerDownloadedSubtitle(url, result: result, for: videoURL) {
                         draft.subtitleID = track.id
                     }
                 }

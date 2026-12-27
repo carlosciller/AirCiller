@@ -69,6 +69,52 @@ enum SubtitlePreferenceCoordinatorCheck {
                 && coordinator.automaticSubtitleTrack(in: [added]) == nil
                 && coordinator.selectedSubtitleID == track.id,
             "an untagged manual sidecar is available without inferring the language from the film or applying it")
-        print("Subtitle preferences: production selection, persistence, active/manual selection and remote scope: OK")
+        let response = Data(
+            """
+            {"data":[
+              {"id":"21","attributes":{"language":"es","hearing_impaired":true,
+                "files":[{"file_id":1,"file_name":"Dialogues.srt"}]}},
+              {"id":"22","attributes":{"language":"en","foreign_parts_only":false,
+                "files":[{"file_id":2,"file_name":"Forced.Perspective.vtt"}]}},
+              {"id":"23","attributes":{"language":"pt-br","foreign_parts_only":true,
+                "files":[{"file_id":3,"file_name":"Songs.ass"}]}},
+              {"id":"24","attributes":{"language":"und",
+                "files":[{"file_id":4,"file_name":"SDH.English.Story.srt"}]}}
+            ]}
+            """.utf8)
+        let results = try OpenSubtitlesService.decodeSearchResults(from: response, exactFileMatch: true)
+        let cases: [(Int, String, String, String?, Bool, Bool)] = [
+            (1, "Dialogues", "subrip", "spa", false, true),
+            (2, "Forced.Perspective", "webvtt", "eng", false, false),
+            (3, "Songs", "ass", "por", true, false),
+            (4, "SDH.English.Story", "subrip", nil, false, false),
+        ]
+        for (id, name, codec, language, forced, sdh) in cases {
+            guard let result = results.first(where: { $0.fileID == id }) else {
+                throw NSError(domain: "SubtitlePreferences.MissingSearchResult", code: id)
+            }
+            let file = OpenSubtitlesService.cachedFileName(
+                responseName: "Different.\(result.format)", fallbackName: result.fileName, fileID: id,
+                language: result.language, requestedFormat: result.format.lowercased())
+            let url = movie.deletingLastPathComponent().appendingPathComponent(file)
+            let count = coordinator.subtitleTracks.count
+            try require(
+                coordinator.registerDownloadedSubtitle(url, result: result, for: previousMovie) == nil
+                    && coordinator.subtitleTracks.count == count, "discard stale download")
+            guard let item = coordinator.registerDownloadedSubtitle(url, result: result, for: movie) else {
+                throw NSError(domain: "SubtitlePreferences.MissingDownload", code: id)
+            }
+            try require(
+                item.originalName == name && item.language == language && item.codec == codec
+                    && item.externalPath == url.path && item.title == nil && item.isSelectable
+                    && item.isDescribedAsForced == forced && item.isForced == forced
+                    && item.isDescribedAsSDH == sdh && item.isHearingImpaired == sdh,
+                "result \(id) keeps its name, language and roles independently of the cache filename")
+            try require(
+                coordinator.registerDownloadedSubtitle(url, result: result, for: movie) == item
+                    && coordinator.subtitleTracks.count == count + 1 && coordinator.selectedSubtitleID == track.id,
+                "a download is offered only once and stays pending until Apply")
+        }
+        print("Subtitle preferences: selection, persistence, external files, downloads and remote scope: OK")
     }
 }

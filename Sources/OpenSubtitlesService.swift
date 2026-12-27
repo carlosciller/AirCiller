@@ -102,9 +102,22 @@ struct OpenSubtitlesSearchResult: Identifiable, Equatable, Sendable {
 
     var id: String { "\(subtitleID)-\(fileID)" }
 
+    // A provider filename is display text, not a local path or a role tag.
+    var displayFileName: String {
+        let component = (fileName.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent
+        let name = component.components(separatedBy: CharacterSet.controlCharacters.union(.newlines))
+            .joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return name.isEmpty || ["/", ".", ".."].contains(name) ? "OpenSubtitles" : name
+    }
+
     var format: String {
-        let value = URL(fileURLWithPath: fileName).pathExtension.uppercased()
+        let value = (displayFileName as NSString).pathExtension.uppercased()
         return ["SRT", "ASS", "VTT"].contains(value) ? value : "SRT"
+    }
+
+    var trackName: String {
+        let name = displayFileName as NSString
+        return name.pathExtension.uppercased() == format ? name.deletingPathExtension : name as String
     }
 }
 
@@ -350,7 +363,7 @@ actor OpenSubtitlesService {
 
     func download(_ result: OpenSubtitlesSearchResult) async throws -> URL {
         let (credentials, context) = try await savedSession()
-        let requestedFormat = Self.supportedFormat(for: result.fileName)
+        let requestedFormat = result.format.lowercased()
         let request = try Self.downloadRequest(
             baseURL: context.baseURL,
             apiKey: credentials.apiKey,
@@ -625,11 +638,6 @@ actor OpenSubtitlesService {
         return mapping[base] ?? base
     }
 
-    private static func supportedFormat(for fileName: String) -> String {
-        let value = URL(fileURLWithPath: fileName).pathExtension.lowercased()
-        return ["srt", "ass", "vtt"].contains(value) ? value : "srt"
-    }
-
     static func cachedFileName(
         responseName: String,
         fallbackName: String,
@@ -638,7 +646,7 @@ actor OpenSubtitlesService {
         requestedFormat: String
     ) -> String {
         let source = responseName.isEmpty ? fallbackName : responseName
-        var base = URL(fileURLWithPath: source).deletingPathExtension().lastPathComponent
+        var base = ((source as NSString).lastPathComponent as NSString).deletingPathExtension
         let disallowed = CharacterSet(charactersIn: "/:\u{0}").union(.newlines).union(.controlCharacters)
         base = base.components(separatedBy: disallowed).joined(separator: "-")
         let code = apiLanguageCode(language).replacingOccurrences(of: "-", with: "_")

@@ -183,20 +183,22 @@ enum MediaProbeService {
         return try JSONDecoder().decode(ProbeResponse.self, from: outputBuffer.snapshot)
     }
 
+    static func externalCodec(for url: URL) -> String {
+        switch url.pathExtension.lowercased() {
+        case "sup": "hdmv_pgs_subtitle"
+        case "srt": "subrip"
+        case "vtt": "webvtt"
+        case let format: format
+        }
+    }
+
     static func externalTrack(url: URL, movieStem: String? = nil) -> SubtitleTrack {
-        let extensionName = url.pathExtension.lowercased()
-        let codec =
-            switch extensionName {
-            case "sup": "hdmv_pgs_subtitle"
-            case "srt": "subrip"
-            case "vtt": "webvtt"
-            default: extensionName
-            }
+        let codec = externalCodec(for: url)
         let name = url.deletingPathExtension().lastPathComponent
         let label = SubtitleRoles.sidecarLabel(name, movieStem: movieStem)
         let roles = SubtitleRoles(label)
         return SubtitleTrack(
-            streamIndex: extensionName == "sup" ? 0 : nil,
+            streamIndex: codec == "hdmv_pgs_subtitle" ? 0 : nil,
             codec: codec,
             language: inferredLanguage(from: label),
             title: label,

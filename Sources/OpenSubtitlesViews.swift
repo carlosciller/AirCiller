@@ -162,7 +162,7 @@ struct OpenSubtitlesSettingsView: View {
 
 struct OpenSubtitlesSearchView: View {
     let videoURL: URL
-    let onUse: (URL) -> Void
+    let onUse: (URL, OpenSubtitlesSearchResult) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @AirCillerState private var query: String
@@ -176,7 +176,7 @@ struct OpenSubtitlesSearchView: View {
     init(
         videoURL: URL,
         preferredLanguage: String,
-        onUse: @escaping (URL) -> Void
+        onUse: @escaping (URL, OpenSubtitlesSearchResult) -> Void
     ) {
         self.videoURL = videoURL
         self.onUse = onUse
@@ -378,7 +378,7 @@ struct OpenSubtitlesSearchView: View {
                 try Task.checkCancellation()
                 let url = try await OpenSubtitlesService.shared.download(result)
                 guard !Task.isCancelled, result == selectedResult else { return }
-                onUse(url)
+                onUse(url, result)
                 dismiss()
             } catch {
                 guard !Task.isCancelled else { return }
@@ -404,7 +404,7 @@ private struct OpenSubtitlesResultRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Text(result.fileName)
+                Text(verbatim: result.displayFileName)
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
                 Spacer()
@@ -419,7 +419,7 @@ private struct OpenSubtitlesResultRow: View {
                 .lineLimit(1)
         }
         .padding(.vertical, 3)
-        .help(result.fileName)
+        .help(result.displayFileName)
     }
 
     private var details: String {

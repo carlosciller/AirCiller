@@ -1195,6 +1195,18 @@ final class StreamCoordinator {
         return registerExternalSubtitle(url, for: movie)
     }
 
+    func registerDownloadedSubtitle(_ url: URL, result: OpenSubtitlesSearchResult, for movie: URL) -> SubtitleTrack? {
+        guard movie == selectedURL, url.isFileURL, url.pathExtension.uppercased() == result.format else { return nil }
+        let track = SubtitleTrack(
+            streamIndex: nil, codec: MediaProbeService.externalCodec(for: url),
+            language: LanguageNames.canonical(result.language), title: nil,
+            isDefault: false, isForced: result.isForced, isHearingImpaired: result.isHearingImpaired,
+            externalPath: url.path, downloadName: result.trackName)
+        if let existing = subtitleTracks.first(where: { $0.id == track.id }) { return existing }
+        subtitleTracks.append(track)
+        return track
+    }
+
     func registerExternalSubtitle(_ url: URL, for movie: URL? = nil) -> SubtitleTrack? {
         guard let selectedURL, movie == nil || movie == selectedURL else { return nil }
         do {

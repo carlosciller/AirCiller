@@ -137,9 +137,25 @@ struct OpenSubtitlesServiceSmokeTest {
             isAITranslated: false,
             isExactFileMatch: false
         )
-        guard missingSubtitleExtension.format == "SRT" else {
+        guard missingSubtitleExtension.format == "SRT",
+            missingSubtitleExtension.trackName == "Example.1080p.BluRay.x264"
+        else {
             throw NSError(domain: "OpenSubtitlesServiceSmokeTest.UnknownExtension", code: 5)
         }
+
+        let nested = try OpenSubtitlesService.decodeSearchResults(
+            from: Data(
+                #"""
+                {"data":[{"id":"7","attributes":{"files":[
+                    {"file_id":1,"file_name":"dir\\subfolder\\Signs\nOnly.VTT"},
+                    {"file_id":2,"file_name":"../Caption.ass"},
+                    {"file_id":3,"file_name":""}
+                ]}}]}
+                """#.utf8), exactFileMatch: true)
+        precondition(nested.first { $0.fileID == 1 }?.displayFileName == "Signs Only.VTT")
+        precondition(nested.first { $0.fileID == 1 }?.format == "VTT")
+        precondition(nested.first { $0.fileID == 2 }?.trackName == "Caption")
+        precondition(nested.first { $0.fileID == 3 }?.trackName == "OpenSubtitles")
 
         let unusualResponse = Data(
             """

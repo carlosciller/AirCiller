@@ -203,6 +203,9 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
     let isForced: Bool
     let isHearingImpaired: Bool
     let externalPath: String?
+    // Keep the selected download label separate from both the cache key
+    // and title (which can supply missing tags for local files).
+    var downloadName: String? = nil
 
     var id: String {
         if let externalPath {
@@ -271,6 +274,7 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
 
     var originalName: String {
         if let externalPath {
+            if let downloadName { return downloadName }
             if codec.lowercased() == "dvd_subtitle", let title = TrackNames.cleaned(title) { return title }
             return URL(filePath: externalPath, directoryHint: .notDirectory).deletingPathExtension().lastPathComponent
         }
