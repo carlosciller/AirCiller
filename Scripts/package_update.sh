@@ -30,11 +30,14 @@ if [[ ! -f "$release_notes_source" ]]; then
     exit 2
 fi
 
-mkdir -p "$release_dir"
-rm -f "$archive_path"
-ditto -c -k --sequesterRsrc --keepParent "$app_path" "$archive_path"
-cp "$release_notes_source" "$release_notes_path"
-
+python3 -B "$project_dir/Scripts/release_storage.py" --preflight
 codesign --verify --deep --strict "$app_path"
+mkdir -p "$release_dir"
+# Publish only a complete archive. A concurrent packager cannot replace it.
+stage="$(mktemp -d "$release_dir/.packaging.XXXXXXXX")"
+trap 'unlink "$stage/update.zip" 2>/dev/null || true; rmdir "$stage"' EXIT
+ditto -c -k --sequesterRsrc --keepParent "$app_path" "$stage/update.zip"
+ln "$stage/update.zip" "$archive_path"
+cp "$release_notes_source" "$release_notes_path"
 echo "$archive_path"
 echo "$release_notes_path"

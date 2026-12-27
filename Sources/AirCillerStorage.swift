@@ -9,8 +9,8 @@ struct AirCillerStorageSnapshot: Equatable, Sendable {
 enum AirCillerStorage {
     static let subtitleCacheLimitOptionsMB = [128, 256, 512, 1_024, 2_048]
     static let defaultSubtitleCacheLimitMB = 512
-    static let preparedMediaCacheLimitOptionsGiB = [0, 4, 16, 32, 64]
-    static let defaultPreparedMediaCacheLimitGiB = 16
+    static let preparedMediaCacheLimitOptionsGiB = [0, 4, 8, 16, 32, 64]
+    static let defaultPreparedMediaCacheLimitGiB = 8
 
     private static let subtitleCacheLimitKey = "subtitleOCRCacheLimitMB"
     private static let preparedMediaCacheLimitKey = "preparedHLSCacheLimitGiB"

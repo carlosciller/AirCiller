@@ -9,6 +9,7 @@ if [[ ! -x "$node_path" || "$("$node_path" --version)" != "v$expected_node_versi
   exit 2
 fi
 PYTHONDONTWRITEBYTECODE=1 python3 "$project_dir/Tests/TestStorageTest.py"
+python3 -B "$project_dir/Tests/ReleaseStorageTest.py"
 python3 "$project_dir/Scripts/test_storage.py" clean
 python3 "$project_dir/Tests/CIValidationTest.py"
 build_dir="$project_dir/.build"

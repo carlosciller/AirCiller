@@ -106,7 +106,12 @@ Publication and installation require authorization in the conversation. Prepare 
 
 4. Select the applicable cases under [TESTING.md](TESTING.md), not the entire catalogue. Documentation, pure UI and packaging-only changes do not automatically require an Apple TV session. Shared session or server changes affect both paths; long-pause and extended track/cache tests need their own affected boundary. Record failures and required missing observations explicitly. Carry earlier results forward only with the documented source/runtime/configuration/media comparison. Reused evidence is not a new device run.
 5. Verify the required CI result for the reviewed PR and, after authorized merge/tag, the exact merged `main` and tag commits. Each run must complete successfully, but need not rebuild identical inputs: the workflow may explicitly report `reuse` with an originating successful full-check artifact, or `docs` for allowlisted prose. Record the mode, current SHA/run URL and originating evidence URL. Never infer tag acceptance merely from a green PR/main run. Different trees or toolchains, missing/expired evidence or API errors require a full run. Reconcile merge changes and repeat affected local gates. Manual preview runs remain diagnostic, never release evidence. Inspect failures and preserve failed attempts; required pending/failed CI blocks completion. This reuse concerns CI checks only, not signed release artifact identity.
-6. Package the accepted app:
+6. Package the accepted app. One current ZIP can be pending in
+   `.build/releases/`. Finish the previous update or investigate its failure
+   before packaging again. Keep one verified earlier GitHub release ZIP in
+   `.build/releases/rollback/` while updating. Do not copy the installed app
+   into a per-version directory. If no verified rollback is available, stop
+   before replacing the app.
 
    ```sh
    ./Scripts/package_update.sh
@@ -141,6 +146,27 @@ Publication and installation require authorization in the conversation. Prepare 
 9. Upload the ZIP, release notes and appcast to their final HTTPS locations. Set the GitHub Release body from the reviewed versioned notes and verify its content and links against the changelog and packaged update notes. Historical prose corrections must be identified separately; do not replace an already-published signed feed or archive just to edit wording.
 10. Verify the published downloads. Every appcast URL must return the intended file without authentication or redirects to an untrusted host. Compare the downloaded ZIP's SHA-256 with the reviewed local archive; verify the downloaded feed and archive signatures with the pinned Sparkle tools and the public key embedded in the accepted app. Verify the extracted app's code-signature structure and preserved nested signatures. URL availability alone does not establish artifact identity or update acceptance.
 11. With installation authorized, preserve a rollback copy and use an older AirCiller build to run **Check for Updates…**, download, install through Sparkle and relaunch. This may use an isolated older copy or the authorized daily-use copy; two installations are not required. Confirm the running app's path, installed version/build, library and preferences. Preserve the update result or relevant logs. Copying the new bundle into place is not a native updater test. If the isolated-copy option is used, replacing the daily-use copy still requires authorization and rollback.
+
+12. After steps 9 through 11 pass, close out the local release. Substitute
+    the exact installed path you verified. The first command is read-only.
+    The second confirms the download, signatures, relaunch and data checks
+    above have passed. Do not run it during a failed or incomplete upgrade.
+
+    ```sh
+    python3 -B Scripts/release_storage.py --installed /Applications/AirCiller.app
+    python3 -B Scripts/release_storage.py --installed /Applications/AirCiller.app --retire-after-verified-update
+    ```
+
+    Both commands compare the signed installed bundle's version, build and
+    executable to the current ZIP. Each ZIP must match a published GitHub
+    release asset by tag, URL, size and SHA-256. Missing or conflicting
+    evidence blocks retirement. Keep the small `.published.json` receipt,
+    release notes, appcast and test results. Only the matching current and
+    rollback ZIPs are eligible. No scheduled cleanup runs. For recovery,
+    download the recorded earlier ZIP, check its hash and signatures again,
+    and protect current library data before a downgrade. Never upload
+    preferences, a development build, private credentials or a library to
+    GitHub as a substitute for local recovery.
 
 The placeholder values above are documentation markers. They are not valid publication URLs. Report packaged, published and installed as separate outcomes; do not report installation when only the feed, download or update offer has been checked.
 

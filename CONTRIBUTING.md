@@ -12,6 +12,23 @@ AirCiller is a personal project, but focused reviews and small proposals are wel
 - Do not change both the direct MP4 and HLS/fMP4 packagers in one delivery. Shared controls or server changes require assessing and validating their effects on both paths.
 - Do not include movies, commercial subtitles, network addresses, device names, or credentials.
 
+## Local layout
+
+Keep one daily app in `/Applications/AirCiller.app` or the user's
+`~/Applications`. Keep source in a separate local checkout such as
+`~/Developer/AirCiller`. Use a linked Git worktree for concurrent work;
+check uncommitted changes first. If relocating a main checkout, follow
+[Git's worktree repair procedure](https://git-scm.com/docs/git-worktree#_commands)
+and verify every worktree before retiring an old path. Recreate build tools
+with embedded absolute paths instead of moving a virtual environment.
+
+Keep the fixed test identity separate from the daily app. A provisioned
+[private controller](Docs/PRIVATE_REMOTE_CONTROL.md) can be pinned to the
+old path. Verify its target, the Dock, Shortcuts and the updater before
+calling an installation move complete. Do not copy preferences, Keychain
+data, movies or private control files into the checkout. See
+[Apple's file locations](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPFileSystem/Articles/WhereToPutFiles.html).
+
 ## Prepare a checkout
 
 Use an Apple silicon Mac with the Swift 6 Command Line Tools and the Node version
@@ -80,10 +97,10 @@ instead of raising it. No timer, background service or device access is involved
 
 The cleaner does not traverse symlinks or touch unregistered/active runs, current
 tools, release archives, credentials, installed apps, original media or rollback
-directories. Keep one known-good rollback outside the three managed run roots;
-the local `rollback-0.17.1-to-0.17.3` copy is currently retained. Hard interruption
-can leave an active run. Review it explicitly before pruning. Concurrent guarded
-runs are refused.
+directories. Keep a verified recovery ZIP outside these roots during an update.
+[Release closeout](DISTRIBUTION.md#release-procedure) has a separate, explicit
+check before retiring any published ZIP. An interruption can leave an active
+test run; review it before pruning. Concurrent guarded runs are refused.
 
 Run `python3 Scripts/test_storage.py clean` for the same conservative cleanup.
 New experimental scripts must use the guard and register their generated runs

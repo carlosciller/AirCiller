@@ -2,6 +2,18 @@
 
 Changes you can see or use. The [testing record](TESTING.md) keeps engineering and hardware-validation details.
 
+## 0.20.3 (27 December 2026)
+
+- **Settings > Storage** now offers an 8 GB movie cache. New installations
+  start there. If you already chose a limit or turned caching off, AirCiller
+  keeps your setting.
+- **DVD subtitles** can finish sooner on Macs with at least eight active
+  processor cores and 16 GB of memory running macOS 15 or later.
+- If a saved Blu-ray or DVD subtitle track contains fewer captions than
+  expected, AirCiller reads the images again when you select it.
+
+[Local measurements and Apple TV checks](Docs/RELEASE_0.20.3.md)
+
 ## 0.20.2 (27 December 2026)
 
 - **Play from Beginning** in Playlist and Recents keeps the soundtrack,

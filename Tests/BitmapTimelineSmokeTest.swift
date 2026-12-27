@@ -137,6 +137,29 @@ struct BitmapTimelineSmokeTest {
                     throw Failure.cacheDuration
                 }
             }
+            // The one-byte movie cannot be decoded. A damaged entry must fall
+            // through to extraction, never return previously recognized text.
+            for damaged in [
+                vtt.replacingOccurrences(of: "cues=1", with: "cues=2"),
+                vtt.replacingOccurrences(of: "0.9500", with: "nan"),
+                vtt.replacingOccurrences(of: "0.9500", with: "-0.001"),
+                vtt.replacingOccurrences(of: "0.9500", with: "1.01"),
+                vtt.replacingOccurrences(of: "Final caption", with: " "),
+                vtt.replacingOccurrences(of: "00:01:40.000", with: "00:00:01.000"),
+                String(vtt.prefix(while: { $0 != ":" })),
+            ] {
+                try damaged.write(to: cached, atomically: true, encoding: .utf8)
+                do {
+                    _ = try await PGSSubtitleConverter.convert(
+                        track: track, videoURL: movie, videoDuration: 100, cacheDirectory: directory)
+                    throw Failure.invalidCacheHit
+                } catch is AirCillerError {}
+            }
+            let legacy = vtt.replacingOccurrences(of: "Bitmap OCR", with: "PGS OCR")
+            try legacy.write(to: cached, atomically: true, encoding: .utf8)
+            let result = try await PGSSubtitleConverter.convert(
+                track: track, videoURL: movie, videoDuration: 100, cacheDirectory: directory)
+            guard result.usedCache, result.webVTT == legacy else { throw Failure.cacheDuration }
             for invalid in [0, -1, Double.infinity, Double.nan] {
                 do {
                     _ = try await PGSSubtitleConverter.convert(
@@ -337,5 +360,5 @@ struct BitmapTimelineSmokeTest {
         }
     }
 
-    private enum Failure: Error { case timeline, acceptedUnknownOrigin, terminalBitmap, cacheDuration }
+    private enum Failure: Error { case timeline, acceptedUnknownOrigin, terminalBitmap, cacheDuration, invalidCacheHit }
 }
