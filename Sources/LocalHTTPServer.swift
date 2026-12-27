@@ -392,7 +392,7 @@ final class LocalHTTPServer: @unchecked Sendable {
         connection.send(
             content: header,
             contentContext: .defaultMessage,
-            isComplete: false,
+            isComplete: range.isEmpty,
             completion: .contentProcessed { [weak self, weak connection] error in
                 guard let connection else {
                     try? handle.close()
@@ -452,11 +452,12 @@ final class LocalHTTPServer: @unchecked Sendable {
 
         let nextRemaining = remaining - chunk.count
         let isFinalChunk = nextRemaining == 0
-        let shouldClose = isFinalChunk && transfers[identifier]?.keepAlive != true
+        // Finish each message even on a persistent connection. Otherwise a finalMessage
+        // response (e.g. HEAD or 404) can wait indefinitely behind this file.
         connection.send(
             content: chunk,
             contentContext: .defaultMessage,
-            isComplete: shouldClose,
+            isComplete: isFinalChunk,
             completion: .contentProcessed { [weak self, weak connection] error in
                 guard let connection else {
                     try? handle.close()
@@ -716,7 +717,7 @@ final class LocalHTTPServer: @unchecked Sendable {
         connection.send(
             content: response,
             contentContext: keepAlive ? .defaultMessage : .finalMessage,
-            isComplete: !keepAlive,
+            isComplete: true,
             completion: .contentProcessed { [weak self, weak connection, logger] error in
                 guard let connection else { return }
                 if let error {

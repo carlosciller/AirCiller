@@ -12,6 +12,7 @@ struct HTTPServerSmokeTest {
 
         let segment = Data((0..<1_048_576).map { UInt8($0 % 251) })
         try segment.write(to: directory.appendingPathComponent("segment.m4s"))
+        try Data().write(to: directory.appendingPathComponent("empty.m4s"))
         try segment.write(to: directory.appendingPathComponent("segment.ts"))
         let hugeFileURL = directory.appendingPathComponent("large.mp4")
         let hugeFileSize = 5 * 1024 * 1024 * 1024
@@ -262,6 +263,38 @@ struct HTTPServerSmokeTest {
     }
 
     private static func verifyPersistentRanges(baseURL: URL, expected: Data) throws {
+        let path = baseURL.appendingPathComponent("segment.m4s").path
+        let absent = baseURL.appendingPathComponent("missing.m4s").path
+        let empty = baseURL.appendingPathComponent("empty.m4s").path
+        typealias Request = (verbAndPath: String, range: String, status: Int, body: Data)
+        let firstRange: Request = ("GET \(path)", "Range: bytes=0-99\r\n", 206, expected.subdata(in: 0..<100))
+        let secondRange: Request = ("GET \(path)", "Range: bytes=100-199\r\n", 206, expected.subdata(in: 100..<200))
+        let head: Request = ("HEAD \(path)", "", 200, Data())
+        let missing: Request = ("GET \(absent)", "", 404, Data())
+        let zeroBytes: Request = ("GET \(empty)", "", 200, Data())
+        let invalid: Request = ("GET \(path)", "Range: bytes=\(expected.count)-\r\n", 416, Data())
+
+        for pair in [[firstRange, secondRange], [firstRange, head], [head, missing], [zeroBytes, invalid]] {
+            try withConnection(baseURL: baseURL) { descriptor, host in
+                for (index, step) in pair.enumerated() {
+                    let close = index == 1
+                    let policy = close ? "close" : "keep-alive"
+                    let response = try exchange(
+                        descriptor: descriptor,
+                        request:
+                            "\(step.verbAndPath) HTTP/1.1\r\nHost: \(host)\r\n\(step.range)Connection: \(policy)\r\n\r\n",
+                        shutdownWriteAfterSend: close
+                    )
+                    guard response.header.hasPrefix("HTTP/1.1 \(step.status) "),
+                        response.header.lowercased().contains("connection: \(policy)"),
+                        response.body == step.body
+                    else { throw NSError(domain: "HTTPServerSmokeTest.KeepAlive", code: step.status) }
+                }
+            }
+        }
+    }
+
+    private static func withConnection(baseURL: URL, run: (Int32, String) throws -> Void) throws {
         guard let host = baseURL.host,
             let port = baseURL.port
         else {
@@ -285,32 +318,10 @@ struct HTTPServerSmokeTest {
             }
         }
         guard connected == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .ECONNREFUSED) }
-
-        let path = baseURL.appendingPathComponent("segment.m4s").path
-        let first = try exchange(
-            descriptor: descriptor,
-            request:
-                "GET \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nRange: bytes=0-99\r\nConnection: keep-alive\r\n\r\n"
-        )
-        guard first.header.contains("HTTP/1.1 206"),
-            first.header.lowercased().contains("connection: keep-alive"),
-            first.body == expected.subdata(in: 0..<100)
-        else {
-            throw NSError(domain: "HTTPServerSmokeTest.KeepAliveFirst", code: 15)
-        }
-
-        let second = try exchange(
-            descriptor: descriptor,
-            request:
-                "GET \(path) HTTP/1.1\r\nHost: \(host):\(port)\r\nRange: bytes=100-199\r\nConnection: close\r\n\r\n",
-            shutdownWriteAfterSend: true
-        )
-        guard second.header.contains("HTTP/1.1 206"),
-            second.header.lowercased().contains("connection: close"),
-            second.body == expected.subdata(in: 100..<200)
-        else {
-            throw NSError(domain: "HTTPServerSmokeTest.KeepAliveSecond", code: 16)
-        }
+        var timeout = timeval(tv_sec: 4, tv_usec: 0)
+        guard setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0
+        else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try run(descriptor, "\(host):\(port)")
     }
 
     private static func verifyAbandonedLargeRanges(baseURL: URL, fileSize: Int) async throws {
@@ -555,18 +566,7 @@ struct HTTPServerSmokeTest {
         request: String,
         shutdownWriteAfterSend: Bool = false
     ) throws -> (header: String, body: Data) {
-        let requestData = Data(request.utf8)
-        try requestData.withUnsafeBytes { bytes in
-            guard let baseAddress = bytes.baseAddress else { return }
-            var sent = 0
-            while sent < bytes.count {
-                let result = Darwin.send(descriptor, baseAddress.advanced(by: sent), bytes.count - sent, 0)
-                guard result > 0 else {
-                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EPIPE)
-                }
-                sent += result
-            }
-        }
+        try sendAll(Data(request.utf8), through: descriptor)
         if shutdownWriteAfterSend, Darwin.shutdown(descriptor, SHUT_WR) != 0 {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
@@ -597,6 +597,10 @@ struct HTTPServerSmokeTest {
             if headerRange == nil, let found = response.range(of: separator) {
                 headerRange = found
                 let header = String(decoding: response[..<found.lowerBound], as: UTF8.self)
+                if request.hasPrefix("HEAD ") {
+                    expectedLength = 0
+                    continue
+                }
                 expectedLength =
                     header
                     .components(separatedBy: "\r\n")
