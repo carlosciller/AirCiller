@@ -113,8 +113,9 @@ The optional lifecycle LaunchAgent can open and normally close the installed
 AirCiller app independently of its playback connection. Its three tools are
 openApp, closeApp and appStatus. They use a separate bounded relay queue so the
 app and lifecycle agent cannot consume each other's commands. A fixed native
-helper uses NSWorkspace and NSRunningApplication; callers cannot supply a path,
-application identifier or executable. Normal termination uses the app's existing
+helper uses NSWorkspace and NSRunningApplication with the fixed target
+`/Applications/AirCiller.app`. Callers cannot supply a path, application
+identifier or executable. Normal termination uses the app's existing
 progress-saving and playback cleanup. The helper checks the private-control
 preference before acting; disabling private control also disables these tools.
 

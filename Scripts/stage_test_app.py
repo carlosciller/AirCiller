@@ -11,7 +11,7 @@ IDENTIFIER = "local.carlosciller.AirCiller.PlaybackChecks"
 
 
 def installation_root():
-    return Path.home() / "Movies" / "AirCiller Tests"
+    return Path.home() / "Applications"
 
 
 def installed_binary():
@@ -43,7 +43,7 @@ def stage(source, root=None):
     if root.is_symlink():
         raise ValueError("Test installation directory cannot be a symlink")
     root.mkdir(parents=True, exist_ok=True)
-    lock = root / ".staging.lock"
+    lock = root / ".airciller-test-staging.lock"
     if lock.is_symlink():
         raise ValueError("Test installation lock cannot be a symlink")
     with lock.open("a") as stream:

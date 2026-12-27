@@ -26,7 +26,7 @@ Before a live run, rebuild the isolated candidate when its application/check-app
 
 Interactive test builds require a configured certificate; missing configuration
 must not fall back to ad hoc signing. The launchers stage live runs at
-`~/Movies/AirCiller Tests/AirCiller Test.app`, shared across worktrees. Staging
+`~/Applications/AirCiller Test.app`, shared across worktrees. Staging
 requires an Apple-issued signature and an unchanged designated requirement.
 Do not launch disposable app copies from report or updater-fixture directories.
 For a UI candidate, use `python3 Scripts/stage_test_app.py '.build/AirCiller Test.app'`

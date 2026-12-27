@@ -5,8 +5,7 @@ import Foundation
 @main
 struct Lifecycle {
     @MainActor static func main() async {
-        let target = URL(fileURLWithPath: NSHomeDirectory())
-            .appendingPathComponent("Movies/AirCiller.app")
+        let target = URL(fileURLWithPath: "/Applications/AirCiller.app", isDirectory: true)
         func running() -> [NSRunningApplication] {
             NSRunningApplication.runningApplications(withBundleIdentifier: "local.carlosciller.AirCiller")
                 .filter { $0.bundleURL?.standardizedFileURL == target.standardizedFileURL }
@@ -19,6 +18,9 @@ struct Lifecycle {
         case "status": break
         case "open":
             if running().isEmpty {
+                guard target.resolvingSymlinksInPath().standardizedFileURL == target.standardizedFileURL,
+                    Bundle(url: target)?.bundleIdentifier == "local.carlosciller.AirCiller"
+                else { print("launch_failed"); exit(1) }
                 let configuration = NSWorkspace.OpenConfiguration()
                 configuration.activates = false
                 do { _ = try await NSWorkspace.shared.openApplication(at: target, configuration: configuration) }

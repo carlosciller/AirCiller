@@ -10,6 +10,14 @@ import stage_test_app as staging
 
 
 class StagingTests(unittest.TestCase):
+    def test_interactive_copy_uses_the_user_applications_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            with patch.object(staging.Path, "home", return_value=home):
+                self.assertEqual(staging.installed_binary(),
+                                 home / "Applications/AirCiller Test.app/Contents/MacOS/AirCiller")
+                self.assertFalse((home / "Applications").exists())
+
     def test_reuse_replacement_and_identity_rejection(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
