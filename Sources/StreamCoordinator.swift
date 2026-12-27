@@ -2337,29 +2337,13 @@ final class StreamCoordinator {
                 try Task.checkCancellation()
                 guard self.activeSessionID == sessionID else { throw CancellationError() }
 
-                let item = AVPlayerItem(url: playbackURL)
-                item.preferredForwardBufferDuration = 12
-                let isPlayable = try await item.asset.load(.isPlayable)
-                try self.requireCurrentStreamSession(sessionID)
-                guard isPlayable else {
-                    throw AirCillerError.invalidVODPackage("AVPlayer no reconoce el MP4 HDR como reproducible.")
-                }
-                let playerDuration = try await item.asset.load(.duration).seconds
-                try self.requireCurrentStreamSession(sessionID)
-                guard playerDuration.isFinite,
-                    abs(playerDuration - prepared.duration) <= max(2.5, info.duration * 0.002)
-                else {
-                    throw AirCillerError.invalidVODPackage("AVPlayer no recibe la duración completa del MP4.")
-                }
-                if subtitle != nil {
-                    guard let group = try await item.asset.loadMediaSelectionGroup(for: .legible),
-                        let option = group.options.first
-                    else {
-                        throw AirCillerError.invalidVODPackage("AVPlayer no encuentra el subtítulo dentro del MP4.")
-                    }
+                let item = try await DirectPlayerPreflight.item(
+                    file: outputURL, servedAt: playbackURL, duration: prepared.duration,
+                    tolerance: max(2.5, info.duration * 0.002), hasSubtitle: subtitle != nil
+                ) {
                     try self.requireCurrentStreamSession(sessionID)
-                    item.select(option, in: group)
                 }
+                try self.requireCurrentStreamSession(sessionID)
                 // Admit only after the existing HTTP/AVPlayer duration and
                 // subtitle checks. Cache hits are immutable and never reinjected.
                 if !preparation.usedCache, let cache, let cacheKey {
