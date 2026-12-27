@@ -200,7 +200,7 @@ enum MediaProbeService {
         return SubtitleTrack(
             streamIndex: codec == "hdmv_pgs_subtitle" ? 0 : nil,
             codec: codec,
-            language: inferredLanguage(from: label),
+            language: LanguageNames.sidecarLanguage(from: label),
             title: label,
             isDefault: false,
             isForced: roles.forced,
@@ -259,24 +259,6 @@ enum MediaProbeService {
             candidates
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
             .flatMap { (try? externalTracks(url: $0, movieStem: base)) ?? [] }
-    }
-
-    private static func inferredLanguage(from name: String) -> String? {
-        // Carry the same three-letter language as embedded tracks into MP4.
-        // A region in a tag such as fr-CA is not a second language.
-        let tags = name.split { !$0.isLetter && $0 != "-" && $0 != "_" }
-        for tag in tags.reversed() {
-            let parts = tag.split { $0 == "-" || $0 == "_" }
-            for index in parts.indices.reversed() {
-                if index > 0, parts[index].count == 2,
-                    let language = LanguageNames.canonical(String(parts[index - 1]))
-                {
-                    return language
-                }
-                if let language = LanguageNames.canonical(String(parts[index])) { return language }
-            }
-        }
-        return nil
     }
 
     private static func hevcCodecIdentifier(from stream: ProbeStream) -> String? {

@@ -65,6 +65,13 @@ kept the chosen title, language and roles through both packaging plans.
 A superseded search could no longer run its fallback. Searches with
 literal plus signs preserved the query text. No live search was made.
 
+- A filename ending in `Español de España` made the parser choose German
+  (`de`); `en español` chose English. A written language without a code
+  could also select the correct subtitle but leave it untagged. After
+  the fix, all 21 filename checks passed. In six packaging cases (one
+  correct before the change), ffprobe and AVFoundation read the intended
+  language in the MP4, matching the generated HLS master. Files with
+  conflicting labels remain available for manual selection.
 - Negative tags such as `unforced` and `non-SDH` no longer select the
   corresponding role. A movie title containing `Forced` is not a role on
   its companion file. A separate comparison of the ranking implementation

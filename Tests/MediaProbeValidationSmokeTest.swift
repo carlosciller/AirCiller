@@ -119,6 +119,24 @@ struct MediaProbeValidationSmokeTest {
                 track.isDescribedAsForced == forced, track.isDescribedAsSDH == sdh
             else { throw Failure.rejectedValidData }
         }
+        let languages: [(String, String?)] = [
+            ("Español de España", "spa"), ("en español", "spa"), ("Castellano.SDH", "spa"),
+            ("English CC", "eng"), ("Inglés.forzados", "eng"), ("[Spanish]", "spa"),
+            ("fr-CA.forced", "fra"), ("en_GB SDH", "eng"), ("SDH_es", "spa"),
+            ("es.English commentary", "spa"), ("Castellano (from English master)", nil),
+            ("en.es", nil), ("Chino de Hong Kong", "zho"), ("Ruso", "rus"), ("Türkçe", "tur"),
+            ("Polski", "pol"), ("Nederlands", "nld"), ("", nil),
+        ]
+        for (label, expected) in languages {
+            let film = "The English Patient"
+            let name = film + (label.isEmpty ? "" : "." + label) + ".srt"
+            let track = MediaProbeService.externalTrack(url: root.appendingPathComponent(name), movieStem: film)
+            let choices = LanguageNames.playbackPreferenceOptions.map(\.code).filter {
+                SubtitleTrackSelection.preferredTrack(in: [track], language: $0) != nil
+            }
+            guard track.language == expected, choices == (expected.map { [$0] } ?? []), track.isSelectable
+            else { throw Failure.rejectedValidData }
+        }
         print("Subtitle labels: scoped VobSub pairs, explicit and negative sidecar roles: OK")
     }
 

@@ -908,6 +908,48 @@ enum LanguageNames {
         "kor": ["korean", "coreano", "kor"],
     ]
 
+    // Parse only the suffix after the film name. Separate fields like
+    // "es" or "fr-CA" are stronger than prose. In "Español de España"
+    // and "en español", de and en are words, not language codes.
+    static func sidecarLanguage(from label: String) -> String? {
+        let fields = label.split { ".[]()".contains($0) }
+        let tags = Set(
+            fields.compactMap { field -> String? in
+                let parts = field.split { $0 == "-" || $0 == "_" }
+                guard parts.count == 1 || (parts.count == 2 && parts[1].count == 2) else { return nil }
+                return canonical(String(parts[0]))
+            })
+        if !tags.isEmpty { return tags.count == 1 ? tags.first : nil }
+
+        let folded = label.folding(
+            options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX")
+        ).lowercased()
+        let names = Set(folded.split { !$0.isLetter }.compactMap { writtenLanguages[String($0)] })
+        if !names.isEmpty { return names.count == 1 ? names.first : nil }
+
+        // A region in a single tag such as fr-CA is not another language.
+        let words = folded.split { !$0.isLetter && $0 != "-" && $0 != "_" }
+        let loose = Set(
+            words.compactMap { word in
+                word.split { $0 == "-" || $0 == "_" }.lazy.compactMap { canonical(String($0)) }.first
+            })
+        return loose.count == 1 ? loose.first : nil
+    }
+
+    private static let writtenLanguages: [String: String] = {
+        var names = [
+            "dutch": "nld", "neerlandes": "nld", "holandes": "nld", "nederlands": "nld",
+            "polish": "pol", "polaco": "pol", "polski": "pol",
+            "turkish": "tur", "turco": "tur", "turkce": "tur",
+            "russian": "rus", "ruso": "rus", "русский": "rus",
+            "chinese": "zho", "chino": "zho", "中文": "zho",
+        ]
+        for (code, aliases) in aliases {
+            for word in aliases where canonicalCodes[word] == nil { names[word] = code }
+        }
+        return names
+    }()
+
     static func canonical(_ code: String?) -> String? {
         guard let code = TrackNames.cleaned(code) else { return nil }
         let normalized = code.lowercased().replacingOccurrences(of: "_", with: "-")
@@ -940,7 +982,9 @@ enum SubtitleTrackSelection {
     ) -> SubtitleTrack? {
         var best: (track: SubtitleTrack, rank: Int)?
         for track in tracks {
-            guard track.isSelectable,
+            // An untagged sidecar has already been checked as a whole. Don't
+            // select an ambiguous filename for either of its two languages.
+            guard track.isSelectable, track.language != nil || track.externalPath == nil,
                 LanguageNames.matches(preferred: language, language: track.language, title: track.title)
             else { continue }
             let roles = track.describedRoles
