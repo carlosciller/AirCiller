@@ -197,6 +197,10 @@ is no demonstrated startup gain.
 
 ## What remains unverified
 
+**Follow-up, 27 December:** The two receiver cases described below were
+subsequently [checked with digital capture for 0.20.2](RELEASE_0.20.2.md).
+The items below record the scope at the time of this local review.
+
 - An inactive window showed the action labels and layout in English and
   Spanish. It cannot prove the keyboard focus ring, material contrast or a
   physical trackpad gesture.

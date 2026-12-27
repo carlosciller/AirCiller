@@ -143,6 +143,10 @@ identify the cause of an earlier stall on a home network.
 
 ## Receiver checks still needed
 
+**Follow-up, 27 December:** The two receiver cases described below were
+subsequently [checked with digital capture for 0.20.2](RELEASE_0.20.2.md).
+The items below record the scope at the time of this local review.
+
 Use the [two planned playback checks](LIBRARY_REVIEW_2026_12.md#what-remains-unverified).
 In one of these sessions, dismiss a conversion offer while a compatible
 original plays and listen for continuity. On the HLS episode pair, reuse a

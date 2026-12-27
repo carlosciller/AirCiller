@@ -44,6 +44,11 @@ can carry over to equivalent episodes in the same session. Stop ends that
 permission. A track change during playback stays pending while you decide;
 Cancel keeps the current audio, subtitles and timing.
 
+**Play from Beginning** reuses the tracks and timing you applied to the
+same open file. If a track needs conversion, starting over requires
+a new decision. Replacing the source file requires fresh analysis.
+See the [restart and episode checks](Docs/RELEASE_0.20.2.md).
+
 ## If a drive goes offline
 
 For an unavailable movie in Playlist, reconnect the drive and choose

@@ -7,6 +7,10 @@ works today; [release notes](CHANGELOG.md) describe shipped changes.
 
 ## Releases
 
+- **0.20.2:** [Play from Beginning and episode handoff](Docs/RELEASE_0.20.2.md)
+  keep applied tracks with the open movie, preserve confirmed positions
+  across interrupted seeks and scope conversion approval to a session.
+
 - **0.20.1:** [Playlist and Recents](Docs/LIBRARY_SEASONS.md) keep the
   current episode visible in collapsed seasons, preserve interleaved
   entries when reordering and avoid rebuilding the list on progress saves.
@@ -36,22 +40,14 @@ control are already available.
 
 ## Next
 
-The [library review](Docs/LIBRARY_REVIEW_2026_12.md) and [track and
-interruption checks](Docs/TRACK_REVIEW_2026_12.md) record the local
-results. Three checks still need a different environment:
+The [library review](Docs/LIBRARY_REVIEW_2026_12.md) and [track review](Docs/TRACK_REVIEW_2026_12.md)
+cover the local changes. The two [targeted receiver checks](Docs/RELEASE_0.20.2.md)
+passed on the digital capture. Two separate checks still need a different environment:
 
-1. **On the receiver:** check direct MP4 with HDR10 metadata in the file
-   header, manual subtitles and a selected original soundtrack. Start
-   over from the list. Dismiss a conversion offer and check that the
-   original mix continues. On HLS use a short episode pair with a warm
-   cache hit for rapid seeks, Stop, resume and automatic advance with
-   an approved conversion. The
-   [December review](Docs/LIBRARY_REVIEW_2026_12.md#what-remains-unverified)
-   separates these observations from the local results.
-2. **At the keyboard and trackpad:** verify inspector and popover focus
+1. **At the keyboard and trackpad:** verify inspector and popover focus
    with Keyboard Navigation on. Reveal and cancel a row action, then drag
    and scroll. The native outline tests do not establish physical gestures.
-3. **In an isolated account:** launch the older app and return to the
+2. **In an isolated account:** launch the older app and return to the
    newer one without losing library edits or preferences. The [package
    swap and data round trip](Docs/INTERRUPTED_SEEK_AND_LIBRARY_ROLLBACK.md#package-and-library-round-trip)
    passed separately. They do not prove a running downgrade.
