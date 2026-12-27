@@ -52,7 +52,35 @@ enum RecentHistoryCoordinatorCheck {
         for position in [9.0, 73.0, 709.0, 720.0] {
             checkUndoAfterSwitch(to: position)
         }
+        checkReopenedTailAtLimit()
         print("Recents removal during playback, progress, Undo/Redo, Stop and reopen: OK")
+    }
+
+    @MainActor private static func checkReopenedTailAtLimit() {
+        let recent = (0..<HistoryStore.maximumRecentItems).map { index in
+            RecentMediaItem(
+                path: "/synthetic-history/\(index).mkv", title: "\(index)", lastOpened: .distantPast,
+                lastPosition: 12, duration: 7200)
+        }
+        HistoryStore.saveQueue([])
+        HistoryStore.saveRecent(recent)
+        let model = StreamCoordinator(libraryRecovery: nil)
+        let tail = recent[recent.count - 1]
+        model.focusedRecentItemID = tail.id
+        model.loadVideo(tail.url, autoStart: false, startingAt: 1975)
+        model.duration = 7200
+        model.stop()
+        precondition(model.recentItems.map(\.id) == recent.map(\.id))
+        let next = URL(fileURLWithPath: "/synthetic-history/another.mkv")
+        model.loadVideo(next, autoStart: false)
+        model.stop()
+        let expected = [next.path] + recent.dropLast(2).map(\.id) + [tail.id]
+        precondition(model.recentItems.map(\.id) == expected && model.focusedRecentItemID == tail.id)
+        precondition(HistoryStore.loadRecent() == model.recentItems)
+        let reopened = StreamCoordinator(libraryRecovery: nil)
+        reopened.loadVideo(tail.url, autoStart: false)
+        precondition(reopened.currentTime == 1975 && reopened.queueItems.isEmpty)
+        reopened.stop()
     }
 
     @MainActor private static func checkUndoAfterSwitch(to position: Double) {

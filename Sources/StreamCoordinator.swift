@@ -3041,6 +3041,15 @@ final class StreamCoordinator {
             recentItems[index].lastPosition = position
             if duration > 0 { recentItems[index].duration = duration }
         } else {
+            // Browsing order stays stable on reopen. Evict by last use, with
+            // the tail losing ties, before inserting even after a clock change.
+            if recentItems.count >= HistoryStore.maximumRecentItems,
+                let oldest = recentItems.indices.reversed().min(by: {
+                    recentItems[$0].lastOpened < recentItems[$1].lastOpened
+                })
+            {
+                recentItems.remove(at: oldest)
+            }
             recentItems.insert(
                 RecentMediaItem(
                     path: url.path,
@@ -3052,7 +3061,6 @@ final class StreamCoordinator {
                 at: 0
             )
         }
-        recentItems = Array(recentItems.prefix(HistoryStore.maximumRecentItems))
         if let focusedRecentItemID, !recentItems.contains(where: { $0.id == focusedRecentItemID }) {
             self.focusedRecentItemID = nil
         }

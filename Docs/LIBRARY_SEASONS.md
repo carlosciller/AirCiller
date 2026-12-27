@@ -16,6 +16,9 @@ invisible line-break characters to the text.
 An unplayed title shows its length when known. Hover over the title for
 the original filename. Recents only shows a progress bar for a partially
 played item. The active item shows its playback state instead.
+Reopening a title doesn't move its row. When a 31st title arrives, the
+least recently opened title gives way. For equal dates the lower row goes
+first.
 
 Playlist, Recents and **Continue Season** use the same resume point.
 Playlist takes precedence, including an explicit start at zero. Older
