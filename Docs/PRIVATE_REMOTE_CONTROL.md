@@ -53,6 +53,21 @@ Receiver selection is limited to configured devices and does not pair a new one.
 Synchronization uses the same bounds as the app: audio ±5 seconds, subtitles
 ±10 seconds. Language preferences explicitly state session or persistent scope.
 
+The relay accepts at most 65,536 bytes per HTTP request. The Mac measures the
+encoded reply including both identifiers, the session snapshot and JSON
+escaping. A complete result at the limit is valid. For a larger search it
+returns `search_too_broad` with no candidates. Ask for a more specific title
+or episode number and use a new search ID. This is different from finding
+nothing. Never play the first item from a truncated list. Oversized track or
+receiver lists return `result_too_large`.
+
+In a local check, 13 of 24 synthetic replies exceeded the HTTP limit. The
+agent handler rejected those requests and the MCP calls timed out. With the
+client change, 11 complete lists and 13 explicit refusals reached the same
+in-memory relay. All 24 narrower searches identified just one episode. The
+test used the production Swift encoder and Node handlers with synthetic IDs;
+it did not contact the home server or change the deployed plugin.
+
 Conversion approval belongs to a specific pending decision and selected track.
 The caller can approve one item or equivalent later playlist episodes. Compatible
 original audio stays preferred. Stop, including a receiver-reported Stop, ends

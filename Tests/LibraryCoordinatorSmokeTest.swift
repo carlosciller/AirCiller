@@ -1669,6 +1669,47 @@ struct LibraryCoordinatorSmokeTest {
             "One receiver resumes without a second Play")
     }
 
+    @MainActor private static func checkRemoteResultSize(_ snapshot: RemotePlaybackControl.Snapshot) throws {
+        struct Delivery: Decodable {
+            let operationID: UUID
+            let deliveryID: UUID
+            let result: RemoteCommandGateway.Response
+        }
+        let operation = UUID()
+        let delivery = UUID()
+        func body(_ padding: Int, tracks: Bool = false) throws -> Data {
+            let title = "海 / \"🎬\" " + String(repeating: "a", count: padding)
+            let candidate = RemoteLibraryIndex.Item(
+                id: UUID(), title: title, seasonID: nil, seasonTitle: nil, watched: false, position: 0)
+            let other = RemoteLibraryIndex.Item(
+                id: UUID(), title: "Test", seasonID: nil, seasonTitle: nil, watched: false, position: 0)
+            let track = RemotePlaybackControl.Track(
+                id: "track", kind: "audio", language: "eng", title: title, codec: "aac", selected: true)
+            return try PrivateRemoteClient.encodedResult(
+                .init(
+                    operationID: operation, disposition: "result", code: nil, snapshot: snapshot,
+                    items: tracks ? nil : [candidate, other], tracks: tracks ? [track] : nil,
+                    receivers: nil, preferences: nil),
+                deliveryID: delivery)
+        }
+        let decoder = JSONDecoder()
+        let padding = 65_536 - (try body(0)).count
+        let valid = try body(padding)
+        let full = try decoder.decode(Delivery.self, from: valid)
+        try require(
+            valid.count == 65_536 && full.result.items?.count == 2,
+            "Keep both candidates in the largest complete response")
+        for tracks in [false, true] {
+            let reply = try decoder.decode(Delivery.self, from: body(tracks ? 70_000 : padding + 1, tracks: tracks))
+            try require(
+                reply.operationID == operation && reply.deliveryID == delivery && reply.result.operationID == operation
+                    && reply.result.snapshot.sessionID == snapshot.sessionID && reply.result.disposition == "rejected"
+                    && reply.result.code == (tracks ? "result_too_large" : "search_too_broad")
+                    && reply.result.items == nil && reply.result.tracks == nil,
+                "Large replies must remain correlated and cannot masquerade as partial results")
+        }
+    }
+
     @MainActor
     private static func checkUnchangedRemoteSettings() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -1693,6 +1734,7 @@ struct LibraryCoordinatorSmokeTest {
         coordinator.selectedAudioID = audio.id
         let key = Data(repeating: 12, count: 32)
         let control = RemotePlaybackControl(coordinator: coordinator, installationKey: key)
+        try checkRemoteResultSize(control.snapshot())
         let installation = UUID()
         let gateway = try RemoteCommandGateway(coordinator: coordinator, installationID: installation, key: key)
         let cipher = try RemoteCommandCipher(key: key, installationID: installation)

@@ -86,8 +86,10 @@ benefit reasons in the [maintenance review](Docs/MAINTENANCE_2026_11.md).
 Their PRs are not automatically accepted. No playback engine was changed.
 
 The actual 17-item library's in-process remote searches measured 0.029 to 0.045 ms
-after initialization. No new index/cache is justified by that result. Return to
-bounded search if real library growth produces slow queries or large replies.
+after initialization. No new index or cache is justified. The [private
+client](Docs/PRIVATE_REMOTE_CONTROL.md#controls-and-operation-identity) now
+asks for a narrower query when a complete reply exceeds the relay's byte
+limit. Consider paging only if a real, specific query still cannot fit.
 
 Retain the original manual HDR Stop/replay timeout as an unexplained historical
 failure. The independently reproduced helper-overlap defect is corrected, and
@@ -110,7 +112,7 @@ still needs a separate privacy, provider and cache decision.
 | Work | Reason to start | Scope and limits |
 | --- | --- | --- |
 | Dependency maintenance | A security fix, compatibility fix or useful upstream change | Review callers and lock together; keep engines pinned and bundled |
-| Bounded remote search | A real library becomes slow or responses become too large | Limit or paginate private-control results; no background index or media upload |
+| Paged remote search | A specific title still returns too many matches | Preserve all candidates across pages without indexing in the background |
 | Further startup work | A repeatable bottleneck and a specific alternative | Measure before changing code; preserve complete VOD and original media |
 | Audio coverage | A useful unsupported file with a trustworthy reference | Qualify PCM precision/rates/layouts; full-length TrueHD 7.1 and 16-bit coverage remain incomplete |
 | Subtitle coverage | A useful TTML/IMSC1, DVB or XSUB sample | Local, selectable output; specialized in-cue WebVTT timestamps still need seek coverage |

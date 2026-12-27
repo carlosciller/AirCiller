@@ -88,11 +88,35 @@ final class PrivateRemoteClient {
         let deliveryID: UUID
         let payload: Data
     }
+    private static let maximumBodyBytes = 65_536
+
     private struct Result: Encodable {
         let operationID: UUID
         let deliveryID: UUID
         let result: RemoteCommandGateway.Response
     }
+
+    // PrivateRemote/http.mjs bounds the whole JSON request, including both
+    // IDs and escaping. Never turn ambiguous results into a single match.
+    static func encodedResult(_ result: RemoteCommandGateway.Response, deliveryID: UUID) throws -> Data {
+        func encode(_ response: RemoteCommandGateway.Response) throws -> Data {
+            try JSONEncoder().encode(
+                Result(operationID: response.operationID, deliveryID: deliveryID, result: response))
+        }
+        let bytes = try encode(result)
+        guard bytes.count > maximumBodyBytes else { return bytes }
+        guard result.items != nil || result.tracks != nil || result.receivers != nil else {
+            throw URLError(.dataLengthExceedsMaximum)
+        }
+        let rejection = try encode(
+            .init(
+                operationID: result.operationID, disposition: "rejected",
+                code: result.items != nil ? "search_too_broad" : "result_too_large",
+                snapshot: result.snapshot, items: nil, tracks: nil, receivers: nil, preferences: nil))
+        guard rejection.count <= maximumBodyBytes else { throw URLError(.dataLengthExceedsMaximum) }
+        return rejection
+    }
+
     private let configuration: PrivateRemoteConfiguration
     private let gateway: RemoteCommandGateway
     private let session: URLSession
@@ -131,10 +155,7 @@ final class PrivateRemoteClient {
                     if let delivery = try JSONDecoder().decode(Delivery?.self, from: bytes) {
                         let result = try self.gateway.receive(
                             delivery.payload, expectedOperationID: delivery.operationID)
-                        let encoded = try JSONEncoder().encode(
-                            Result(
-                                operationID: delivery.operationID,
-                                deliveryID: delivery.deliveryID, result: result))
+                        let encoded = try Self.encodedResult(result, deliveryID: delivery.deliveryID)
                         _ = try await self.post("agent/result", body: encoded)
                     }
                 } catch {
@@ -166,7 +187,7 @@ final class PrivateRemoteClient {
         }
         var data = Data()
         for try await byte in stream {
-            guard data.count < 65_536 else { throw URLError(.dataLengthExceedsMaximum) }
+            guard data.count < Self.maximumBodyBytes else { throw URLError(.dataLengthExceedsMaximum) }
             data.append(byte)
         }
         return data
