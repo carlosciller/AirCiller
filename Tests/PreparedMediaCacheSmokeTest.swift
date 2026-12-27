@@ -13,7 +13,10 @@ struct PreparedMediaCacheSmokeTest {
         try Data("source movie".utf8).write(to: source)
         try Data("bundled engine".utf8).write(to: engine)
         let base = try makeBase(root.appendingPathComponent("base"))
-        let cacheRoot = root.appendingPathComponent("cache")
+        // Exercise the absolute spelling returned by directory enumeration, even
+        // when TMPDIR used /var. Create the cache itself only after initialization.
+        let physicalRoot = root.path.hasPrefix("/var/") ? URL(fileURLWithPath: "/private" + root.path) : root
+        let cacheRoot = physicalRoot.appendingPathComponent("cache")
         let cache = PreparedMediaCache(rootDirectory: cacheRoot, limitBytes: 1_000_000)
         let key = try makeKey(source, engine: engine)
         try require(key.digest == makeKey(source, engine: engine).digest, "Stable source has stable key")
@@ -267,18 +270,21 @@ struct PreparedMediaCacheSmokeTest {
             try FileManager.default.contentsOfDirectory(atPath: destination.path) == ["raw.vtt"],
             "Cancelled checkout removes partial links and preserves concurrent text")
 
-        let collidingCheckout = Task { try await cache.checkout(key: key, into: destination) }
-        let collisionStaged = try await waitForStaging(in: destination)
-        let collision = destination.appendingPathComponent("video.m3u8")
-        try Data("existing owner".utf8).write(to: collision)
-        let reused = try await collidingCheckout.value
-        try require(collisionStaged && !reused, "A late destination collision is a safe cache miss")
-        try require(
-            Set(try FileManager.default.contentsOfDirectory(atPath: destination.path)) == ["raw.vtt", "video.m3u8"],
-            "Failed promotion rolls back only the cache's own files")
-        try require(
-            try Data(contentsOf: collision) == Data("existing owner".utf8),
-            "Failed promotion never replaces the colliding file")
+        for name in ["video.m3u8", "video-00000799.m4s"] {
+            let collidingCheckout = Task { try await cache.checkout(key: key, into: destination) }
+            let collisionStaged = try await waitForStaging(in: destination)
+            let collision = destination.appendingPathComponent(name)
+            try Data("existing owner".utf8).write(to: collision, options: .withoutOverwriting)
+            let reused = try await collidingCheckout.value
+            try require(collisionStaged && !reused, "A late destination collision is a safe cache miss")
+            try require(
+                Set(try FileManager.default.contentsOfDirectory(atPath: destination.path)) == ["raw.vtt", name],
+                "Failed promotion rolls back only the cache's own files")
+            try require(
+                try Data(contentsOf: collision) == Data("existing owner".utf8),
+                "Failed promotion never replaces the colliding file")
+            try FileManager.default.removeItem(at: collision)
+        }
     }
 
     private static func waitForStaging(in directory: URL) async throws -> Bool {

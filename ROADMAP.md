@@ -129,6 +129,12 @@ limit for that experiment. A link-API alternative had no reliable worthwhile
 saving, so it was not adopted. [Cache record](Docs/LIBRARY_STARTUP_MEASUREMENT.md)
 and [direct-analysis baseline](Docs/DIRECT_DEMAND_MEASUREMENT.md).
 
+The [December warm HLS comparison](Docs/HLS_REUSE_2026_12.md) eliminated the
+extra move for each immutable segment. On two long synthetic movies all
+eight paired preparations were faster and yielded identical files. Use a
+warm hit for the HLS receiver check above. The older real-library samples
+have different inputs and do not establish the size of the gain.
+
 The recorded 3.31-second receiver interval is not an established removable
 delay. Capture added about 1.28 seconds in one comparison, not a universal
 correction. Continuous audiovisual onset remains unverified where capture had
