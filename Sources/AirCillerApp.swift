@@ -684,6 +684,7 @@ struct TrackSettingsView: View {
     @AirCillerState private var showingAudioOptions = false
     @AirCillerState private var showingSubtitleOptions = false
     @AirCillerState private var draft: TrackSettings
+    @AirCillerState private var draftSubtitleIssue: String?
     @AirCillerState private var original: TrackSettings
     private let videoURL: URL?
     private let onApplied: () -> Void
@@ -786,6 +787,9 @@ struct TrackSettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .onChange(of: draft) { previous, current in
+            if previous.subtitleID != current.subtitleID || current == original { draftSubtitleIssue = nil }
+        }
         .onChange(of: draft.editorRefresh(replacing: original, current: coordinator.trackSettings)) { _, current in
             guard let current, videoURL == coordinator.selectedURL else { return }
             draft = current
@@ -799,6 +803,7 @@ struct TrackSettingsView: View {
                     preferredLanguage: coordinator.preferredSubtitleLanguage
                 ) { url, result in
                     if let track = coordinator.registerDownloadedSubtitle(url, result: result, for: videoURL) {
+                        draftSubtitleIssue = nil
                         draft.subtitleID = track.id
                     }
                 }
@@ -901,6 +906,7 @@ struct TrackSettingsView: View {
             DisclosureGroup("Opciones de subtítulos", isExpanded: $showingSubtitleOptions) {
                 Button {
                     if let track = coordinator.chooseExternalSubtitle() {
+                        draftSubtitleIssue = nil
                         draft.subtitleID = track.id
                     }
                 } label: {
@@ -948,6 +954,10 @@ struct TrackSettingsView: View {
                 Text("No se puede aplicar esta salida de audio. Elige otro formato o restablece la sincronía.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            } else if let draftSubtitleIssue, draft != original {
+                Label(draftSubtitleIssue, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if draft != original && coordinator.isStreaming {
                 Text("La película se preparará con estas pistas y continuará desde la posición actual.")
                     .font(.caption)
@@ -963,7 +973,10 @@ struct TrackSettingsView: View {
                 Button("Cancelar") { isPresented = false }
                     .keyboardShortcut(.cancelAction)
                 Button("Aplicar cambios") {
-                    guard canApply, coordinator.applyTrackSettings(draft) else { return }
+                    guard canApply else { return }
+                    draftSubtitleIssue = nil
+                    guard coordinator.applyTrackSettings(draft, onSubtitleIssue: { draftSubtitleIssue = $0 })
+                    else { return }
                     draft = coordinator.trackSettings
                     original = draft
                     onApplied()

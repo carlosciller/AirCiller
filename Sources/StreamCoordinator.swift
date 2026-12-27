@@ -1714,17 +1714,16 @@ final class StreamCoordinator {
         return false
     }
 
+    private func subtitleSourceIssue(_ id: String?) -> String? {
+        guard let id else { return nil }
+        guard let track = subtitleTracks.first(where: { $0.id == id }) else {
+            return L10n.text("La pista de subtítulos ya no está disponible. Elige otra en Audio y subtítulos.")
+        }
+        return track.externalFileIssue()
+    }
+
     private func validateSubtitleSource(_ id: String?) -> Bool {
-        guard let id else {
-            subtitleFileIssue = nil
-            return true
-        }
-        if let match = subtitleTracks.first(where: { $0.id == id }) {
-            subtitleFileIssue = match.externalFileIssue()
-        } else {
-            subtitleFileIssue = L10n.text(
-                "La pista de subtítulos ya no está disponible. Elige otra en Audio y subtítulos.")
-        }
+        subtitleFileIssue = subtitleSourceIssue(id)
         guard let subtitleFileIssue else { return true }
         if !isStreaming {
             presentError(title: "No se pueden leer los subtítulos", detail: subtitleFileIssue)
@@ -1733,18 +1732,21 @@ final class StreamCoordinator {
     }
 
     @discardableResult
-    func applyTrackSettings(_ proposed: TrackSettings? = nil) -> Bool {
+    func applyTrackSettings(
+        _ proposed: TrackSettings? = nil, onSubtitleIssue: (String) -> Void = { _ in }
+    ) -> Bool {
         if let proposed, !commandAvailability.canEditTracks || proposed == trackSettings { return false }
         let settings = proposed ?? trackSettings
-        guard probeInfo != nil, let selectedURL, validateMovieSource(selectedURL),
-            validateSubtitleSource(settings.subtitleID)
-        else {
+        guard probeInfo != nil, let selectedURL, validateMovieSource(selectedURL) else { return false }
+        // A rejected draft is not a failed Play. Only the editor (or remote
+        // caller) needs to know; keep any existing session error intact.
+        if let reason = subtitleSourceIssue(settings.subtitleID)
+            ?? subtitleTracks.first(where: { $0.id == settings.subtitleID })?.unsupportedReason
+        {
+            onSubtitleIssue(reason)
             return false
         }
-        if let reason = subtitleTracks.first(where: { $0.id == settings.subtitleID })?.unsupportedReason {
-            presentError(title: "Subtítulo no disponible todavía", detail: reason)
-            return false
-        }
+        subtitleFileIssue = nil
         if let proposed {
             if isStreaming, proposed.audioOutputMode == .original,
                 let audio = audioTracks.first(where: { $0.id == proposed.audioID }), !audio.canPassThrough

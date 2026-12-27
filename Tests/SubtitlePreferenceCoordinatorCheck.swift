@@ -151,9 +151,18 @@ enum SubtitlePreferenceCoordinatorCheck {
         precondition(model.hasError && model.subtitleFileIssue != nil && model.discoveryStartTime == nil)
         precondition(model.trackSettings == edit && model.currentTime == 27)
         precondition(model.applyTrackSettings(live))
+        let status = model.status
+        let control = RemotePlaybackControl(coordinator: model, installationKey: Data(repeating: 1, count: 32))
+        let phase = control.snapshot().phase
+        var issue: String?
+        precondition(!model.applyTrackSettings(edit, onSubtitleIssue: { issue = $0 }))
+        precondition(issue != nil && model.status == status && !model.hasError && model.subtitleFileIssue == nil)
+        precondition(control.snapshot().phase == phase && model.trackSettings == live)
         model.beginSyntheticPlaybackSessionForChecks()
         let session = model.timelineSessionID
-        precondition(!model.applyTrackSettings(edit))
+        issue = nil
+        precondition(!model.applyTrackSettings(edit, onSubtitleIssue: { issue = $0 }))
+        precondition(issue != nil && model.subtitleFileIssue == nil)
         precondition(model.timelineSessionID == session && model.trackSettings == live && !model.hasError)
         model.stop()
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: false)
