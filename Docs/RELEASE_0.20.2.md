@@ -49,7 +49,7 @@ WebVTT. Conversion to E-AC-3 was explicitly approved for equivalent episodes.
 The initial capture sessions received no picture. After restarting the
 receiver, the same source delivered a frame and an audio sample. A short
 MP4 attempt exposed a missing progress observation in the test harness:
-the receiver supplied a position on resume rather than periodically.
+the receiver reported its position on resume but sent no periodic updates.
 The completed check requests that observation explicitly. HLS fixture
 generation and temporary-path normalization were corrected before episode
 playback. None of those incomplete attempts count as passes.
