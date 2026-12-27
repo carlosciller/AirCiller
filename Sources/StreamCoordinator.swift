@@ -1339,10 +1339,14 @@ final class StreamCoordinator {
             })
     }
 
+    // A natural ending parks the clock at the duration. Even a manual seek
+    // into the credits must still start from the point the user chose.
+    var willReplayFromStart: Bool {
+        !isStreaming && duration > 0 && currentTime >= duration
+    }
+
     func start() {
-        // Natural completion parks the clock at the end. A manual seek, even
-        // into the credits, must still start from the point the user chose.
-        if !isStreaming, duration > 0, currentTime >= duration { currentTime = 0 }
+        if willReplayFromStart { currentTime = 0 }
         start(at: moviePosition)
     }
 

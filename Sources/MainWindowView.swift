@@ -263,7 +263,8 @@ struct ContentView: View {
         case .empty:
             return ""
         case .ready:
-            return L10n.text("Lista para reproducir")
+            return coordinator.willReplayFromStart
+                ? L10n.text("Reproducción terminada") : L10n.text("Lista para reproducir")
         case .playing:
             return L10n.format("Reproduciendo en %@", coordinator.airPlay.destinationName)
         case .paused:
@@ -372,13 +373,6 @@ struct ContentView: View {
                 }
             case .ready:
                 playAction
-                if coordinator.currentTime > 0 {
-                    Text(L10n.format("Continuar en %@", TimeFormatting.duration(coordinator.currentTime)))
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                } else {
-                    Text(TimeFormatting.duration(coordinator.duration))
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                }
             case .playing, .paused:
                 transport
                 if coordinator.hasError {
@@ -400,6 +394,23 @@ struct ContentView: View {
     }
 
     private var playAction: some View {
+        VStack(spacing: 8) {
+            playDestination
+            if let playHint {
+                Text(playHint).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var playHint: String? {
+        if coordinator.willReplayFromStart { return L10n.text("Desde el principio") }
+        if coordinator.currentTime > 0 {
+            return L10n.format("Continuar en %@", TimeFormatting.duration(coordinator.currentTime))
+        }
+        return presentation == .ready ? TimeFormatting.duration(coordinator.duration) : nil
+    }
+
+    private var playDestination: some View {
         let destination = coordinator.airPlay.selectedDevice?.name
         let title = destination.map { L10n.format("Reproducir en %@", $0) } ?? L10n.text("Reproducir por AirPlay")
         return ViewThatFits(in: .horizontal) {
