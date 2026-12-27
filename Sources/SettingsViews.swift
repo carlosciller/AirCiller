@@ -413,7 +413,8 @@ struct PlaybackSettingsView: View {
         let code = LanguageNames.canonical(selected)
         let selection = code ?? selected
         let excluded = LanguageNames.canonical(primary)
-        return Picker(title, selection: Binding(get: { selection }, set: save)) {
+        // Swift 6.3 can crash in IRGen when passing the isolated setter directly to Binding.
+        return Picker(title, selection: Binding(get: { selection }, set: { save($0) })) {
             Text(none).tag("")
             Divider()
             // Keep a saved but inactive value selectable for replacement.
