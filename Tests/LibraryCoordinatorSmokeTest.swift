@@ -1087,6 +1087,8 @@ struct LibraryCoordinatorSmokeTest {
         undo.redo()
         try require(StreamCoordinator(libraryRecovery: nil).queueItems == flat, "ungroup Redo survives reopening")
         undo.undo()
+        // This standalone check can run before any window has initialized NSApp.
+        let application = NSApplication.shared
         let outline = NSOutlineView()
         outline.addTableColumn(NSTableColumn(identifier: .init("Library")))
         let adapter = NativeSeasonOutline.Coordinator(demo)
@@ -1113,22 +1115,26 @@ struct LibraryCoordinatorSmokeTest {
             let selector = remove.action, let removeAccessible = movieCell?.accessibilityCustomActions()?.first?.handler
         else { throw Failure(message: "missing movie actions") }
         demo.focusQueueSeason(season.path)
+        var sentToStaleRow = false
         action(undo) {
             adapter.removeSelection()
             adapter.moveSelection(1)
-            _ = NSApp.sendAction(selector, to: remove.target, from: remove)
+            sentToStaleRow = application.sendAction(selector, to: remove.target, from: remove)
         }
+        try require(sentToStaleRow, "AppKit must deliver the stale row command to the coordinator")
         try require(
             demo.queueItems == saved && demo.focusedQueueSeasonID == season.path,
             "a stale outline cannot remove, reorder or refocus a row before the next refresh")
         demo.libraryTab = .recent
         var accessibleRemoved = false
+        var sentToHiddenList = false
         action(undo) {
             adapter.removeSelection()
             adapter.removeMovie(at: 0, matching: movieNode)
             accessibleRemoved = removeAccessible()
-            _ = NSApp.sendAction(selector, to: remove.target, from: remove)
+            sentToHiddenList = application.sendAction(selector, to: remove.target, from: remove)
         }
+        try require(sentToHiddenList, "AppKit must deliver the hidden playlist command to the coordinator")
         try require(
             demo.queueItems == saved && !accessibleRemoved && adapter.menu(0) == nil
                 && adapter.tableView(outline, rowActionsForRow: 0, edge: .trailing).isEmpty,
