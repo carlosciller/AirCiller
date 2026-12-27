@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 /// Uses the direct-startup ownership checkpoint after a controlled suspension.
@@ -39,8 +40,33 @@ enum DirectStartupCancellationCheck {
         try await expectCancellation { try await task.value }
         try require(coordinator.isStreaming, "Cancellation must be rejected even while the session ID still matches")
         coordinator.stop()
+        try terminalPlayerCleanup()
         try pairingCancellation()
         print("Direct startup: cancelled and superseded continuations rejected at player checkpoints: OK")
+    }
+
+    @MainActor private static func terminalPlayerCleanup() throws {
+        enum Exit: CaseIterable { case stop, remoteStop, error, finished, finishedWhileConnecting }
+        let coordinator = StreamCoordinator(libraryRecovery: nil)
+        for event in Exit.allCases {
+            coordinator.beginSyntheticPlaybackSessionForChecks()
+            coordinator.isPreparing = event == .finishedWhileConnecting
+            coordinator.isStreaming = !coordinator.isPreparing
+            let item = AVPlayerItem(asset: AVMutableComposition())
+            coordinator.player.replaceCurrentItem(with: item)
+            try require(coordinator.player.currentItem === item, "Local player must have a test item")
+            switch event {
+            case .stop: coordinator.stop()
+            case .remoteStop: coordinator.airPlay.onPlaybackStopped?()
+            case .error: coordinator.airPlay.onPlaybackError?("Synthetic rejection")
+            case .finished, .finishedWhileConnecting: coordinator.airPlay.onPlaybackEnded?()
+            }
+            try require(coordinator.player.currentItem == nil, "\(event) must detach the local player item")
+            try require(
+                !coordinator.isPreparing && !coordinator.isStreaming && !coordinator.isPlaying
+                    && !coordinator.playbackPowerIsActiveForChecks,
+                "\(event) must end playback without leaving a pending start")
+        }
     }
 
     @MainActor private static func pairingCancellation() throws {

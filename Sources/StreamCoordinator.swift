@@ -447,9 +447,6 @@ final class StreamCoordinator {
                 self.saveCurrentPosition(force: true)
             }
             self.cleanupRuntime()
-            self.isPreparing = false
-            self.isStreaming = false
-            self.isPlaying = false
             self.presentError(
                 title: L10n.format("No se pudo reproducir en %@", self.airPlay.destinationName),
                 detail: message)
@@ -1691,19 +1688,10 @@ final class StreamCoordinator {
         discoveryStartTime = nil
         discoveryNeedsRetry = false
         mediaAnalysisTasks.cancelAll()
-        streamTask?.cancel()
-        streamTask = nil
         cancelAuthorizationPreflight()
         airPlay.cancelPairing()
         showConversionAlert = false
-        player.pause()
-        player.replaceCurrentItem(with: nil)
-        airPlay.stop(silently: true)
         cleanupRuntime()
-        isPreparing = false
-        isStreaming = false
-        isPlaying = false
-        preparationProgress = 0
         if resetStatus {
             airPlay.cancelAuthorizationLookup()
             hasError = false
@@ -2147,10 +2135,6 @@ final class StreamCoordinator {
         status preparationStatus: String,
         detail preparationDetail: String
     ) -> (id: UUID, startTime: Double, destinationID: String?) {
-        streamTask?.cancel()
-        player.pause()
-        player.replaceCurrentItem(with: nil)
-        airPlay.stop(silently: true)
         cleanupRuntime()
         resetStreamSessionMetrics()
 
@@ -2429,10 +2413,6 @@ final class StreamCoordinator {
                         process: sessionProcess, server: sessionServer, directory: sessionDirectory)
                     return
                 }
-                self.isPreparing = false
-                self.isStreaming = false
-                self.isPlaying = false
-                self.preparationProgress = 0
                 self.handleStartFailure(error, title: "No se pudo iniciar HDR con subtítulos", retryAt: startTime)
             }
         }
@@ -2644,10 +2624,6 @@ final class StreamCoordinator {
                     )
                     return
                 }
-                self.isPreparing = false
-                self.isStreaming = false
-                self.isPlaying = false
-                self.preparationProgress = 0
                 self.handleStartFailure(error, title: "No se pudo iniciar la reproducción", retryAt: startTime)
             }
         }
@@ -2799,8 +2775,6 @@ final class StreamCoordinator {
         }
         transitionPower.begin()
         cleanupRuntime()
-        isStreaming = false
-        isPlaying = false
         if let selectedURL,
             let currentIndex = queueItems.firstIndex(where: { $0.path == selectedURL.path }),
             queueItems.indices.contains(currentIndex + 1)
@@ -2833,9 +2807,6 @@ final class StreamCoordinator {
         transitionPower.end()
         saveStoppedPosition()
         cleanupRuntime()
-        isPreparing = false
-        isStreaming = false
-        isPlaying = false
         status = L10n.format("Reproducción detenida desde %@", airPlay.destinationName)
         detail = "Puedes continuar desde la última posición guardada."
     }
@@ -3013,9 +2984,6 @@ final class StreamCoordinator {
                         "El servidor local dejó de leer la película: \(technicalReason, privacy: .public)"
                     )
                     self.cleanupRuntime()
-                    self.isPreparing = false
-                    self.isStreaming = false
-                    self.isPlaying = false
                     self.hasError = true
                     self.status = "La transmisión local se ha detenido"
                     self.detail =
@@ -3058,9 +3026,18 @@ final class StreamCoordinator {
         }
         if let activeSessionID { startupTrace?.finish(.cancelled, sessionID: activeSessionID) }
         activeSessionID = nil
+        streamTask?.cancel()
+        streamTask = nil
+        // A terminal receiver event can arrive before startup returns. Detach
+        // the paused player before shutting down its server and removing files.
+        clearItemObservers()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
         airPlay.stop(silently: true)
         playbackPower.end()
-        clearItemObservers()
+        isPreparing = false
+        isStreaming = false
+        isPlaying = false
         if let process = ffmpegProcess {
             CancellableProcess(process).terminate()
         }
