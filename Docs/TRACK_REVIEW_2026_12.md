@@ -29,6 +29,16 @@ has changed.
   English from 445 to 344. A new bitmap still shows the OCR explanation.
   ASS styling limits remain visible. This does not test keyboard focus.
 
+A separate 12-case check covered edits that cannot start. A lost connection,
+a missing destination or a stale track choice must leave the **playing**
+selection alone. With a conversion sheet open, losing the connection before
+confirmation must also leave the next episode without a conversion grant.
+Changing tracks while idle still works offline. In both languages and both
+appearances, at 245 × 456 points, the network warning kept the draft
+editable. After reconnecting, Apply submitted the original audio and the
+chosen subtitles once at 08:50. These were real inspector actions with an
+injected network state and a simulated start.
+
 ## Video eligibility
 
 With no destination selected, AV1, VP9 and MPEG-2 video in MKV went
@@ -98,6 +108,23 @@ literal plus signs preserved the query text. No live search was made.
   only the sample-description flags in a disposable copy changed that
   characteristic. This does not show a failure on the receiver; the
   shipping muxer was not changed for this experiment.
+
+## Pauses and resume points
+
+The [interruption test](../Tests/InterruptedSeekCoordinatorCheck.swift)
+distinguishes a requested position from one the receiver has reported.
+In local simulations, pausing and seeking while paused updated Playlist
+and Recents without waiting for the periodic save. A new seek command
+alone could not overwrite the last confirmed point.
+
+- During 5.3 seconds of silence while paused, local timer updates fell
+  from ten to zero. A separate run still processed all twelve incoming
+  reports. These are counts of local updates, not energy measurements.
+- Simulating a one-hour wall-clock correction once moved the progress
+  display from 08:50 to 1:08:50. The reverse change could stall history
+  writes. Interpolation and save intervals now use elapsed time. The
+  same simulation kept the five-second checkpoint and both resume
+  points on the movie timeline. The test did not change the Mac clock.
 
 ## Interrupted requests
 

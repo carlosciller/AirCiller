@@ -79,4 +79,3 @@ MP4 check with the [existing HDR10 and track cases](LIBRARY_REVIEW_2026_12.md#wh
 choose the alternate audio, start from the beginning with captions,
 stop and resume. Confirm the selected sound, subtitle, video and position
 on the receiver. No new HLS packaging case follows from this optimization.
-

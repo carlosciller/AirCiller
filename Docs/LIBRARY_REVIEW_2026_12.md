@@ -164,8 +164,8 @@ and sound disabled. It did not time AirPlay.
 
 Shrinking the 16 MiB MP4 reservation helped a one-minute example, but
 the effect did not hold across lengths. On two openings from zero of
-the two-hour sample, the server processed 442–462 MB with the original
-reservation and 450–453 MB with an 8 MiB reservation. The audio, video
+the two-hour sample, the server processed 442 to 462 MB with the original
+reservation and 450 to 453 MB with an 8 MiB reservation. The audio, video
 and subtitle packet hashes matched within the pair. Keep the existing
 reservation.
 
