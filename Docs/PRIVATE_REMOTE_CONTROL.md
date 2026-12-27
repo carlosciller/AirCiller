@@ -138,6 +138,14 @@ Example requests:
 
 ## Provisioning and removal
 
+The optional lifecycle helper targets the system Applications folder only.
+For an existing installation, close the daily app when idle and move the
+same bundle to `/Applications/AirCiller.app`. Rebuild the native helper and
+replace just the provisioned `lifecycle-helper`, retaining a recovery copy
+until status, open and close have been checked. The agent starts this helper
+on each request. No new pairing, token, server deployment or launch agent is
+needed for a path change. A different installation path is not a fallback.
+
 For lifecycle control, compile PrivateRemote/Lifecycle.swift using Swift 6
 strict concurrency and warnings-as-errors, then run install-lifecycle.mjs with
 the compiled helper's absolute path. The installer uses the existing Node
