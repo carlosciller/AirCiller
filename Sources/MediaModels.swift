@@ -250,6 +250,61 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Keep source names intact for the closed menu. Add a format only to
+/// disambiguate names, and a track identifier only when that isn't enough.
+struct InspectorTrackOption: Identifiable {
+    let id: String
+    let name: String
+    let detail: String
+
+    static func audio(_ tracks: [AudioTrack]) -> [Self] {
+        options(
+            tracks.map {
+                (
+                    $0.id, $0.originalName, "\($0.displayName) · \($0.technicalDescription)", $0.codecDisplayName,
+                    $0.streamIndex
+                )
+            }, appendCodecToDuplicateDetails: false)
+    }
+
+    static func subtitles(_ tracks: [SubtitleTrack]) -> [Self] {
+        options(
+            tracks.map { track in
+                let format =
+                    switch track.codec.lowercased() {
+                    case "hdmv_pgs_subtitle": "PGS"
+                    case "dvd_subtitle": "VobSub"
+                    case "webvtt": "WebVTT"
+                    case "subrip": "SRT"
+                    default: track.codec.uppercased()
+                    }
+                return (
+                    track.id, track.originalName, track.displayName, format,
+                    track.externalPath == nil ? track.streamIndex : nil
+                )
+            }, appendCodecToDuplicateDetails: true)
+    }
+
+    private typealias Source = (id: String, name: String, display: String, format: String, index: Int?)
+
+    private static func options(_ tracks: [Source], appendCodecToDuplicateDetails: Bool) -> [Self] {
+        let names = Dictionary(grouping: tracks, by: \.name)
+        let formats = Dictionary(grouping: tracks) { "\($0.name) · \($0.format)" }
+        return tracks.enumerated().map { position, track in
+            let needsFormat = names[track.name]?.count != 1
+            let formatted = "\(track.name) · \(track.format)"
+            let name = needsFormat ? formatted : track.name
+            let detail =
+                appendCodecToDuplicateDetails && needsFormat ? "\(track.display) · \(track.format)" : track.display
+            guard needsFormat, formats[formatted]?.count != 1 else {
+                return Self(id: track.id, name: name, detail: detail)
+            }
+            let prefix = track.index.map { "#\($0)" } ?? "\(position + 1)/\(tracks.count)"
+            return Self(id: track.id, name: "\(prefix) · \(name)", detail: "\(prefix) · \(detail)")
+        }
+    }
+}
+
 enum SubtitleTrackPreference: String, CaseIterable, Identifiable, Sendable {
     case standard
     case sdh
@@ -488,6 +543,14 @@ enum EpisodePresentation {
 
     static func title(from filename: String) -> String? {
         parts(from: filename)?.episode
+    }
+
+    static func sessionTitle(for url: URL, in queue: [QueueMediaItem]) -> (series: String, episode: String)? {
+        let name = url.deletingPathExtension().lastPathComponent
+        guard let episode = sessionTitle(from: name) else { return nil }
+        let path = url.path
+        guard queue.contains(where: { $0.seasonID != nil && $0.path == path && $0.title == name }) else { return nil }
+        return episode
     }
 
     static func sessionTitle(from filename: String) -> (series: String, episode: String)? {

@@ -73,6 +73,15 @@ not overwrite the original report or be described as a new capture. Repair
 verification defects with a regression, not by weakening a criterion to make
 the candidate pass.
 
+## Track menu interaction
+
+For changes to the inspector's audio and subtitle menus, build the isolated
+fixture with `./Scripts/build_native_ui_check.sh track-menu`. Run
+`Contents/MacOS/TrackMenuCheck --skip-device-scan` inside the resulting app
+bundle on macOS 14.4 or newer. It checks native item labels, checkmarks,
+alternate tracks, Off and restoration without bringing up a window. Verify
+the edited layout separately. This fixture does not test receiver output.
+
 ## Deterministic checks
 
 Run `./Scripts/check.sh` from the repository root. It validates formatting,

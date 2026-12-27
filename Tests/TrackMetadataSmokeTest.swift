@@ -25,6 +25,22 @@ struct TrackMetadataSmokeTest {
             throw NSError(domain: "TrackMetadataSmokeTest.AudioName", code: 1)
         }
 
+        let alternate = AudioTrack(
+            streamIndex: 9, codec: "ac3", profile: nil, channels: 6, channelLayout: "5.1",
+            language: "eng", title: audio.title, isDefault: false)
+        let duplicate = AudioTrack(
+            streamIndex: 7, codec: audio.codec, profile: nil, channels: 6, channelLayout: "5.1",
+            language: "eng", title: audio.title, isDefault: false)
+        let audioChoices = InspectorTrackOption.audio([audio, alternate, duplicate])
+        precondition(audioChoices.map(\.id) == [audio.id, alternate.id, duplicate.id])
+        precondition(
+            audioChoices.map(\.name) == [
+                "#1 · English 5.1 · E-AC-3", "English 5.1 · AC-3",
+                "#7 · English 5.1 · E-AC-3",
+            ])
+        precondition(audioChoices.map(\.detail) == audioChoices.map { $0.name + " · 5.1" })
+        precondition(InspectorTrackOption.audio([audio]).first?.name == audio.originalName)
+
         let spanishDefaultAudio = AudioTrack(
             streamIndex: 2,
             codec: "aac",
@@ -135,6 +151,22 @@ struct TrackMetadataSmokeTest {
         else {
             throw NSError(domain: "TrackMetadataSmokeTest.SubtitleName", code: 2)
         }
+
+        let similarPGS = SubtitleTrack(
+            streamIndex: 8, codec: "hdmv_pgs_subtitle", language: "eng", title: englishSDH.title,
+            isDefault: false, isForced: false, isHearingImpaired: true, externalPath: nil)
+        let otherExternal = SubtitleTrack(
+            streamIndex: nil, codec: "srt", language: nil, title: nil,
+            isDefault: false, isForced: false, isHearingImpaired: false, externalPath: "/other/Captions.srt")
+        let subtitleChoices = InspectorTrackOption.subtitles([englishSDH, similarPGS, longPGS, external, otherExternal])
+        precondition(
+            subtitleChoices.map(\.name) == [
+                "English SDH · SRT", "English SDH · PGS", longPGS.originalName,
+                "4/5 · Captions · SRT", "5/5 · Captions · SRT",
+            ])
+        precondition(subtitleChoices[2].detail == longPGS.displayName)
+        precondition(Set(subtitleChoices.map(\.detail)).count == 5)
+        precondition(!subtitleChoices.contains { $0.detail.contains("/other/") || $0.detail.contains("/sample/") })
 
         let englishRegular = SubtitleTrack(
             streamIndex: 500,

@@ -621,6 +621,7 @@
 "Las pistas han cambiado mientras editabas. Carga los ajustes actuales para descartar este borrador y seguir editando." = "The tracks changed while you were editing. Load the current settings to discard this draft and continue editing.";
 "Cargar pistas actuales" = "Load Current Tracks";
 "Cerrar" = "Close";
+"Copiar nombre de archivo" = "Copy Filename";
 "Ordenar la playlist" = "Reorder Playlist";
 "Vaciar la playlist" = "Clear Playlist";
 "El ajuste de audio puede no aplicarse en esta película. La sincronización de subtítulos es independiente." = "The audio timing adjustment may not take effect for this movie. Subtitle timing is independent.";

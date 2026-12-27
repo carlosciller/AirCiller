@@ -2029,6 +2029,11 @@ final class StreamCoordinator {
         registerRecentUndo(before: previousItems, focus: previousFocus, actionName: "Borrar historial")
     }
 
+    var sessionEpisode: (series: String, episode: String)? {
+        guard let url = selectedURL, unavailableSessionItem == nil else { return nil }
+        return EpisodePresentation.sessionTitle(for: url, in: queueItems)
+    }
+
     var unavailableSessionItem: QueueMediaItem? {
         guard let url = selectedURL, probeInfo == nil, !isAnalyzing, unavailableLibraryPaths.contains(url.path)
         else { return nil }

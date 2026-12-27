@@ -215,7 +215,7 @@ struct ContentView: View {
                 coordinator.unavailableSessionItem?.displayTitle
                 ?? coordinator.selectedURL?.deletingPathExtension().lastPathComponent ?? ""
             Group {
-                if let episode = sessionEpisode {
+                if let episode = coordinator.sessionEpisode {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(verbatim: episode.series)
                             .font(.title.weight(.semibold)).lineLimit(2)
@@ -249,16 +249,6 @@ struct ContentView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    private var sessionEpisode: (series: String, episode: String)? {
-        guard let url = coordinator.selectedURL, coordinator.unavailableSessionItem == nil else { return nil }
-        let name = url.deletingPathExtension().lastPathComponent
-        guard let episode = EpisodePresentation.sessionTitle(from: name) else { return nil }
-        let path = url.path
-        guard coordinator.queueItems.contains(where: { $0.seasonID != nil && $0.path == path && $0.title == name })
-        else { return nil }
-        return episode
     }
 
     private var sessionEyebrow: String {

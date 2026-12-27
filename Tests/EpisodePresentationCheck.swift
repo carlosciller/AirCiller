@@ -23,12 +23,19 @@ enum EpisodePresentationCheck {
             path: "/synthetic-names/" + filename, title: base, seasonID: "/synthetic-names",
             lastPosition: 42, duration: 900, watched: true)
         precondition(original.displayTitle == "S01E01 · Let You Down")
+        let loaded = EpisodePresentation.sessionTitle(for: original.url, in: [original])
+        precondition(loaded?.series == session?.series && loaded?.episode == session?.episode)
+        let otherFile = URL(fileURLWithPath: "/other/" + filename)
+        precondition(EpisodePresentation.sessionTitle(for: otherFile, in: [original]) == nil)
+        precondition(EpisodePresentation.sessionTitle(for: original.url, in: []) == nil)
         var standalone = original
         standalone.seasonID = nil
         precondition(standalone.displayTitle == base)
+        precondition(EpisodePresentation.sessionTitle(for: original.url, in: [standalone]) == nil)
         standalone.title = "Previously chosen title"
         standalone.seasonID = original.seasonID
         precondition(standalone.displayTitle == "Previously chosen title")
+        precondition(EpisodePresentation.sessionTitle(for: original.url, in: [standalone]) == nil)
         let legacy = try JSONSerialization.data(withJSONObject: [
             "path": original.path, "title": base, "seasonID": original.seasonID!,
         ])

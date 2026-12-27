@@ -632,6 +632,37 @@ struct LibrarySidebar: View {
     }
 }
 
+struct InspectorTrackMenu: View {
+    let title: LocalizedStringKey
+    @Binding var selection: String?
+    let options: [InspectorTrackOption]
+    let off: String
+
+    var body: some View {
+        let current = options.first { $0.id == selection }
+        return Menu {
+            Picker(title, selection: $selection) {
+                Text(verbatim: off).tag(String?.none)
+                ForEach(options) { option in
+                    Text(verbatim: option.detail).tag(Optional(option.id))
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.inline)
+        } label: {
+            Text(verbatim: current?.name ?? off)
+                .lineLimit(3)
+                .truncationMode(.middle)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .help(current?.detail ?? off)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(current?.detail ?? off)
+    }
+}
+
 struct TrackSettingsView: View {
     @Bindable var coordinator: StreamCoordinator
     @Binding var isPresented: Bool
@@ -698,14 +729,29 @@ struct TrackSettingsView: View {
             .padding(.top, 21)
             .padding(.bottom, 7)
             if let videoURL {
-                Text.selectableFilename(videoURL.lastPathComponent)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .help(videoURL.lastPathComponent)
-                    .accessibilityLabel(videoURL.lastPathComponent)
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 10)
+                Group {
+                    if videoURL == coordinator.selectedURL, let episode = coordinator.sessionEpisode {
+                        Text(verbatim: "\(episode.series) · \(episode.episode)")
+                            .lineLimit(3)
+                            .textSelection(.enabled)
+                            .contextMenu {
+                                Button("Copiar nombre de archivo") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(videoURL.lastPathComponent, forType: .string)
+                                }
+                            }
+                    } else {
+                        Text.selectableFilename(videoURL.lastPathComponent)
+                            .lineLimit(2)
+                    }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .truncationMode(.middle)
+                .help(videoURL.lastPathComponent)
+                .accessibilityLabel(videoURL.lastPathComponent)
+                .padding(.horizontal, 18)
+                .padding(.bottom, 10)
                 if coordinator.isAnalyzing {
                     ProgressView("Analizando la película…")
                         .controlSize(.small)
@@ -748,35 +794,20 @@ struct TrackSettingsView: View {
     private var editor: some View {
         Form {
             Section {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 6) {
                     trackHeading(
                         "Audio", detail: selectedAudioTrack?.inspectorDetail(outputMode: draft.audioOutputMode))
-                    Picker("Audio", selection: selectedAudio) {
-                        Text("Sin audio").tag(String?.none)
-                        ForEach(coordinator.audioTracks) { track in
-                            Text("\(L10n.text(track.displayName)) · \(L10n.text(track.technicalDescription))")
-                                .tag(Optional(track.id))
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help(selectedAudioDescription)
-                    .accessibilityValue(selectedAudioDescription)
+                    InspectorTrackMenu(
+                        title: "Audio", selection: selectedAudio,
+                        options: InspectorTrackOption.audio(coordinator.audioTracks),
+                        off: L10n.text("Sin audio"))
                 }
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 6) {
                     trackHeading("Subtítulos", detail: selectedSubtitle?.inspectorDetail)
-                    Picker("Subtítulos", selection: subtitleSelection) {
-                        Text("Desactivados").tag(String?.none)
-                        ForEach(coordinator.subtitleTracks) { track in
-                            Text(L10n.text(track.displayName)).tag(Optional(track.id))
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help(selectedSubtitle?.displayName ?? L10n.text("Desactivados"))
-                    .accessibilityValue(selectedSubtitle?.displayName ?? L10n.text("Desactivados"))
+                    InspectorTrackMenu(
+                        title: "Subtítulos", selection: subtitleSelection,
+                        options: InspectorTrackOption.subtitles(coordinator.subtitleTracks),
+                        off: L10n.text("Desactivados"))
                 }
                 if draft.audioID != nil && draft.audioOutputMode != .original && !showingAudioOptions {
                     Text(draft.audioOutputMode.explanation)
@@ -938,13 +969,6 @@ struct TrackSettingsView: View {
         .font(.subheadline)
         .foregroundStyle(.secondary)
         .accessibilityHidden(true)
-    }
-
-    private var selectedAudioDescription: String {
-        guard let track = selectedAudioTrack else {
-            return L10n.text("Sin audio")
-        }
-        return "\(L10n.text(track.displayName)) · \(L10n.text(track.technicalDescription))"
     }
 
     private func delayControl(

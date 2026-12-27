@@ -621,6 +621,7 @@
 "Las pistas han cambiado mientras editabas. Carga los ajustes actuales para descartar este borrador y seguir editando." = "Las pistas han cambiado mientras editabas. Carga los ajustes actuales para descartar este borrador y seguir editando.";
 "Cargar pistas actuales" = "Cargar pistas actuales";
 "Cerrar" = "Cerrar";
+"Copiar nombre de archivo" = "Copiar nombre de archivo";
 "Ordenar la playlist" = "Ordenar la playlist";
 "Vaciar la playlist" = "Vaciar la playlist";
 "El ajuste de audio puede no aplicarse en esta película. La sincronización de subtítulos es independiente." = "El ajuste de audio puede no aplicarse en esta película. La sincronización de subtítulos es independiente.";
