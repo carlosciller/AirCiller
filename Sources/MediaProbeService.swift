@@ -193,28 +193,23 @@ enum MediaProbeService {
             default: extensionName
             }
         let name = url.deletingPathExtension().lastPathComponent
-        let label: String
-        if let movieStem, name == movieStem || name.hasPrefix(movieStem + ".") || name.hasPrefix(movieStem + " ") {
-            // The title of the movie is not a language or accessibility tag.
-            label = String(name.dropFirst(movieStem.count).drop(while: { $0 == "." || $0 == " " }))
-        } else {
-            label = name
-        }
+        let label = SubtitleRoles.sidecarLabel(name, movieStem: movieStem)
+        let roles = SubtitleRoles(label)
         return SubtitleTrack(
             streamIndex: extensionName == "sup" ? 0 : nil,
             codec: codec,
             language: inferredLanguage(from: label),
             title: label,
             isDefault: false,
-            isForced: label.localizedCaseInsensitiveContains("forced"),
-            isHearingImpaired: label.localizedCaseInsensitiveContains("sdh"),
+            isForced: roles.forced,
+            isHearingImpaired: roles.sdh,
             externalPath: url.path
         )
     }
 
     static func externalTracks(url: URL, movieStem: String? = nil) throws -> [SubtitleTrack] {
         if ["idx", "sub"].contains(url.pathExtension.lowercased()) {
-            return try ExternalVobSub(url: url).tracks
+            return try ExternalVobSub(url: url, movieStem: movieStem).tracks
         }
         return [externalTrack(url: url, movieStem: movieStem)]
     }

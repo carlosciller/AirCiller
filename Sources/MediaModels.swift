@@ -134,6 +134,51 @@ struct AudioTrack: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Names are hints, not stream dispositions. Match whole tags so that
+/// "unforced", "non-SDH" and "no forzados" don't opt a full track in.
+struct SubtitleRoles: Equatable, Sendable {
+    private(set) var forced = false
+    private(set) var sdh = false
+
+    init(_ label: String?, forced: Bool = false, sdh: Bool = false) {
+        self.forced = forced
+        self.sdh = sdh
+        guard let label, !label.isEmpty else { return }
+        let words = label.lowercased().split { !$0.isLetter && !$0.isNumber }
+        func asserted(_ index: Int, count: Int = 1) -> Bool {
+            if index > 0, ["no", "non", "not", "without", "sin"].contains(words[index - 1]) {
+                return false
+            }
+            let after = index + count
+            guard after < words.endIndex else { return true }
+            // "SDH, no forced" still describes SDH. A trailing "SDH: no" does not.
+            if words[after] == "no" {
+                return after + 1 < words.endIndex
+                    && ["forced", "sdh", "hearing", "forzados", "forzadas"].contains(words[after + 1])
+            }
+            return !["false", "off", "disabled", "0"].contains(words[after])
+        }
+        for i in words.indices {
+            switch words[i] {
+            case "forced", "forzado", "forzados", "forzada", "forzadas":
+                if asserted(i) { self.forced = true }
+            case "sdh":
+                if asserted(i) { self.sdh = true }
+            case "hearing" where i + 1 < words.count && words[i + 1] == "impaired":
+                if asserted(i, count: 2) { self.sdh = true }
+            default:
+                break
+            }
+        }
+    }
+
+    static func sidecarLabel(_ name: String, movieStem: String?) -> String {
+        guard let movieStem, name == movieStem || name.hasPrefix(movieStem + ".") || name.hasPrefix(movieStem + " ")
+        else { return name }
+        return String(name.dropFirst(movieStem.count).drop(while: { $0 == "." || $0 == " " }))
+    }
+}
+
 struct SubtitleTrack: Identifiable, Hashable, Sendable {
     let streamIndex: Int?
     let codec: String
@@ -198,15 +243,12 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
         return nil
     }
 
-    var isDescribedAsForced: Bool {
-        isForced || title?.localizedCaseInsensitiveContains("forced") == true
-            || title?.localizedCaseInsensitiveContains("forzad") == true
+    fileprivate var describedRoles: SubtitleRoles {
+        SubtitleRoles(title, forced: isForced, sdh: isHearingImpaired)
     }
 
-    var isDescribedAsSDH: Bool {
-        isHearingImpaired || title?.localizedCaseInsensitiveContains("SDH") == true
-            || title?.localizedCaseInsensitiveContains("hearing impaired") == true
-    }
+    var isDescribedAsForced: Bool { describedRoles.forced }
+    var isDescribedAsSDH: Bool { describedRoles.sdh }
 
     var displayName: String {
         TrackNames.combined(original: originalName, interpreted: interpretedName)
@@ -234,10 +276,11 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
         if externalPath != nil {
             qualifiers.append(L10n.text("externos"))
         }
-        if isDescribedAsForced {
+        let roles = describedRoles
+        if roles.forced {
             qualifiers.append(L10n.text("forzados"))
         }
-        if isDescribedAsSDH {
+        if roles.sdh {
             qualifiers.append("SDH")
         }
         return qualifiers
@@ -840,36 +883,23 @@ enum SubtitleTrackSelection {
     private static func preferredTrackForLanguage(
         in tracks: [SubtitleTrack], language: String, preference: SubtitleTrackPreference
     ) -> SubtitleTrack? {
-        let matching =
-            tracks
-            .filter {
-                $0.isSelectable
-                    && LanguageNames.matches(
-                        preferred: language,
-                        language: $0.language,
-                        title: $0.title
-                    )
+        var best: (track: SubtitleTrack, rank: Int)?
+        for track in tracks {
+            guard track.isSelectable,
+                LanguageNames.matches(preferred: language, language: track.language, title: track.title)
+            else { continue }
+            let roles = track.describedRoles
+            guard preference != .forced || roles.forced else { continue }
+            let rank = preferenceRank(for: roles, preference: preference)
+            if let best, rank > best.rank || (rank == best.rank && !winsTie(track, over: best.track)) {
+                continue
             }
-        let eligible =
-            preference == .forced
-            ? matching.filter(\.isDescribedAsForced)
-            : matching
-        return
-            eligible
-            .sorted { isPreferred($0, $1, preference: preference) }
-            .first
+            best = (track, rank)
+        }
+        return best?.track
     }
 
-    private static func isPreferred(
-        _ left: SubtitleTrack,
-        _ right: SubtitleTrack,
-        preference: SubtitleTrackPreference
-    ) -> Bool {
-        let leftRank = preferenceRank(for: left, preference: preference)
-        let rightRank = preferenceRank(for: right, preference: preference)
-        if leftRank != rightRank {
-            return leftRank < rightRank
-        }
+    private static func winsTie(_ left: SubtitleTrack, over right: SubtitleTrack) -> Bool {
         if left.isTextBased != right.isTextBased {
             return left.isTextBased
         }
@@ -883,15 +913,15 @@ enum SubtitleTrackSelection {
     }
 
     private static func preferenceRank(
-        for track: SubtitleTrack,
+        for roles: SubtitleRoles,
         preference: SubtitleTrackPreference
     ) -> Int {
-        if track.isDescribedAsForced { return preference == .forced ? 0 : 2 }
+        if roles.forced { return preference == .forced ? 0 : 2 }
         switch preference {
         case .standard, .forced:
-            return track.isDescribedAsSDH ? 1 : 0
+            return roles.sdh ? 1 : 0
         case .sdh:
-            return track.isDescribedAsSDH ? 0 : 1
+            return roles.sdh ? 0 : 1
         }
     }
 }

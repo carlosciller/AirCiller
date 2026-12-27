@@ -13,7 +13,7 @@ struct ExternalVobSub {
         pattern:
             #"^timestamp:[ \t]*([0-9]{2}):([0-9]{2}):([0-9]{2}):([0-9]{3}),[ \t]*filepos:[ \t]*([0-9A-Fa-f]+)[ \t]*$"#)
 
-    init(url: URL) throws {
+    init(url: URL, movieStem: String? = nil) throws {
         guard ["idx", "sub"].contains(url.pathExtension.lowercased()) else { throw Self.invalidIndex }
         let directory = url.deletingLastPathComponent()
         let stem = url.deletingPathExtension().lastPathComponent
@@ -100,6 +100,7 @@ struct ExternalVobSub {
         }
         guard !ids.isEmpty, paletteFound, canvasFound else { throw Self.invalidIndex }
         let indexPath = indexURL.path
+        let roles = SubtitleRoles(SubtitleRoles.sidecarLabel(stem, movieStem: movieStem))
         tracks = metadata.enumerated().map { offset, info in
             SubtitleTrack(
                 // MP4's language field needs ISO 639-2. The IDX demuxer exposes
@@ -107,8 +108,7 @@ struct ExternalVobSub {
                 streamIndex: offset, codec: "dvd_subtitle",
                 language: Locale.LanguageCode(info.language).identifier(.alpha3) ?? "und",
                 title: info.title, isDefault: offset == defaultIndex,
-                isForced: stem.localizedCaseInsensitiveContains("forced"),
-                isHearingImpaired: stem.localizedCaseInsensitiveContains("sdh"), externalPath: indexPath)
+                isForced: roles.forced, isHearingImpaired: roles.sdh, externalPath: indexPath)
         }
     }
 

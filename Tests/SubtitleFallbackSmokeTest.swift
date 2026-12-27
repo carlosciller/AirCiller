@@ -20,6 +20,29 @@ struct SubtitleFallbackSmokeTest {
         let englishSDH = track(4, "eng", sdh: true)
         let englishForced = track(5, "eng", forced: true)
         let spanishForced = track(6, "spa", forced: true)
+        for title in [
+            "Unforced", "English [non-forced]", "full · not forced", "reinforced", "Forced: no",
+            "NO forzados", "Español.SIN.FORZADAS", "Forced=false",
+        ] {
+            let full = track(20, "eng", title: title)
+            try require(!full.isDescribedAsForced, "negative forced: \(title)")
+            try require(
+                SubtitleTrackSelection.preferredTrack(
+                    in: [full, spanishForced], language: "eng", preference: .forced, fallbackLanguage: "spa")
+                    == spanishForced, "negative forced must not block fallback")
+        }
+        for title in ["non-SDH", "NonSDH", "Not hearing impaired", "SDH off", "without SDH"] {
+            let full = track(21, "eng", title: title)
+            try require(!full.isDescribedAsSDH, "negative SDH: \(title)")
+        }
+        let statuses = track(22, "eng", title: "SDH, no forced")
+        try require(!statuses.isDescribedAsForced && statuses.isDescribedAsSDH, "independent tags")
+        let explicit = track(23, "eng", title: "unforced [non-SDH]", forced: true, sdh: true)
+        try require(explicit.isDescribedAsForced && explicit.isDescribedAsSDH, "stream flags take priority")
+        let hinted = track(24, "spa", title: "FORZADOS · hearing-impaired")
+        try require(hinted.isDescribedAsForced && hinted.isDescribedAsSDH, "word delimiters")
+        try require(!hinted.isForced && !hinted.isHearingImpaired, "preserve raw embedded dispositions")
+
         let unsupportedSpanish = track(7, "spa", codec: "dvb_subtitle")
         let spanishPGS = track(8, "spa", codec: "hdmv_pgs_subtitle")
         let all = [english, englishSDH, englishForced, french]
