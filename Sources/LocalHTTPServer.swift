@@ -358,7 +358,7 @@ final class LocalHTTPServer: @unchecked Sendable {
             handle = try FileHandle(forReadingFrom: fileURL)
         } catch {
             logger.error(
-                "HTTP \(status, privacy: .public) no pudo abrir \(fileURL.lastPathComponent, privacy: .private): \(error.localizedDescription, privacy: .public)"
+                "HTTP \(status, privacy: .public) no pudo abrir \(fileURL.lastPathComponent, privacy: .private): \(error.localizedDescription, privacy: .private)"
             )
             deliveryFailureHandler?(error.localizedDescription)
             send(status: 500, reason: "Read Error", body: Data(), type: "text/plain", on: connection)
@@ -495,7 +495,7 @@ final class LocalHTTPServer: @unchecked Sendable {
             )
         } else {
             logger.error(
-                "HTTP \(status, privacy: .public) interrumpido durante el envío progresivo: \(String(describing: error), privacy: .public)"
+                "HTTP \(status, privacy: .public) interrumpido durante el envío progresivo: \(String(describing: error), privacy: .private)"
             )
         }
         activeConnections.removeValue(forKey: ObjectIdentifier(connection))
@@ -721,7 +721,7 @@ final class LocalHTTPServer: @unchecked Sendable {
                 guard let connection else { return }
                 if let error {
                     logger.error(
-                        "HTTP \(status, privacy: .public) falló al enviar \(responseSize, privacy: .public) bytes: \(String(describing: error), privacy: .public)"
+                        "HTTP \(status, privacy: .public) falló al enviar \(responseSize, privacy: .public) bytes: \(String(describing: error), privacy: .private)"
                     )
                     connection.cancel()
                     return

@@ -441,12 +441,7 @@ final class StreamCoordinator {
         }
         airPlay.onPlaybackError = { [weak self] message in
             guard let self else { return }
-            // The UI clock moves immediately on seek; a command echo is not receiver progress.
-            if self.isStreaming, let position = self.recoveryMoviePosition {
-                self.currentTime = self.presentationPosition(forMovie: position)
-                self.saveCurrentPosition(force: true)
-            }
-            self.cleanupRuntime()
+            self.interruptPlayback()
             self.presentError(
                 title: L10n.format("No se pudo reproducir en %@", self.airPlay.destinationName),
                 detail: message)
@@ -454,9 +449,8 @@ final class StreamCoordinator {
 
         airPlay.onAuthorizationRequired = { [weak self] _ in
             guard let self else { return }
-            let retryTime = self.bookmarkPosition
-            self.cleanupRuntime()
-            self.requestAuthorizationRenewal(retryAt: retryTime)
+            self.interruptPlayback()
+            self.requestAuthorizationRenewal(retryAt: self.moviePosition)
         }
         airPlay.onPairingSucceeded = { [weak self] shouldResumePlayback in
             guard let self, shouldResumePlayback, self.selectedURL != nil else { return }
@@ -523,7 +517,7 @@ final class StreamCoordinator {
                         self.playbackPower.end()
                         self.isPreparing = false
                         self.presentError(title: "Falló la prueba AirPlay directa", detail: error.localizedDescription)
-                        self.playbackLogger.error("Prueba directa: \(error.localizedDescription, privacy: .public)")
+                        self.playbackLogger.error("Prueba directa: \(error.localizedDescription, privacy: .private)")
                     }
                 } else if let autostartURL = self.launchOptions.autostartFileURL {
                     self.loadVideo(autostartURL, autoStart: true)
@@ -2898,6 +2892,16 @@ final class StreamCoordinator {
         saveCurrentPosition(force: true)
     }
 
+    private func interruptPlayback() {
+        // The slider can be ahead of the receiver. Save before cleanup drops
+        // the confirmed position and converts the clock back to movie time.
+        if isStreaming, let recoveryMoviePosition {
+            currentTime = presentationPosition(forMovie: recoveryMoviePosition)
+            saveCurrentPosition(force: true)
+        }
+        cleanupRuntime()
+    }
+
     private func saveCurrentPosition(force: Bool) {
         guard let selectedURL, duration > 0 else { return }
         if !force, awaitingSeekPosition || Date().timeIntervalSince(lastHistorySave) < 5 { return }
@@ -2974,21 +2978,24 @@ final class StreamCoordinator {
         lastRebufferEvent = .distantPast
     }
 
+    func localReadFailed(_ reason: String, sessionID: UUID) {
+        guard activeSessionID == sessionID else { return }
+        playbackLogger.error("El servidor local dejó de leer la película: \(reason, privacy: .private)")
+        interruptPlayback()
+        presentError(
+            title: "La transmisión local se ha detenido",
+            detail:
+                "No se pudo leer el vídeo preparado. Pulsa Reproducir para reintentarlo desde la última posición confirmada."
+        )
+    }
+
     private func makeLocalServer(rootDirectory: URL, sessionID: UUID) -> LocalHTTPServer {
         LocalHTTPServer(
             rootDirectory: rootDirectory,
             telemetryClientAddress: airPlay.selectedDevice?.address,
             deliveryFailureHandler: { [weak self] technicalReason in
                 Task { @MainActor [weak self] in
-                    guard let self, self.activeSessionID == sessionID else { return }
-                    self.playbackLogger.error(
-                        "El servidor local dejó de leer la película: \(technicalReason, privacy: .public)"
-                    )
-                    self.cleanupRuntime()
-                    self.hasError = true
-                    self.status = "La transmisión local se ha detenido"
-                    self.detail =
-                        "AirCiller no pudo seguir leyendo la película preparada. Ha cerrado la sesión para evitar una espera infinita. Pulsa Reproducir para continuar desde este punto."
+                    self?.localReadFailed(technicalReason, sessionID: sessionID)
                 }
             },
             telemetryHandler: { [weak self] telemetry in

@@ -58,6 +58,32 @@ end, each with normal playback, a pending seek, an acknowledgement, a stale
 report, confirmation or confirmation followed by a stale report. This does
 not establish what a particular tvOS version reports during a disconnect.
 
+## When a prepared file stops reading or authorization expires
+
+On 27 December, two more interruptions produced different answers to
+“Where will Play resume?” on the Mac. At `77ed606`, after an accepted
+08:51 and a pending jump to 12:15, both a simulated local read failure
+and cancelling a renewal left the slider and next Play at 12:15. Both
+lists still held the earlier periodic save at 08:32.
+
+The coordinator now restores the accepted position before session teardown
+for either interruption, as it already did on a control error. It writes
+the original movie clock to both lists. A stale server callback cannot stop
+a replacement session. A pending action is not an accepted position.
+
+In the isolated coordinator fixture the slider, next Play, Playlist and
+Recents agreed in 16 of 16 cases, up from 8 of 16. The four exits were
+local Stop, control error, cancelled renewal and a read failure. Each
+ran paused, waiting for a seek, after confirmation, and before the first
+report. No receiver, credentials or real renewal were involved.
+
+Two additional exercises used the app's HTTP server bound to loopback
+only. Closing an unfinished range left the session active. A second
+request received a 206 response; truncating the synthetic 48 MiB file
+while that range was in flight interrupted the session. Both the plain
+clock and an injected 1.25 s video offset restored 08:51 in the lists,
+the window and the next Play. The synthetic bytes were not played.
+
 ## What survived downgrading the data reader
 
 Separate executables compiled from the library store and models at the 0.19.5

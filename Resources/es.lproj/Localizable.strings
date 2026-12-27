@@ -186,7 +186,7 @@
 "OpenSubtitles devolvió HTTP %lld: %@" = "OpenSubtitles devolvió HTTP %lld: %@";
 "OpenSubtitles devolvió HTTP %lld." = "OpenSubtitles devolvió HTTP %lld.";
 "La transmisión local se ha detenido" = "La transmisión local se ha detenido";
-"AirCiller no pudo seguir leyendo la película preparada. Ha cerrado la sesión para evitar una espera infinita. Pulsa Reproducir para continuar desde este punto." = "AirCiller no pudo seguir leyendo la película preparada. Ha cerrado la sesión para evitar una espera infinita. Pulsa Reproducir para continuar desde este punto.";
+"No se pudo leer el vídeo preparado. Pulsa Reproducir para reintentarlo desde la última posición confirmada." = "No se pudo leer el vídeo preparado. Pulsa Reproducir para reintentarlo desde la última posición confirmada.";
 
 /* AirPlay */
 "Buscando…" = "Buscando…";

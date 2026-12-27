@@ -184,7 +184,7 @@
 "OpenSubtitles devolvió HTTP %lld: %@" = "OpenSubtitles returned HTTP %lld: %@";
 "OpenSubtitles devolvió HTTP %lld." = "OpenSubtitles returned HTTP %lld.";
 "La transmisión local se ha detenido" = "The Local Stream Stopped";
-"AirCiller no pudo seguir leyendo la película preparada. Ha cerrado la sesión para evitar una espera infinita. Pulsa Reproducir para continuar desde este punto." = "AirCiller could no longer read the prepared movie, so it closed the session instead of leaving Apple TV loading indefinitely. Press Play to continue from this point.";
+"No se pudo leer el vídeo preparado. Pulsa Reproducir para reintentarlo desde la última posición confirmada." = "AirCiller couldn’t read the prepared video. Press Play to retry from the last confirmed position.";
 
 /* AirPlay */
 "Buscando…" = "Searching…";

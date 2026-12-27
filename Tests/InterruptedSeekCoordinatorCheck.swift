@@ -79,9 +79,10 @@ extension LibraryCoordinatorSmokeTest {
             HistoryStore.saveRecent(savedRecent)
         }
         let item = QueueMediaItem(path: file.path, title: "Test", lastPosition: 12, duration: info.duration)
-        enum Exit { case local, remote, failure, end }
+        enum Exit { case local, remote, failure, readFailure, authorization, end }
         for (exit, confirmed) in [
             (Exit.local, false), (.remote, false), (.failure, false), (.remote, true), (.end, false),
+            (.readFailure, false), (.readFailure, true), (.authorization, false), (.authorization, true),
         ] {
             HistoryStore.saveQueue([item])
             HistoryStore.saveRecent([])
@@ -121,6 +122,18 @@ extension LibraryCoordinatorSmokeTest {
             case .local: model.stop()
             case .remote: report(#"{"event":"stopped"}"#)
             case .failure: report(#"{"event":"error","message":"Synthetic link closure"}"#)
+            case .readFailure:
+                guard let session = model.timelineSessionID else { preconditionFailure("Missing session") }
+                model.localReadFailed("Previous file", sessionID: UUID())
+                try require(model.timelineSessionID == session && !model.hasError, "Ignore a late read failure")
+                model.localReadFailed("Synthetic short read", sessionID: session)
+                try require(model.hasError, "An interrupted transfer needs actionable feedback")
+            case .authorization:
+                // With no destination, the controller cannot start real pairing.
+                precondition(controller.selectedDevice == nil)
+                report(#"{"event":"error","reason":"authorizationRequired"}"#)
+                try require(controller.isPairingPresented, "Renewal was not reached")
+                controller.cancelPairing()
             case .end: report(#"{"event":"ended"}"#)
             }
             let saved = HistoryStore.loadQueue().first
@@ -129,6 +142,14 @@ extension LibraryCoordinatorSmokeTest {
             try require((saved?.watched == true) == (exit == .end), "Only natural completion marks watched")
             let recent = HistoryStore.loadRecent().first?.lastPosition ?? -1
             try require(abs(recent - (exit == .end ? 0 : expected)) < 1, "Wrong recent resume point: \(exit)")
+            if exit == .readFailure || exit == .authorization {
+                try require(!model.isStreaming && !model.playbackPowerIsActiveForChecks, "Interrupted session retained")
+                try require(abs(model.currentTime - expected) < 1, "Slider not restored after \(exit)")
+                controller.simulateDiscovery(nil)
+                model.start()
+                try require(
+                    abs((model.discoveryStartTime ?? -1) - expected) < 1, "Retry lost the confirmed point: \(exit)")
+            }
         }
     }
 }
