@@ -1237,8 +1237,7 @@ final class AirPlayController {
 
     private func resetTimeline(position: Double, duration: Double) {
         seekReconciliation.reset()
-        timelineTask?.cancel()
-        timelineTask = nil
+        stopTimelineClock()
         timelinePosition = max(0, position)
         timelineDuration = max(0, duration)
         timelineIsPlaying = false
@@ -1259,7 +1258,7 @@ final class AirPlayController {
         }
         timelineIsPlaying = playing
         timelineReferenceDate = Date()
-        if playing { startTimelineTaskIfNeeded() }
+        if playing { startTimelineTaskIfNeeded() } else { stopTimelineClock() }
         publishTimeline()
         if event.source != "command" {
             onReceiverPlaybackUpdate?(
@@ -1300,6 +1299,11 @@ final class AirPlayController {
         seekReconciliation.reset()
         updateTimelineClock()
         timelineIsPlaying = false
+        stopTimelineClock()
+    }
+
+    // Pausing needs neither interpolation nor the teardown of a pending seek.
+    private func stopTimelineClock() {
         timelineTask?.cancel()
         timelineTask = nil
     }

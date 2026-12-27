@@ -79,9 +79,9 @@ extension LibraryCoordinatorSmokeTest {
             HistoryStore.saveRecent(savedRecent)
         }
         let item = QueueMediaItem(path: file.path, title: "Test", lastPosition: 12, duration: info.duration)
-        enum Exit { case local, remote, failure, readFailure, authorization, end }
+        enum Exit { case local, remote, failure, readFailure, authorization, end, paused }
         for (exit, confirmed) in [
-            (Exit.local, false), (.remote, false), (.failure, false), (.remote, true), (.end, false),
+            (Exit.local, false), (.remote, false), (.failure, false), (.remote, true), (.end, false), (.paused, true),
             (.readFailure, false), (.readFailure, true), (.authorization, false), (.authorization, true),
         ] {
             HistoryStore.saveQueue([item])
@@ -99,6 +99,13 @@ extension LibraryCoordinatorSmokeTest {
             let commands = try controller.captureCommandsForChecks {
                 id = controller.beginEventTestSession(position: 500, duration: info.duration)
                 report(#"{"event":"playing","position":531}"#)
+                if exit == .paused {
+                    report(#"{"event":"paused","source":"receiver","position":531.75}"#)
+                    precondition(
+                        HistoryStore.loadQueue().first?.lastPosition == 531.75
+                            && HistoryStore.loadRecent().first?.lastPosition == 531.75,
+                        "The pause point must survive an immediate exit")
+                }
                 model.seek(to: 600)
                 model.seek(to: 735)
                 precondition(controller.pause())  // Flush the actual coalesced request.
@@ -115,11 +122,29 @@ extension LibraryCoordinatorSmokeTest {
             let request = seek?["requestID"] as? String ?? ""
             try require(!request.isEmpty, "A seek must have an identity")
             report(#"{"event":"seeked","position":735,"source":"command","requestID":"\#(request)"}"#)
-            if confirmed { report(#"{"event":"status","position":735.1,"playing":true}"#) }
-            report(#"{"event":"status","position":600,"playing":true}"#)
+            if exit == .paused {
+                report(#"{"event":"paused","source":"command","position":735}"#)
+                report(#"{"event":"paused","source":"receiver"}"#)
+                report(#"{"event":"status","position":600,"playing":false}"#)
+                try require(
+                    HistoryStore.loadQueue().first?.lastPosition == 531.75
+                        && HistoryStore.loadRecent().first?.lastPosition == 531.75,
+                    "Unconfirmed seek saved over a pause")
+                report(#"{"event":"status","position":735.1,"playing":false}"#)
+                let receipt = HistoryStore.loadRecent().first
+                report(#"{"event":"status","position":735.1,"playing":false}"#)
+                try require(
+                    !model.isPlaying && model.playbackPowerIsActiveForChecks
+                        && HistoryStore.loadQueue().first?.lastPosition == 735.1 && receipt?.lastPosition == 735.1
+                        && HistoryStore.loadRecent().first?.lastOpened == receipt?.lastOpened,
+                    "Persist a paused seek once, while keeping playback available")
+            } else {
+                if confirmed { report(#"{"event":"status","position":735.1,"playing":true}"#) }
+                report(#"{"event":"status","position":600,"playing":true}"#)
+            }
             try require(model.currentTime >= 735, "A late report cannot rewind the slider")
             switch exit {
-            case .local: model.stop()
+            case .local, .paused: model.stop()
             case .remote: report(#"{"event":"stopped"}"#)
             case .failure: report(#"{"event":"error","message":"Synthetic link closure"}"#)
             case .readFailure:

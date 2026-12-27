@@ -392,11 +392,21 @@ final class StreamCoordinator {
 
         airPlay.onDiscoverySettled = { [weak self] in self?.finishDiscoveryStart() }
         airPlay.onReceiverPlaybackUpdate = { [weak self] observation in
-            self?.remoteReceiverObservation = observation
+            guard let self else { return }
+            let previous = self.remoteReceiverObservation
+            self.remoteReceiverObservation = observation
             if let position = observation.position {
-                self?.awaitingSeekPosition = false
-                self?.recoveryMoviePosition =
-                    self?.activeMovieTimeline?.sourcePosition(forPresentation: position) ?? position
+                let pending = self.awaitingSeekPosition
+                self.awaitingSeekPosition = false
+                self.recoveryMoviePosition =
+                    self.activeMovieTimeline?.sourcePosition(forPresentation: position) ?? position
+                // The paused clock does not tick. Persist an accepted pause
+                // or seek now, never a command echo or an unchanged heartbeat.
+                if self.isStreaming, !observation.playing,
+                    pending || previous?.playing != false || previous?.position != position
+                {
+                    self.saveCurrentPosition(force: true)
+                }
             }
         }
         airPlay.onPlaybackUpdate = { [weak self] position, reportedDuration, playing in
@@ -437,7 +447,7 @@ final class StreamCoordinator {
                     self.detail = L10n.text("La reproducción está sincronizada con el receptor.")
                 }
             }
-            self.saveCurrentPosition(force: false)
+            if playing { self.saveCurrentPosition(force: false) }
         }
         airPlay.onPlaybackWaiting = { [weak self] isRebuffering in
             guard let self, isRebuffering else { return }
