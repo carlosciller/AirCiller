@@ -112,6 +112,7 @@ final class StreamCoordinator {
     var chapters: [MediaChapter] = []
     var selectedAudioID: String?
     var selectedSubtitleID: String?
+    private(set) var movieFileIssue: String?
     private(set) var subtitleFileIssue: String?
     var audioDelay: Double = 0
     var subtitleDelay: Double = 0
@@ -273,13 +274,11 @@ final class StreamCoordinator {
     #if AIRCILLER_UI_CHECKS
         @ObservationIgnored var captureHLSRequestForChecks:
             ((Double, AudioTrack?, SubtitleTrack?, AudioOutputMode) -> Void)?
-        func setSyntheticMediaForChecks(
-            _ info: MediaProbe, url: URL = URL(fileURLWithPath: "/synthetic-library/remote-controls.mkv")
-        ) {
+        func setSyntheticMediaForChecks(_ info: MediaProbe, url: URL) {
             precondition(CommandLine.arguments.contains("--skip-device-scan"))
             selectedURL = url
             probeInfo = info
-            probedSource = try? PreparedMediaCache.SourceIdentity(url)
+            probedSource = Self.movieSource(url)
             audioTracks = info.audioTracks
             subtitleTracks = info.subtitleTracks
         }
@@ -1238,12 +1237,14 @@ final class StreamCoordinator {
         playLibraryItem(item.url)
     }
 
-    // A missing successor must not leave the completed movie's tracks and
-    // Play command attached to the new error. Do not mark the successor as opened.
-    private func selectUnpreparedMovie(_ url: URL, startingAt requestedStart: Double? = nil) {
-        removedPlayback = nil
-        selectedURL = url
-        removedCurrentRecent = false
+    // Resolve a movie symlink again on each request. The cache's own
+    // storage must still reject symlinks.
+    private static func movieSource(_ url: URL) -> PreparedMediaCache.SourceIdentity? {
+        if let source = try? PreparedMediaCache.SourceIdentity(url) { return source }
+        return try? PreparedMediaCache.SourceIdentity(url.resolvingSymlinksInPath())
+    }
+
+    private func clearAnalysis() {
         probeInfo = nil
         probedSource = nil
         audioTracks = []
@@ -1261,6 +1262,15 @@ final class StreamCoordinator {
         streamTelemetry = .empty
         rebufferEvents = 0
         lastRebufferEvent = .distantPast
+    }
+
+    // A missing successor must not leave the completed movie's tracks and
+    // Play command attached to the new error. Do not mark the successor as opened.
+    private func selectUnpreparedMovie(_ url: URL, startingAt requestedStart: Double? = nil) {
+        removedPlayback = nil
+        selectedURL = url
+        removedCurrentRecent = false
+        clearAnalysis()
         let queued = queueItems.first(where: { $0.path == url.path })
         currentTime =
             requestedStart
@@ -1292,13 +1302,17 @@ final class StreamCoordinator {
             with: Task { [weak self] in
                 guard let self else { return }
                 do {
-                    let source = try? PreparedMediaCache.SourceIdentity(url)
+                    let source = Self.movieSource(url)
                     let info = try await MediaProbeService.probe(url: url)
                     try Task.checkCancellation()
                     guard let analysis = self.activeAnalysis, analysis.id == analysisID else { return }
                     let automaticStartID = analysis.autoStart ? self.automaticStartWait.begin() : nil
                     self.activeAnalysis = nil
                     self.probedSource = source
+                    guard self.validateMovieSource(url) else {
+                        if let automaticStartID { self.automaticStartWait.finish(automaticStartID) }
+                        return
+                    }
                     self.probeInfo = info
                     self.audioTracks = info.audioTracks
                     self.subtitleTracks = info.subtitleTracks
@@ -1415,10 +1429,7 @@ final class StreamCoordinator {
 
     private func continueStart(at requestedTime: Double) {
         guard let selectedURL, let info = probeInfo else { return }
-        guard FileManager.default.fileExists(atPath: selectedURL.path) else {
-            presentError(title: "No se encuentra el archivo", detail: "Puede haberse movido o eliminado.")
-            return
-        }
+        guard validateMovieSource(selectedURL) else { return }
         guard validateSubtitleSource(selectedSubtitleID) else { return }
         guard airPlay.selectedDevice != nil else {
             discoveryStartTime = requestedTime
@@ -1595,6 +1606,10 @@ final class StreamCoordinator {
         guard showConversionAlert, let audio = remoteConversionAudio, audio == audioForConversion else { return }
         let edit = pendingTrackEdit
         showConversionAlert = false
+        guard let selectedURL, validateMovieSource(selectedURL) else {
+            trackChange?.declined = true
+            return
+        }
         if let edit {
             guard validateSubtitleSource(edit.subtitleID) else {
                 trackChange?.declined = true
@@ -1671,6 +1686,36 @@ final class StreamCoordinator {
         return true
     }
 
+    // Track IDs are stream indices in one particular file. Do not send them
+    // (or a conversion decision) to a replacement at the same path.
+    private func validateMovieSource(_ url: URL) -> Bool {
+        let current = Self.movieSource(url)
+        if let current, current == probedSource {
+            movieFileIssue = nil
+            unavailableLibraryPaths.remove(url.path)
+            return true
+        }
+        let missing = current == nil
+        subtitleFileIssue = nil
+        if isStreaming {
+            movieFileIssue = L10n.text(
+                missing
+                    ? "Falta el vídeo original. Vuelve a conectar el disco y aplica los cambios de nuevo."
+                    : "El vídeo original ha cambiado. Para cambiar de pista, detén la reproducción y vuelve a abrirlo.")
+        } else {
+            if missing { unavailableLibraryPaths.insert(url.path) }
+            mediaAnalysisTasks.cancelAll()
+            playlistAudioConsent.reset()
+            clearAnalysis()
+            presentError(
+                title: missing ? "No se encuentra el archivo" : "El archivo ha cambiado",
+                detail: missing
+                    ? "Puede haberse movido o eliminado." : "Vuelve a analizar el vídeo para comprobar sus pistas."
+            )
+        }
+        return false
+    }
+
     private func validateSubtitleSource(_ id: String?) -> Bool {
         guard let id else {
             subtitleFileIssue = nil
@@ -1691,14 +1736,18 @@ final class StreamCoordinator {
 
     @discardableResult
     func applyTrackSettings(_ proposed: TrackSettings? = nil) -> Bool {
+        if let proposed, !commandAvailability.canEditTracks || proposed == trackSettings { return false }
         let settings = proposed ?? trackSettings
-        guard validateSubtitleSource(settings.subtitleID) else { return false }
+        guard probeInfo != nil, let selectedURL, validateMovieSource(selectedURL),
+            validateSubtitleSource(settings.subtitleID)
+        else {
+            return false
+        }
         if let reason = subtitleTracks.first(where: { $0.id == settings.subtitleID })?.unsupportedReason {
             presentError(title: "Subtítulo no disponible todavía", detail: reason)
             return false
         }
         if let proposed {
-            guard commandAvailability.canEditTracks, proposed != trackSettings else { return false }
             if isStreaming, proposed.audioOutputMode == .original,
                 let audio = audioTracks.first(where: { $0.id == proposed.audioID }), !audio.canPassThrough
             {
@@ -1850,7 +1899,7 @@ final class StreamCoordinator {
             case .continueSeason(let time): time
             case .restart: 0
             }
-        if selectedURL == url, probeInfo != nil, probedSource?.isCurrent() == true {
+        if selectedURL == url, probeInfo != nil, let probedSource, Self.movieSource(url) == probedSource {
             // Restart ends session permission, not the inspector's choices for this file.
             if action == .restart { stop() }
             let watched = queueItems.first(where: { $0.path == url.path })?.watched == true
@@ -3127,6 +3176,7 @@ final class StreamCoordinator {
     }
 
     private func cleanupRuntime(preservingTrackChange: Bool = false) {
+        movieFileIssue = nil
         subtitleFileIssue = nil
         if !preservingTrackChange { trackChange = nil }
         if pendingTrackEdit != nil { showConversionAlert = false }

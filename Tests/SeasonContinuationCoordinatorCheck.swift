@@ -218,6 +218,26 @@ enum SeasonContinuationCoordinatorCheck {
         }
 
         // Even a same-size replacement must not inherit stale track indices.
+        model.beginSyntheticPlaybackSessionForChecks()
+        let active = model.timelineSessionID
+        let previous = model.trackSettings
+        var removeSubtitle = previous
+        removeSubtitle.subtitleID = nil
+        try Data().write(to: item.url, options: .atomic)
+        precondition(!model.applyTrackSettings(removeSubtitle) && model.movieFileIssue != nil)
+        precondition(model.timelineSessionID == active && model.trackSettings == previous && !model.hasError)
+        model.stop()
+        model.togglePlayback()
+        precondition(model.hasError && model.probeInfo == nil && model.movieFileIssue == nil)
+        precondition(model.discoveryStartTime == nil && !model.playbackPowerIsActiveForChecks)
+        precondition(model.selectedSubtitle == nil && model.audioTracks.isEmpty && model.subtitleTracks.isEmpty)
+        model.reanalyzeSelection(item.url)
+        precondition(model.isAnalyzing && !model.hasError && !model.playbackPowerIsActiveForChecks)
+        model.stop()
+
+        // Play from the list probes and starts, rather than reusing a stale probe.
+        model.setSyntheticMediaForChecks(info, url: item.url)
+        model.selectedSubtitleID = info.subtitleTracks[0].id
         try Data().write(to: item.url, options: .atomic)
         model.playQueueItem(item)
         precondition(model.isAnalyzing && model.selectedSubtitleID == nil)

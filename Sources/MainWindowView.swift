@@ -376,7 +376,7 @@ struct ContentView: View {
                 playAction
             case .playing, .paused:
                 transport
-                if let message = coordinator.subtitleFileIssue
+                if let message = coordinator.movieFileIssue ?? coordinator.subtitleFileIssue
                     ?? (coordinator.hasError ? L10n.text(coordinator.detail) : nil)
                 {
                     Text(message)

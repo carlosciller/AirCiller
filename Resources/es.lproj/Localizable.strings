@@ -282,6 +282,10 @@
 "No se pudo analizar la película" = "No se pudo analizar la película";
 "No se encuentra el archivo" = "No se encuentra el archivo";
 "Puede haberse movido o eliminado." = "Puede haberse movido o eliminado.";
+"Falta el vídeo original. Vuelve a conectar el disco y aplica los cambios de nuevo." = "Falta el vídeo original. Vuelve a conectar el disco y aplica los cambios de nuevo.";
+"El vídeo original ha cambiado. Para cambiar de pista, detén la reproducción y vuelve a abrirlo." = "El vídeo original ha cambiado. Para cambiar de pista, detén la reproducción y vuelve a abrirlo.";
+"El archivo ha cambiado" = "El archivo ha cambiado";
+"Vuelve a analizar el vídeo para comprobar sus pistas." = "Vuelve a analizar el vídeo para comprobar sus pistas.";
 "Pulsa Buscar Apple TV y selecciona el receptor antes de reproducir." = "Pulsa Buscar Apple TV y selecciona el receptor antes de reproducir.";
 "Comprobando autorización de AirPlay…" = "Comprobando autorización de AirPlay…";
 "AirCiller continuará automáticamente cuando macOS confirme el acceso seguro." = "AirCiller continuará automáticamente cuando macOS confirme el acceso seguro.";

@@ -1629,8 +1629,13 @@ struct LibraryCoordinatorSmokeTest {
         controller.simulateDiscovery(devices)
         try require(
             coordinator.status == "idle" && controller.selectedDeviceID == "B", "Consumed Play cannot fire twice")
+        try require(
+            coordinator.probeInfo == nil && !coordinator.commandAvailability.canTogglePlayback
+                && coordinator.unavailableLibraryPaths.contains(file.path), "Loss during discovery retires the probe")
         controller.simulateDiscovery([])
         try Data().write(to: file)
+        // The recreated file needs a fresh probe before the independent retry case.
+        coordinator.setSyntheticMediaForChecks(info, url: file)
         controller.simulateDiscovery(nil)
         coordinator.start(at: 24)
         controller.simulateDiscovery([])
@@ -1648,6 +1653,9 @@ struct LibraryCoordinatorSmokeTest {
 
     @MainActor
     private static func checkUnchangedRemoteSettings() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
         let coordinator = StreamCoordinator(libraryRecovery: nil)
         let audio = AudioTrack(
             streamIndex: 1, codec: "aac", profile: nil, channels: 2,
@@ -1658,7 +1666,8 @@ struct LibraryCoordinatorSmokeTest {
                 videoCodec: "h264", videoProfile: nil, videoLevel: nil, hevcCodecIdentifier: nil,
                 width: 1280, height: 720, frameRate: "24/1", colorTransfer: nil,
                 isDolbyVision: false, dolbyVisionProfile: nil, dolbyVisionLevel: nil,
-                dolbyVisionCompatibilityID: nil, audioTracks: [audio], subtitleTracks: [], chapters: []))
+                dolbyVisionCompatibilityID: nil, audioTracks: [audio], subtitleTracks: [], chapters: []),
+            url: file)
         coordinator.selectedAudioID = audio.id
         let key = Data(repeating: 12, count: 32)
         let control = RemotePlaybackControl(coordinator: coordinator, installationKey: key)
