@@ -25,6 +25,22 @@ struct TrackMetadataSmokeTest {
             throw NSError(domain: "TrackMetadataSmokeTest.AudioName", code: 1)
         }
 
+        let alternate = AudioTrack(
+            streamIndex: 9, codec: "ac3", profile: nil, channels: 6, channelLayout: "5.1",
+            language: "eng", title: audio.title, isDefault: false)
+        let duplicate = AudioTrack(
+            streamIndex: 7, codec: audio.codec, profile: nil, channels: 6, channelLayout: "5.1",
+            language: "eng", title: audio.title, isDefault: false)
+        let audioChoices = InspectorTrackOption.audio([audio, alternate, duplicate])
+        precondition(audioChoices.map(\.id) == [audio.id, alternate.id, duplicate.id])
+        precondition(
+            audioChoices.map(\.name) == [
+                "#1 · English 5.1 · E-AC-3", "English 5.1 · AC-3",
+                "#7 · English 5.1 · E-AC-3",
+            ])
+        precondition(audioChoices.map(\.detail) == audioChoices.map { $0.name + " · 5.1" })
+        precondition(InspectorTrackOption.audio([audio]).first?.name == audio.originalName)
+
         let spanishDefaultAudio = AudioTrack(
             streamIndex: 2,
             codec: "aac",
@@ -61,9 +77,13 @@ struct TrackMetadataSmokeTest {
                 == [englishAlternateAudio, audio],
             englishAlternateAudio.sessionSummary(outputMode: .original).contains("Atmos"),
             audio.sessionSummary(outputMode: .original).contains("5.1"),
+            englishAlternateAudio.inspectorDetail(outputMode: .original) == "English · Atmos",
+            audio.inspectorDetail(outputMode: .original) == "English · 5.1",
             AudioOutputMode.allCases.filter({ $0 != .original }).allSatisfy({ mode in
                 englishAlternateAudio.sessionSummary(outputMode: mode) == englishAlternateAudio.interpretedName
                     && audio.sessionSummary(outputMode: mode) == audio.interpretedName
+                    && englishAlternateAudio.inspectorDetail(outputMode: mode) == "English"
+                    && audio.inspectorDetail(outputMode: mode) == "English"
             })
         else {
             throw NSError(domain: "TrackMetadataSmokeTest.OutputSummary", code: 15)
@@ -77,6 +97,30 @@ struct TrackMetadataSmokeTest {
             throw NSError(domain: "TrackMetadataSmokeTest.AudioPreference", code: 10)
         }
 
+        let choices = LanguageNames.playbackPreferenceOptions
+        let languageCodes = Set(choices.map(\.code))
+        guard languageCodes.count == choices.count,
+            choices.allSatisfy({ !$0.name.isEmpty && LanguageNames.canonical($0.code) == $0.code }),
+            languageCodes.isSuperset(of: [
+                "spa", "eng", "cat", "fra", "deu", "ita", "por", "jpn", "kor", "nld", "zho", "rus", "tur", "pol",
+            ]),
+            LanguageNames.canonical("en-US") == "eng", LanguageNames.canonical("dut") == "nld",
+            LanguageNames.canonical("invalid-seed") == nil,
+            LanguageNames.canonical("fre") == "fra", LanguageNames.canonical("zh-Hans") == "zho"
+        else { throw NSError(domain: "TrackMetadataSmokeTest.PlaybackLanguages", code: 17) }
+        let spanishMaster = AudioTrack(
+            streamIndex: 9, codec: "aac", profile: nil, channels: 2, channelLayout: "stereo",
+            language: "es-ES", title: "Castellano (from English master)", isDefault: true)
+        guard
+            AudioTrackSelection.preferredTrack(
+                in: [spanishMaster, englishAlternateAudio], language: "eng") == englishAlternateAudio,
+            AudioTrackSelection.preferredTrack(in: [spanishMaster], language: "eng") == nil,
+            AudioTrackSelection.preferredTrack(in: [spanishMaster], language: "spa") == spanishMaster,
+            LanguageNames.matches(preferred: "spa", language: nil, title: "Español 5.1"),
+            LanguageNames.matches(preferred: "eng", language: " UND ", title: "English stereo"),
+            !LanguageNames.matches(preferred: "eng", language: "hin", title: "Hindi from English master")
+        else { throw NSError(domain: "TrackMetadataSmokeTest.LanguageBeforeTitle", code: 16) }
+
         let englishSDH = SubtitleTrack(
             streamIndex: 2,
             codec: "subrip",
@@ -87,9 +131,47 @@ struct TrackMetadataSmokeTest {
             isHearingImpaired: true,
             externalPath: nil
         )
-        guard englishSDH.displayName == "English SDH" else {
+        let longPGS = SubtitleTrack(
+            streamIndex: 4, codec: "hdmv_pgs_subtitle", language: "eng",
+            title: "English · Music and dialogue (hearing impaired)",
+            isDefault: false, isForced: false, isHearingImpaired: true, externalPath: nil)
+        let external = SubtitleTrack(
+            streamIndex: nil, codec: "subrip", language: nil, title: nil,
+            isDefault: false, isForced: false, isHearingImpaired: false, externalPath: "/sample/Captions.srt")
+        let untagged = SubtitleTrack(
+            streamIndex: 6, codec: "ass", language: nil, title: "Captions",
+            isDefault: false, isForced: true, isHearingImpaired: true, externalPath: nil)
+        let sidecar = SubtitleTrack(
+            streamIndex: nil, codec: "subrip", language: "spa", title: "SDH",
+            isDefault: false, isForced: false, isHearingImpaired: true, externalPath: "/sample/Film.spa.SDH.srt")
+        guard englishSDH.displayName == "English SDH", englishSDH.inspectorDetail == nil,
+            sidecar.inspectorDetail == LanguageNames.name(for: "spa") + " · SDH",
+            sidecar.displayName.contains(L10n.text("externos")) && sidecar.displayName.contains("Film.spa.SDH"),
+            external.inspectorDetail == L10n.text("externos"),
+            external.interpretedName == L10n.text("Subtítulos") + " " + L10n.text("externos"),
+            untagged.inspectorDetail == L10n.text("forzados") + " SDH",
+            untagged.interpretedName == L10n.text("Subtítulos") + " " + L10n.text("forzados") + " SDH",
+            longPGS.inspectorDetail == "English · SDH", longPGS.displayName.contains("Music and dialogue"),
+            longPGS.selectionNotice != nil, longPGS.stylingNotice != nil, englishSDH.selectionNotice == nil
+        else {
             throw NSError(domain: "TrackMetadataSmokeTest.SubtitleName", code: 2)
         }
+
+        let similarPGS = SubtitleTrack(
+            streamIndex: 8, codec: "hdmv_pgs_subtitle", language: "eng", title: englishSDH.title,
+            isDefault: false, isForced: false, isHearingImpaired: true, externalPath: nil)
+        let otherExternal = SubtitleTrack(
+            streamIndex: nil, codec: "srt", language: nil, title: nil,
+            isDefault: false, isForced: false, isHearingImpaired: false, externalPath: "/other/Captions.srt")
+        let subtitleChoices = InspectorTrackOption.subtitles([englishSDH, similarPGS, longPGS, external, otherExternal])
+        precondition(
+            subtitleChoices.map(\.name) == [
+                "English SDH · SRT", "English SDH · PGS", longPGS.originalName,
+                "4/5 · Captions · SRT", "5/5 · Captions · SRT",
+            ])
+        precondition(subtitleChoices[2].detail == longPGS.displayName)
+        precondition(Set(subtitleChoices.map(\.detail)).count == 5)
+        precondition(!subtitleChoices.contains { $0.detail.contains("/other/") || $0.detail.contains("/sample/") })
 
         let englishRegular = SubtitleTrack(
             streamIndex: 500,
@@ -305,6 +387,10 @@ struct TrackMetadataSmokeTest {
         let wholeSeason = QueueOrdering(queue, row: .season("/single"))
         guard onlyEpisode?.canMoveDown == false, onlyEpisode?.canMoveUp == false,
             onlyEpisode?.moving(before: nil) == nil,
+            onlyEpisode?.neighbourAfterRemoval == .item(queue[3].id),
+            QueueOrdering([queue[1]], row: .item(queue[1].id))?.neighbourAfterRemoval == nil,
+            QueueOrdering(queue, row: .item(queue[3].id))?.neighbourAfterRemoval == .season("/single"),
+            QueueOrdering(titles, row: .item(titles[0].id))?.neighbourAfterRemoval == .item(titles[1].id),
             wholeSeason?.moving(before: nil) == [queue[0], queue[2], queue[3], queue[4], queue[1]],
             wholeSeason?.moving(before: "/missing") == nil,
             wholeSeason?.moving(by: 1) == wholeSeason?.moving(before: nil)
@@ -313,6 +399,7 @@ struct TrackMetadataSmokeTest {
         // Every insertion boundary, including the two that leave the source in place.
         for (from, slot) in slots.enumerated() {
             guard let order = QueueOrdering(queue, row: .item(queue[slot].id)),
+                order.neighbourAfterRemoval == .item(queue[slots[from == 2 ? 1 : from + 1]].id),
                 order.moving(before: queue[1].id) == nil, order.moving(before: queue[3].id) == nil
             else { throw NSError(domain: "TrackMetadataSmokeTest.CrossSeason", code: 14) }
             for boundary in 0...slots.count {

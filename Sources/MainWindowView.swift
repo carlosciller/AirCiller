@@ -8,23 +8,16 @@ struct ContentView: View {
     @Bindable var coordinator: StreamCoordinator
     let appDelegate: AirCillerAppDelegate
     @Environment(\.undoManager) private var undoManager
-    @WindowState private var libraryTab: LibraryTab = .playlist
     @WindowState private var showingTracks = true
     @WindowState private var trackEditingID = UUID()
     @WindowState private var showingStreamInfo = false
-    @WindowState private var isScrubbing = false
-    @WindowState private var scrubTime: Double = 0
-    @FocusState private var focusedControl: Control?
-    private enum Control: Hashable { case play, stop, open, selection }
+    @WindowState private var scrub = TimelineScrub()
+    @FocusState private var focusedControl: SessionPresentation.Control?
 
     var body: some View {
         NavigationSplitView {
-            LibrarySidebar(
-                coordinator: coordinator,
-                selectedTab: $libraryTab,
-                selectedRecentID: $coordinator.focusedRecentItemID
-            )
-            .navigationSplitViewColumnWidth(min: 190, ideal: 225, max: 310)
+            LibrarySidebar(coordinator: coordinator)
+                .navigationSplitViewColumnWidth(min: 190, ideal: 225, max: 310)
         } detail: {
             mainContent
                 .background(.background)
@@ -60,10 +53,10 @@ struct ContentView: View {
                         }
                         .help("Detener")
                         .disabled(!coordinator.commandAvailability.canStop)
-                        .focused($focusedControl, equals: .stop)
                     }
                     ToolbarItem(placement: .primaryAction) {
                         AirPlayDevicePicker(controller: coordinator.airPlay)
+                            .disabled(coordinator.isPreparing)
                     }
                     ToolbarItemGroup(placement: .primaryAction) {
                         Button {
@@ -100,47 +93,35 @@ struct ContentView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .sheet(isPresented: $coordinator.showConversionAlert) {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Opciones para reproducir el audio").font(.headline)
-                Text(L10n.text(coordinator.conversionReason))
-                    .fixedSize(horizontal: false, vertical: true)
-                let tracks = coordinator.selectedAudio?.originalAlternatives(in: coordinator.audioTracks) ?? []
-                if !tracks.isEmpty {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach(tracks) { track in
-                                Button(
-                                    L10n.format(
-                                        "Usar %@ sin convertir",
-                                        "#\(track.streamIndex) · " + track.displayName + " · "
-                                            + track.technicalDescription)
-                                ) {
-                                    coordinator.useOriginalAlternative(track)
-                                }
-                            }
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(height: CGFloat(min(tracks.count, 5)) * 36)
-                }
-                Divider()
-                HStack {
-                    Button("Cancelar", role: .cancel) { coordinator.cancelAudioConversion() }
-                        .keyboardShortcut(.cancelAction)
-                    Spacer()
-                    if coordinator.canOfferLosslessAudioConversion {
-                        Button("Convertir a FLAC sin pérdida") { coordinator.confirmAudioConversion(to: .losslessFLAC) }
-                    }
-                    Button("Convertir a E-AC-3 (hasta 5.1)") { coordinator.confirmAudioConversion() }
+            let request = coordinator.remoteConversionDecisionID
+            let selected = coordinator.audioForConversion
+            AudioPlaybackOptions(
+                reason: coordinator.conversionReason,
+                alternatives: selected?.originalAlternatives(in: coordinator.audioTracks) ?? [],
+                unchangedOriginalID: coordinator.unchangedOriginalID,
+                offersFLAC: coordinator.canOfferLosslessAudioConversion
+            ) { choice in
+                guard request != nil, request == coordinator.remoteConversionDecisionID else { return }
+                switch choice {
+                case .cancel:
+                    coordinator.cancelAudioConversion()
+                case .use(let track):
+                    guard selected == coordinator.audioForConversion else { return }
+                    coordinator.useOriginalAlternative(track)
+                case .convert(let mode):
+                    guard selected == coordinator.audioForConversion else { return }
+                    coordinator.confirmAudioConversion(to: mode)
                 }
             }
-            .padding(20)
-            .frame(width: 540)
-            .interactiveDismissDisabled()
         }
         .sheet(
             isPresented: Binding(
                 get: { coordinator.airPlay.isPairingPresented },
-                set: { coordinator.airPlay.isPairingPresented = $0 }
+                set: { presented in
+                    if !presented, coordinator.airPlay.isPairingPresented {
+                        coordinator.airPlay.cancelPairing()
+                    }
+                }
             )
         ) {
             AirPlayPairingView(controller: coordinator.airPlay)
@@ -148,7 +129,6 @@ struct ContentView: View {
         .onAppear {
             coordinator.setLibraryUndoManager(undoManager)
             appDelegate.installOpenHandler { coordinator.handleURLs($0) }
-            synchronizeUpdateAvailability()
         }
         .onDisappear {
             coordinator.cancelLibraryImport()
@@ -158,19 +138,16 @@ struct ContentView: View {
         .onChange(of: undoManager) { _, manager in
             coordinator.setLibraryUndoManager(manager)
         }
-        .onChange(of: coordinator.isPreparing) { _, _ in synchronizeUpdateAvailability() }
-        .onChange(of: coordinator.isImportingLibrary) { _, _ in synchronizeUpdateAvailability() }
-        .onChange(of: coordinator.isStreaming) { _, _ in synchronizeUpdateAvailability() }
-        .onChange(of: coordinator.isWaitingToStart) { _, _ in synchronizeUpdateAvailability() }
+        .onChange(of: coordinator.defersUpdateChecks, initial: true) { _, busy in
+            appDelegate.updateController.setPlaybackBusy(busy)
+        }
         .onChange(of: coordinator.isAnalyzing) { _, _ in
-            synchronizeUpdateAvailability()
             // Reset stale track drafts at analysis boundaries, keeping the
             // inspector visible unless the user explicitly hides it.
             trackEditingID = UUID()
         }
         .onChange(of: coordinator.selectedURL) { _, _ in
             trackEditingID = UUID()
-            isScrubbing = false
         }
         .onChange(of: showingTracks) { _, shown in
             if !shown { restoreSessionFocus() }
@@ -181,42 +158,42 @@ struct ContentView: View {
         }
     }
 
-    private func synchronizeUpdateAvailability() {
-        appDelegate.updateController.setPlaybackBusy(
-            coordinator.isAnalyzing || coordinator.isWaitingToStart
-                || coordinator.isPreparing || coordinator.isStreaming || coordinator.isImportingLibrary
-        )
-    }
-
     private func presentTracks() {
         trackEditingID = UUID()
         showingTracks = true
     }
 
     private func restoreSessionFocus() {
-        if coordinator.commandAvailability.canStop {
-            focusedControl = .stop
-        } else {
-            focusedControl = coordinator.selectedURL == nil ? .open : .play
-        }
+        let discoveryAction =
+            coordinator.discoveryStartTime != nil && !coordinator.airPlay.isScanning
+            && (coordinator.discoveryNeedsRetry || needsDestinationChoice)
+        focusedControl = presentation.inspectorFocus(
+            browsing: coordinator.seasonPreview != nil || coordinator.libraryPreview != nil,
+            discoveryAction: discoveryAction)
+    }
+
+    private var needsDestinationChoice: Bool {
+        coordinator.airPlay.selectedDevice == nil && coordinator.airPlay.devices.count > 1
     }
 
     private var mainContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                let showSession = coordinator.selectedURL != nil || (selectedSeason == nil && selectedLibraryURL == nil)
+                let season = coordinator.seasonPreview
+                let preview = coordinator.libraryPreview
+                let browsing = season != nil || preview != nil
+                let showSession = coordinator.selectedURL != nil || !browsing
                 if showSession {
                     if coordinator.selectedURL != nil {
-                        sessionHeader.padding(.bottom, 20)
+                        sessionHeader.padding(.bottom, browsing ? 12 : 20)
                     }
-                    session.frame(maxWidth: .infinity, minHeight: 190)
+                    session.frame(maxWidth: .infinity, minHeight: browsing ? 150 : 190)
                 }
-                if let season = selectedSeason {
-                    if showSession { Divider().padding(.vertical, 20) }
-                    seasonContinuation(season)
-                } else if let selectedLibraryURL {
-                    if showSession { Divider().padding(.vertical, 20) }
-                    selectionDetail(selectedLibraryURL)
+                if showSession && browsing { Divider().padding(.vertical, 12) }
+                if let season {
+                    seasonContinuation(season.folder, target: season.target)
+                } else if let preview {
+                    selectionDetail(preview)
                 }
             }
             .padding(24)
@@ -225,14 +202,7 @@ struct ContentView: View {
     }
 
     private var presentation: SessionPresentation {
-        SessionPresentation(
-            hasFile: coordinator.selectedURL != nil, hasProbe: coordinator.probeInfo != nil,
-            hasError: coordinator.hasError, isAnalyzing: coordinator.isAnalyzing,
-            isWaiting: coordinator.isWaitingToStart || coordinator.airPlay.authorizationState == .checking
-                || coordinator.airPlay.isPairingPresented || coordinator.showConversionAlert,
-            isPreparing: coordinator.isPreparing, isStreaming: coordinator.isStreaming,
-            isPlaying: coordinator.isPlaying
-        )
+        coordinator.sessionPresentation
     }
 
     private var sessionHeader: some View {
@@ -242,15 +212,31 @@ struct ContentView: View {
                 .foregroundStyle(coordinator.hasError ? Color.orange : Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             let filename = coordinator.selectedURL?.lastPathComponent ?? ""
-            Text(coordinator.selectedURL?.deletingPathExtension().lastPathComponent.softWrappedFilename ?? "")
-                .font(.title.weight(.semibold))
-                .lineLimit(3)
-                .truncationMode(.middle)
-                .help(filename)
-                .accessibilityLabel(filename)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-                .accessibilityAddTraits(.isHeader)
+            let title =
+                coordinator.unavailableSessionItem?.displayTitle
+                ?? coordinator.selectedURL?.deletingPathExtension().lastPathComponent ?? ""
+            Group {
+                if let episode = coordinator.sessionEpisode {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(verbatim: episode.series)
+                            .font(.title.weight(.semibold)).lineLimit(2)
+                        Text(verbatim: episode.episode)
+                            .font(.headline).lineLimit(3)
+                    }
+                    .textSelection(.enabled)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue(filename)
+                } else {
+                    Text.selectableFilename(title)
+                        .font(.title.weight(.semibold))
+                        .lineLimit(3)
+                        .truncationMode(.middle)
+                        .accessibilityLabel(filename)
+                }
+            }
+            .help(filename)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
             if coordinator.probeInfo != nil {
                 Text(sessionMetadata)
                     .font(.callout).foregroundStyle(.secondary)
@@ -267,6 +253,9 @@ struct ContentView: View {
     }
 
     private var sessionEyebrow: String {
+        if checkingDestination {
+            return L10n.format("Comprobando autorización con %@…", coordinator.airPlay.destinationName)
+        }
         if coordinator.discoveryStartTime != nil, coordinator.airPlay.isScanning {
             return L10n.text("Buscando destinos AirPlay…")
         }
@@ -275,7 +264,8 @@ struct ContentView: View {
         case .empty:
             return ""
         case .ready:
-            return L10n.text("Lista para reproducir")
+            return coordinator.willReplayFromStart
+                ? L10n.text("Reproducción terminada") : L10n.text("Lista para reproducir")
         case .playing:
             return L10n.format("Reproduciendo en %@", coordinator.airPlay.destinationName)
         case .paused:
@@ -283,6 +273,11 @@ struct ContentView: View {
         case .unprepared, .analyzing, .waiting, .preparing, .error:
             return L10n.text(coordinator.status)
         }
+    }
+
+    private var checkingDestination: Bool {
+        presentation == .waiting && coordinator.airPlay.authorizationState == .checking
+            && coordinator.discoveryStartTime == nil
     }
 
     private var sessionMetadata: String {
@@ -303,9 +298,6 @@ struct ContentView: View {
     @ViewBuilder
     private var session: some View {
         VStack(spacing: 20) {
-            let playTitle =
-                coordinator.airPlay.selectedDevice.map { L10n.format("Reproducir en %@", $0.name) }
-                ?? L10n.text("Reproducir por AirPlay")
             switch presentation {
             case .empty:
                 ContentUnavailableView {
@@ -327,15 +319,17 @@ struct ContentView: View {
                     }
                     Button("Reintentar búsqueda") { coordinator.retryDiscovery() }
                         .buttonStyle(.borderedProminent)
-                        .focused($focusedControl, equals: .play)
-                } else if coordinator.airPlay.selectedDevice == nil, coordinator.airPlay.devices.count > 1 {
+                        .focused($focusedControl, equals: .primary)
+                } else if needsDestinationChoice {
                     Menu("Elige un destino AirPlay") {
                         ForEach(coordinator.airPlay.devices) { device in
                             Button(device.name) { Task { await coordinator.airPlay.selectDevice(device.id) } }
                         }
                     }
+                    .focused($focusedControl, equals: .primary)
                 }
                 Button("Cancelar") { coordinator.stop() }
+                    .focused($focusedControl, equals: .cancel)
             case .analyzing, .waiting, .preparing:
                 if presentation == .preparing,
                     coordinator.preparationProgress > 0, coordinator.preparationProgress < 1
@@ -345,14 +339,16 @@ struct ContentView: View {
                         .accessibilityLabel(Text(L10n.text(coordinator.status)))
                 } else {
                     ProgressView().progressViewStyle(.linear).frame(maxWidth: 360)
-                        .accessibilityLabel(Text(L10n.text(coordinator.status)))
+                        .accessibilityLabel(Text(sessionEyebrow))
                 }
-                Text(L10n.text(coordinator.detail))
-                    .font(.subheadline).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center).frame(maxWidth: 360)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !checkingDestination || coordinator.selectedURL == nil {
+                    Text(checkingDestination ? sessionEyebrow : L10n.text(coordinator.detail))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center).frame(maxWidth: 360)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Button("Cancelar") { coordinator.stop() }
-                    .focused($focusedControl, equals: .play)
+                    .focused($focusedControl, equals: .cancel)
             case .unprepared, .error:
                 Image(systemName: coordinator.hasError ? "exclamationmark.triangle" : "doc.text.magnifyingglass")
                     .font(.title).foregroundStyle(.secondary).accessibilityHidden(true)
@@ -361,34 +357,41 @@ struct ContentView: View {
                     .multilineTextAlignment(.center).frame(maxWidth: 360)
                     .fixedSize(horizontal: false, vertical: true)
                 if let url = coordinator.selectedURL {
-                    if coordinator.probeInfo == nil {
-                        Button("Volver a analizar") { coordinator.loadVideo(url, autoStart: false) }
-                            .buttonStyle(.borderedProminent).focused($focusedControl, equals: .play)
+                    if let missing = coordinator.unavailableSessionItem {
+                        Button("Reintentar") { coordinator.reanalyzeSelection(missing.url) }
+                            .buttonStyle(.borderedProminent).focused($focusedControl, equals: .primary)
+                        Button("Localizar archivo…") {
+                            guard coordinator.unavailableSessionItem?.id == missing.id else { return }
+                            coordinator.locateLibraryFile(missing.url)
+                        }
+                        .buttonStyle(.link)
+                    } else if coordinator.unsupportedVideoCodec != nil {
+                        Button("Abrir otro vídeo…") { coordinator.chooseVideos() }
+                            .buttonStyle(.borderedProminent).focused($focusedControl, equals: .primary)
+                            .disabled(coordinator.libraryNeedsRecovery)
+                    } else if coordinator.probeInfo == nil {
+                        Button("Volver a analizar") { coordinator.reanalyzeSelection(url) }
+                            .buttonStyle(.borderedProminent).focused($focusedControl, equals: .primary)
                     } else {
-                        Button(playTitle) { coordinator.togglePlayback() }
-                            .buttonStyle(.borderedProminent).focused($focusedControl, equals: .play)
-                            .disabled(!coordinator.commandAvailability.canTogglePlayback)
+                        playAction
                     }
                 }
             case .ready:
-                Button(playTitle) { coordinator.togglePlayback() }
-                    .buttonStyle(.borderedProminent).focused($focusedControl, equals: .play)
-                    .disabled(!coordinator.commandAvailability.canTogglePlayback)
-                if coordinator.currentTime > 0 {
-                    Text(L10n.format("Continuar en %@", TimeFormatting.duration(coordinator.currentTime)))
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                } else {
-                    Text(TimeFormatting.duration(coordinator.duration))
-                        .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                }
+                playAction
             case .playing, .paused:
                 transport
-                if coordinator.hasError {
-                    Text(L10n.text(coordinator.detail))
+                if let message = coordinator.movieFileIssue ?? coordinator.trackChangeIssue
+                    ?? (coordinator.hasError ? L10n.text(coordinator.detail) : nil)
+                {
+                    Text(message)
                         .font(.subheadline).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center).frame(maxWidth: 360)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+            }
+            if coordinator.trackChangeIssue != nil, !showingTracks {
+                Button("Mostrar audio y subtítulos", action: presentTracks)
+                    .buttonStyle(.link)
             }
             if streamNeedsAttention {
                 Button {
@@ -399,6 +402,51 @@ struct ContentView: View {
                 .buttonStyle(.link)
             }
         }
+    }
+
+    private var playAction: some View {
+        VStack(spacing: 8) {
+            playDestination
+            if let playHint {
+                Text(playHint).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var playHint: String? {
+        if coordinator.willReplayFromStart { return L10n.text("Desde el principio") }
+        if coordinator.currentTime > 0 {
+            return L10n.format("Continuar en %@", TimeFormatting.duration(coordinator.currentTime))
+        }
+        return presentation == .ready ? TimeFormatting.duration(coordinator.duration) : nil
+    }
+
+    private var playDestination: some View {
+        let destination = coordinator.airPlay.selectedDevice?.name
+        let title = destination.map { L10n.format("Reproducir en %@", $0) } ?? L10n.text("Reproducir por AirPlay")
+        return ViewThatFits(in: .horizontal) {
+            playbackButton(title).fixedSize()
+            VStack(spacing: 8) {
+                if let destination {
+                    Text(destination)
+                        .font(.callout.weight(.medium))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
+                }
+                playbackButton(L10n.text("Reproducir"))
+                    .accessibilityLabel(title)
+            }
+        }
+        .help(title)
+    }
+
+    private func playbackButton(_ title: String) -> some View {
+        Button(title) { coordinator.togglePlayback() }
+            .buttonStyle(.borderedProminent)
+            .focused($focusedControl, equals: .primary)
+            .disabled(!coordinator.commandAvailability.canTogglePlayback)
     }
 
     private var transport: some View {
@@ -492,37 +540,37 @@ struct ContentView: View {
         .buttonBorderShape(.circle).controlSize(.large)
         .accessibilityLabel(coordinator.isPlaying ? Text("Pausa") : Text("Reproducir"))
         .help(L10n.text(coordinator.isPlaying ? "Pausa" : "Reproducir"))
-        .focused($focusedControl, equals: .play)
+        .focused($focusedControl, equals: .primary)
         .disabled(!coordinator.commandAvailability.canTogglePlayback)
     }
 
     private var timeline: some View {
-        VStack(spacing: 3) {
+        let session = coordinator.timelineSessionID
+        let position = scrub.preview(in: session) ?? coordinator.currentTime
+        return VStack(spacing: 3) {
             Slider(
                 value: Binding(
-                    get: { isScrubbing ? scrubTime : coordinator.currentTime },
-                    set: { scrubTime = $0 }
+                    get: { scrub.preview(in: session) ?? coordinator.currentTime },
+                    set: { scrub.move(to: $0, in: session) }
                 ),
                 in: 0...(coordinator.duration.isFinite ? max(coordinator.duration, 1) : 1),
                 onEditingChanged: { editing in
                     if editing {
-                        scrubTime = coordinator.currentTime
-                        isScrubbing = true
-                    } else {
-                        isScrubbing = false
-                        coordinator.seek(to: scrubTime)
+                        if session == coordinator.timelineSessionID { scrub.begin(in: session) }
+                    } else if let time = scrub.finish(in: session, current: coordinator.timelineSessionID) {
+                        coordinator.seek(to: time)
                     }
                 }
             )
             .accessibilityLabel("Posición de reproducción")
             .accessibilityValue(
                 L10n.format(
-                    "%@ de %@", TimeFormatting.duration(isScrubbing ? scrubTime : coordinator.currentTime),
+                    "%@ de %@", TimeFormatting.duration(position),
                     TimeFormatting.duration(coordinator.duration))
             )
             .disabled(!coordinator.commandAvailability.canSeek)
             HStack {
-                Text(TimeFormatting.duration(isScrubbing ? scrubTime : coordinator.currentTime))
+                Text(TimeFormatting.duration(position))
                 Spacer()
                 Text(TimeFormatting.duration(coordinator.duration))
             }
@@ -547,42 +595,39 @@ struct ContentView: View {
         .disabled(disabled)
     }
 
-    private var selectedLibraryURL: URL? {
-        let selected =
-            libraryTab == .playlist
-            ? coordinator.queueItems.first { $0.id == coordinator.focusedQueueItemID }?.url
-            : coordinator.recentItems.first { $0.id == coordinator.focusedRecentItemID }?.url
-        return selected == coordinator.selectedURL ? nil : selected
-    }
-
-    private var selectedSeason: SeasonFolder? {
-        guard libraryTab == .playlist, let id = coordinator.focusedQueueSeasonID else { return nil }
-        return coordinator.seasonFolders.first { $0.id == id }
-    }
-
-    private func seasonContinuation(_ season: SeasonFolder) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func seasonContinuation(_ season: SeasonFolder, target: SeasonContinuation?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             Text("Temporada seleccionada").font(.caption).foregroundStyle(.secondary)
             Text(season.title.softWrappedFilename)
                 .font(.headline)
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .help(season.title)
+                .accessibilityLabel(season.title)
                 .fixedSize(horizontal: false, vertical: true)
-            if let target = coordinator.continuation(forSeason: season.id) {
-                Text(target.item.displayTitle.softWrappedFilename)
+            if let target {
+                Text.selectableFilename(target.item.displayTitle)
                     .font(.subheadline)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .help(target.item.url.lastPathComponent)
+                    .accessibilityLabel(target.item.displayTitle)
+                    .accessibilityValue(target.item.url.lastPathComponent)
                     .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
                 Text(
-                    target.position > 0
-                        ? L10n.format("Continuar en %@", TimeFormatting.duration(target.position))
+                    target.displayPosition > 0
+                        ? L10n.format("Continuar en %@", TimeFormatting.duration(target.displayPosition))
                         : L10n.text("Desde el principio")
                 )
                 .font(.subheadline).foregroundStyle(.secondary)
+                locateMissingSelection
                 Button {
-                    if coordinator.continueSeason(season.id) { focusedControl = .play }
+                    if coordinator.continueSeason(season.id, expecting: target.item.id) { focusedControl = .primary }
                 } label: {
                     Label("Continuar temporada", systemImage: "play.fill")
                 }
                 .disabled(!coordinator.canContinueSeason)
+                .focused($focusedControl, equals: .selection)
             } else {
                 Text("Temporada completada")
                     .foregroundStyle(.secondary)
@@ -591,48 +636,160 @@ struct ContentView: View {
         .accessibilityElement(children: .contain)
     }
 
-    private func selectionDetail(_ url: URL) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 18) {
-                selectionText(url)
-                Spacer(minLength: 10)
-                selectionButton(url)
+    @ViewBuilder
+    private var locateMissingSelection: some View {
+        if let url = coordinator.unavailableSelection {
+            VStack(alignment: .leading, spacing: 3) {
+                Label("Archivo no disponible", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+                Button("Localizar archivo…") {
+                    guard coordinator.unavailableSelection == url else { return }
+                    coordinator.locateLibraryFile(url)
+                }
+                .disabled(presentation.isBusy || coordinator.libraryNeedsRecovery)
+                .buttonStyle(.link)
+                .help(
+                    "No se pudo acceder al archivo. Conecta el disco y vuelve a intentarlo o elige su nueva ubicación.")
             }
-            VStack(alignment: .leading, spacing: 12) {
-                selectionText(url)
-                selectionButton(url)
-            }
+            .font(.callout)
         }
     }
 
-    private func selectionText(_ url: URL) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private func selectionDetail(_ preview: LibraryPreview) -> some View {
+        let filename = preview.url.lastPathComponent
+        let title = VStack(alignment: .leading, spacing: 4) {
             Text("Selección en la biblioteca")
                 .font(.caption).foregroundStyle(.secondary)
-            Text(url.lastPathComponent.softWrappedFilename)
+            Text.selectableFilename(preview.title)
                 .font(.subheadline.weight(.medium))
+                .lineLimit(3)
+                .truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+                .help(filename)
+                .accessibilityLabel(preview.title)
+                .accessibilityValue(filename)
         }
         .accessibilityElement(children: .combine)
-    }
-
-    private func selectionButton(_ url: URL) -> some View {
-        Button("Reproducir esta película") {
-            if libraryTab == .playlist,
-                let item = coordinator.queueItems.first(where: { $0.url == url })
-            {
-                coordinator.playQueueItem(item)
-            } else if let item = coordinator.recentItems.first(where: { $0.url == url }) {
-                coordinator.playRecent(item)
-            }
-            focusedControl = .play
+        let description = VStack(alignment: .leading, spacing: 6) {
+            title
+            locateMissingSelection
         }
-        .disabled(presentation.isBusy)
+        let play = Button(L10n.text(preview.playAction)) {
+            guard coordinator.libraryPreview == preview else { return }
+            switch preview {
+            case .queued(let item): coordinator.playQueueItem(item)
+            case .recent(let item): coordinator.playRecent(item)
+            }
+            focusedControl = .primary
+        }
+        .disabled(presentation.isBusy || coordinator.libraryNeedsRecovery)
         .focused($focusedControl, equals: .selection)
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 18) {
+                description
+                Spacer(minLength: 10)
+                play
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                description
+                play
+            }
+        }
     }
 
     private var streamNeedsAttention: Bool {
         [.tight, .insufficient, .error].contains(coordinator.streamHealthLevel)
+    }
+}
+
+/// A pending decision is never an implicit conversion. Keep the action
+/// visible even when the file supplies very long track names.
+struct AudioPlaybackOptions: View {
+    enum Choice {
+        case use(AudioTrack)
+        case convert(AudioOutputMode)
+        case cancel
+    }
+
+    let reason: String
+    let alternatives: [AudioTrack]
+    let unchangedOriginalID: String?
+    let offersFLAC: Bool
+    let choose: (Choice) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Opciones para reproducir el audio").font(.headline)
+            Text(reason).fixedSize(horizontal: false, vertical: true)
+            if !alternatives.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(
+                        alternatives.count == 1
+                            ? L10n.text("Otra pista del mismo idioma")
+                            : L10n.format("Otras pistas del mismo idioma (%lld)", Int64(alternatives.count))
+                    )
+                    .font(.subheadline.weight(.semibold))
+                    ViewThatFits(in: .vertical) {
+                        rows.fixedSize(horizontal: false, vertical: true)
+                        ScrollView { rows }
+                    }
+                    .frame(maxHeight: 200)
+                }
+            }
+            Divider()
+            Text(
+                "Si conviertes el audio, se aplicará la misma opción a los episodios equivalentes de esta sesión. El permiso termina al detener o elegir otra reproducción."
+            )
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Cancelar", role: .cancel) { choose(.cancel) }
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                if offersFLAC {
+                    Button("Convertir a FLAC sin pérdida") { choose(.convert(.losslessFLAC)) }
+                }
+                Button("Convertir a E-AC-3 (hasta 5.1)") { choose(.convert(.compatible)) }
+            }
+        }
+        .padding(20)
+        .frame(width: 540)
+        .interactiveDismissDisabled()
+    }
+
+    private var rows: some View {
+        VStack(spacing: 0) {
+            ForEach(alternatives) { track in
+                if track.id != alternatives.first?.id { Divider() }
+                let format = "#\(track.streamIndex) · \(track.interpretedName) · \(track.technicalDescription)"
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(format).fontWeight(.medium)
+                        if let name = track.title?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                            Text(name)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                                .truncationMode(.middle)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(track.displayName)
+                    Spacer(minLength: 0)
+                    if track.id == unchangedOriginalID {
+                        Label("En uso", systemImage: "checkmark")
+                            .foregroundStyle(.secondary).fixedSize()
+                    } else {
+                        Button("Usar sin convertir") { choose(.use(track)) }
+                            .fixedSize()
+                            .accessibilityLabel(
+                                L10n.format("Usar %@ sin convertir", format + " · " + track.displayName))
+                    }
+                }
+                .padding(.vertical, 7)
+            }
+        }
     }
 }

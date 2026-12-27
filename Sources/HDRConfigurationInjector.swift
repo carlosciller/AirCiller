@@ -70,7 +70,7 @@ enum HDRConfigurationInjector {
     /// after `moov`; growing `hvcC` consumes a few bytes from that padding, so
     /// `mdat` and every absolute sample offset remain unchanged.
     @discardableResult
-    static func injectStaticMetadataIntoDirectFile(_ file: URL) throws -> Bool {
+    static func injectStaticMetadataIntoDirectFile(_ file: URL, allowHDR10Boxes: Bool = false) throws -> Bool {
         let handle = try FileHandle(forUpdating: file)
         defer { try? handle.close() }
 
@@ -108,6 +108,12 @@ enum HDRConfigurationInjector {
             configurationPath: path,
             mediaRange: mediaRange
         )
+        if metadataNALUnits.isEmpty {
+            guard allowHDR10Boxes, try hasHDR10Boxes(in: prefix, path: path) else {
+                throw InjectionError.missingStaticMetadata
+            }
+            return false
+        }
         guard metadataNALUnits.count <= Int(UInt16.max),
             metadataNALUnits.allSatisfy({ $0.count <= Int(UInt16.max) })
         else {
@@ -529,6 +535,7 @@ enum HDRConfigurationInjector {
         var seen = Set<Data>()
         var sampleIndex = 0
         var runIndex = 0
+        var readSelectedSample = false
         sampleSearch: for chunk in 0..<chunkCount {
             try Task.checkCancellation()
             if sampleIndex >= min(sampleCount, 256) { break }
@@ -554,6 +561,7 @@ enum HDRConfigurationInjector {
                 let sampleEnd = sampleStart + size
                 if sampleEnd > data.count { break sampleSearch }
                 if entry.description == selectedDescription {
+                    readSelectedSample = true
                     var offset = sampleStart
                     while offset < sampleEnd {
                         guard lengthSize <= sampleEnd - offset else { throw InjectionError.invalidMediaSegment }
@@ -577,8 +585,41 @@ enum HDRConfigurationInjector {
                 sampleStart = sampleEnd
             }
         }
-        guard !result.isEmpty else { throw InjectionError.missingStaticMetadata }
+        guard readSelectedSample else { throw InjectionError.missingStaticMetadata }
         return result
+    }
+
+    // Apple's High Dynamic Range Metadata for Apple Devices, p. 6: in a regular
+    // HDR10 file the mastering and light boxes can accompany hvcC instead of SEI.
+    // Never combine partial metadata from different descriptions or tracks.
+    private static func hasHDR10Boxes(in data: Data, path: [MP4Box]) throws -> Bool {
+        guard let config = path.last, let entry = path.dropLast().last, entry.type == "hvc1",
+            data[config.contentStart] == 1, data[config.contentStart + 1] & 0x1F == 2,
+            data[config.contentStart + 17] & 7 == 2, data[config.contentStart + 18] & 7 == 2,
+            data[config.contentStart + 22] > 0, config.contentStart + 23 < config.end
+        else { return false }
+        let boxes = try directChildBoxes(in: data, range: (entry.contentStart + 78)..<entry.end)
+        func payload(_ type: String, size: Int) -> Int? {
+            let matches = boxes.filter { $0.type == type }
+            guard matches.count == 1, let box = matches.first, box.end - box.contentStart == size else { return nil }
+            return box.contentStart
+        }
+        guard boxes.filter({ $0.type == "hvcC" }).count == 1,
+            !boxes.contains(where: { ["dvcC", "dvvC", "dvwC"].contains($0.type) }),
+            let color = payload("colr", size: 11),
+            data[color..<(color + 4)].elementsEqual("nclx".utf8),
+            readUInt16(data, at: color + 4) == 9, readUInt16(data, at: color + 6) == 16,
+            readUInt16(data, at: color + 8) == 9,
+            let display = payload("mdcv", size: 24), let light = payload("clli", size: 4),
+            let peak = readUInt32(data, at: display + 16), let black = readUInt32(data, at: display + 20),
+            peak > black, peak <= 100_000_000,
+            let maxCLL = readUInt16(data, at: light), let maxFALL = readUInt16(data, at: light + 2),
+            maxFALL > 0, maxFALL <= maxCLL, maxCLL <= 10_000
+        else { return false }
+        return stride(from: display, to: display + 16, by: 4).allSatisfy { offset in
+            guard let x = readUInt16(data, at: offset), let y = readUInt16(data, at: offset + 2) else { return false }
+            return y > 0 && Int(x) + Int(y) <= 50_000
+        }
     }
 
     private static func directChildBoxes(in data: Data, range: Range<Int>) throws -> [MP4Box] {

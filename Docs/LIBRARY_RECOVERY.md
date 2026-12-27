@@ -1,6 +1,6 @@
 # Library recovery
 
-## Unreadable saved lists (unreleased)
+## Unreadable saved lists
 
 Unreadable Playlist, Recents and season data is retained. Ordinary saves cannot
 replace it with an empty fallback. A library notice opens recovery options;
@@ -8,6 +8,33 @@ there is no automatic restore or startup alert. Restoring requires confirmation
 of the affected list and copy date. Starting an empty list also requires explicit
 confirmation and preservation of its failed data. Other lists and media files
 are not replaced. Editing waits until unreadable data has been resolved.
+
+A movie can appear in both Playlist and Recents. If the same file path
+appears twice **within one list**, AirCiller can't tell which playback
+position belongs to that row. It keeps both records in the incident copy,
+leaves the previous good checkpoint alone and asks you how to recover
+the affected list. It never picks a position by file name or modification date.
+
+Under **Library Recovery**, choose the entry to keep for each repeated path.
+The entry number refers to its position in the saved list. **Save Choices**
+keeps those entries in their original places, including any title edits,
+season membership and watched status. The other entries for those paths
+stay in the recovery copy. This works even without a previous checkpoint.
+If a good checkpoint is available, **Restore Copy** restores that entire list
+instead. Neither option changes another list or the movie files.
+
+If you have already repaired the saved data outside AirCiller, use **Retry**
+when the app is idle. It reloads the affected lists, including their progress
+and season index, before accepting new edits. An unreadable list still needs
+attention even if another one is back. **Retry** does not locate missing movies.
+
+Playlist stores episode membership, progress, watched flags and title edits.
+The season index stores folder names and expansion state. If only that index
+is damaged, **Rebuild Seasons** reconstructs the groups from Playlist, using
+the folder names in the saved paths and expanding the groups. No folder scan
+or restart is needed. A restored index keeps its saved names and folded state;
+episodes missing from that index still appear under their folders. Restoring
+Playlist does not overwrite the season index.
 
 Recovery records live in Application Support under the app's bundle identifier,
 in `Library Recovery`. Each collection has a valid checkpoint and up to two
@@ -33,7 +60,7 @@ This change removed automatic deletion of missing files from Playlist and Recent
 - The app does not guess that a similarly named file is the same movie. It refuses to merge with an existing destination entry. Cancel leaves the library and playback unchanged.
 - A movie currently preparing or streaming cannot be relocated. Relocating another entry leaves that session alone. An idle selected movie is analyzed again at the explicit replacement path without starting playback.
 - A missing next Playlist file stops automatic advancement with an explanation. It is not removed or silently skipped. No authorization or video packaging changes are included.
-- Entries removed by older versions cannot be reconstructed automatically. The former corrupt-JSON reset behavior is replaced by the unreleased recovery change above; unavailable storage is not treated as corrupt data.
+- Entries removed by older versions cannot be reconstructed automatically. Unavailable storage is not treated as corrupt data.
 
 ## Validation
 

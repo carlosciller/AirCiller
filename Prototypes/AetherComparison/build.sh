@@ -19,7 +19,7 @@ cp "$project/Prototypes/AetherComparison/Host.swift" "$engine/Probes/AirCillerCo
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build \
   --package-path "$engine" --product AirCillerAetherProbe -c release --jobs 4
 names=(Localization AirCillerError ProcessDataBuffer CancellableProcess BundledEngine
-  MediaModels MediaProbeService ExternalVobSub VODBuildProcess VODCommandBuilder
+  MediaModels MediaFileTypes MediaProbeService ExternalVobSub VODBuildProcess VODCommandBuilder
   StreamDiagnostics SubtitleService ASSSubtitleConverter PGSSubtitleConverter
   SubtitleOCRService SubtitleOCRTextNormalizer AirCillerStorage HDRConfigurationInjector
   HLSAudioTimeline HLSAudioTimelineInfo CapturedProcess PreparedMediaCache

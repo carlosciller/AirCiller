@@ -10,6 +10,7 @@ struct MediaProbeValidationSmokeTest {
         let fixture = root.appendingPathComponent("ffprobe-fixture")
         let movie = root.appendingPathComponent("fixture.mkv")
         try await verifySelectiveExtradata(fixture: fixture, movie: movie)
+        try verifySidecarRoles(in: root)
         for duration in ["nan", "inf", "1e100", "-1", "12.5"] {
             let json = """
                 {"streams":[{"index":0,"codec_type":"video","codec_name":"h264"}],
@@ -89,6 +90,54 @@ struct MediaProbeValidationSmokeTest {
             result.duration == 12.5
         else { throw Failure.rejectedValidData }
         print("Probe extradata: only selected HEVC video, no attachment dump; HDR, audio and subtitles retained: OK")
+    }
+
+    private static func verifySidecarRoles(in root: URL) throws {
+        let title = "Forced Perspective"
+        let movie = root.appendingPathComponent(title + ".mkv")
+        let idx = root.appendingPathComponent(title + ".idx")
+        let sub = root.appendingPathComponent(title + ".sub")
+        try Data([0, 0, 1, 0xBA, 0, 0, 0, 0]).write(to: sub)
+        let index =
+            "# VobSub index file, v7\nsize: 720x576\npalette: "
+            + Array(repeating: "ffffff", count: 16).joined(separator: ", ")
+            + "\nlangidx: 0\nid: en, index: 0\nalt: Dialogue\ntimestamp: 00:00:00:000, filepos: 0\n"
+        try index.write(to: idx, atomically: true, encoding: .utf8)
+        let discovered = MediaProbeService.discoverExternalSubtitles(for: movie)
+        let manual = try MediaProbeService.externalTracks(url: sub, movieStem: title)
+        guard discovered.count == 1, manual == discovered, !manual[0].isDescribedAsForced else {
+            throw Failure.rejectedValidData
+        }
+        for (label, forced, sdh) in [
+            ("es.no_forzados", false, false), ("es.forzados", true, false), ("en.unforced", false, false),
+            ("en.non-SDH", false, false), ("eng.sdh", false, true), ("en.hearing-impaired", false, true),
+            ("en.forced.sdh", true, true),
+        ] {
+            let url = root.appendingPathComponent("\(title).\(label).srt")
+            let track = MediaProbeService.externalTrack(url: url, movieStem: title)
+            guard track.isForced == forced, track.isHearingImpaired == sdh,
+                track.isDescribedAsForced == forced, track.isDescribedAsSDH == sdh
+            else { throw Failure.rejectedValidData }
+        }
+        let languages: [(String, String?)] = [
+            ("Español de España", "spa"), ("en español", "spa"), ("Castellano.SDH", "spa"),
+            ("English CC", "eng"), ("Inglés.forzados", "eng"), ("[Spanish]", "spa"),
+            ("fr-CA.forced", "fra"), ("en_GB SDH", "eng"), ("SDH_es", "spa"),
+            ("es.English commentary", "spa"), ("Castellano (from English master)", nil),
+            ("en.es", nil), ("Chino de Hong Kong", "zho"), ("Ruso", "rus"), ("Türkçe", "tur"),
+            ("Polski", "pol"), ("Nederlands", "nld"), ("", nil),
+        ]
+        for (label, expected) in languages {
+            let film = "The English Patient"
+            let name = film + (label.isEmpty ? "" : "." + label) + ".srt"
+            let track = MediaProbeService.externalTrack(url: root.appendingPathComponent(name), movieStem: film)
+            let choices = LanguageNames.playbackPreferenceOptions.map(\.code).filter {
+                SubtitleTrackSelection.preferredTrack(in: [track], language: $0) != nil
+            }
+            guard track.language == expected, choices == (expected.map { [$0] } ?? []), track.isSelectable
+            else { throw Failure.rejectedValidData }
+        }
+        print("Subtitle labels: scoped VobSub pairs, explicit and negative sidecar roles: OK")
     }
 
     private enum Failure: Error { case acceptedInvalidData, rejectedValidData }

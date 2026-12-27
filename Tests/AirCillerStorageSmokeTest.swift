@@ -49,7 +49,28 @@ struct AirCillerStorageSmokeTest {
                 ]
             )
         }
+        try verifyReportedSizes(in: root, cache: cache)
         print("Bounded subtitle cache and removable prepared-media storage: OK")
+    }
+
+    private static func verifyReportedSizes(in root: URL, cache: URL) throws {
+        let absent = root.appendingPathComponent("NoCacheYet")
+        let empty = AirCillerStorage.snapshot(subtitles: absent, temporaryRoot: absent)
+        precondition(empty.subtitleCacheBytes == 0 && empty.preparedMediaBytes == 0)
+        let invalid = root.appendingPathComponent("NotADirectory")
+        try Data([1]).write(to: invalid)
+        let blocked = AirCillerStorage.snapshot(subtitles: invalid, temporaryRoot: invalid)
+        precondition(blocked.subtitleCacheBytes == nil && blocked.preparedMediaBytes == nil)
+        let active = root.appendingPathComponent("AirCiller-\(UUID())", isDirectory: true)
+        let stale = root.appendingPathComponent("AirCiller-\(UUID())", isDirectory: true)
+        for folder in [active, stale] {
+            let nested = folder.appendingPathComponent("media", isDirectory: true)
+            try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+            try Data(repeating: 3, count: 113).write(to: nested.appendingPathComponent("clip"))
+        }
+        try FileManager.default.createSymbolicLink(at: cache.appendingPathComponent("link"), withDestinationURL: active)
+        let snapshot = AirCillerStorage.snapshot(subtitles: cache, temporaryRoot: root, excluding: active)
+        precondition(snapshot.subtitleCacheBytes == 80 && snapshot.preparedMediaBytes == 113)
     }
 
     private static func verifyPreparedMediaPreferences() throws {

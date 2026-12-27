@@ -5,15 +5,14 @@ import Observation
 @MainActor
 final class ComponentManager {
     private(set) var statuses: [ManagedComponent: ManagedComponentStatus] = [:]
-    private(set) var hasRefreshed = false
+    var hasRefreshed: Bool { !statuses.isEmpty }
 
     func status(for component: ManagedComponent) -> ManagedComponentStatus {
         statuses[component] ?? .missing(component)
     }
 
     func refresh() async {
-        defer { hasRefreshed = true }
-
+        guard !Task.isCancelled else { return }
         let snapshot = await Self.scan()
         guard !Task.isCancelled else { return }
         statuses = snapshot.statuses

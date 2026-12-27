@@ -104,7 +104,8 @@ struct StreamDiagnosticsSmokeTest {
         let estimated = try StreamDemandAnalyzer.directFileProfile(fileURL: preparedFile, duration: 6, peakRatio: nil)
         let measured = try StreamDemandAnalyzer.directFileProfile(fileURL: preparedFile, duration: 6, peakRatio: 2)
         guard !estimated.isMeasured, estimated.peakTime == nil, estimated.peakBitsPerSecond == 12_000,
-            measured.isMeasured, measured.peakBitsPerSecond == 16_000
+            measured.isMeasured, measured.peakBitsPerSecond == 16_000,
+            estimated.measuredPeakStart == nil, measured.measuredPeakStart == nil
         else { throw NSError(domain: "StreamDiagnosticsSmokeTest.EstimateProvenance", code: 15) }
         let analysis = MediaDemandAnalysis(
             duration: 18,
@@ -125,7 +126,7 @@ struct StreamDiagnosticsSmokeTest {
         }
         guard abs(profile.averageBitsPerSecond - 17_973_333.333) < 1,
             abs((profile.peakBitsPerSecond ?? 0) - 24_640_000) < 1,
-            profile.peakTime == 6,
+            profile.peakTime == 6, profile.measuredPeakStart == 6,
             abs((profile.safeTargetBitsPerSecond ?? 0) - 36_960_000) < 1
         else {
             throw NSError(domain: "StreamDiagnosticsSmokeTest.Measurement", code: 2)
@@ -146,9 +147,12 @@ struct StreamDiagnosticsSmokeTest {
             bytesByStreamAndWindow: [0: [0: 600, 1_000_000_000: 600]],
             totalBytesByStream: [0: 1200]
         )
-        guard sparse.profile(videoStreamIndex: 0, audioStreamIndex: nil)?.peakTime == 0 else {
+        guard let sparseProfile = sparse.profile(videoStreamIndex: 0, audioStreamIndex: nil),
+            sparseProfile.peakTime == 0, sparseProfile.measuredPeakStart == 0
+        else {
             throw NSError(domain: "StreamDiagnosticsSmokeTest.SparseTimestamps", code: 5)
         }
+        try splitPacketRecords()
         let accumulator = PacketDemandAccumulator(duration: 18, windowDuration: 6)
         accumulator.append(Data("0,1e100,N/A,10\n0,nan,N/A,10\n0,0,N/A,-1\n0,0,N/A,600\n".utf8))
         guard accumulator.snapshot.totalBytesByStream == [0: 600] else {
@@ -166,6 +170,24 @@ struct StreamDiagnosticsSmokeTest {
         try differentUnadjustedSegmentBoundaries()
 
         print("Six-second peak, selected audio, network margin, and preparation ETA: OK")
+    }
+
+    private static func splitPacketRecords() throws {
+        let bytes = Data(
+            ("0,5.999,N/A,600\n1,N/A,6.0,40,side data,extra\n\n"
+                + "0,,6.5,30\n0,7,6,broken\n2,6,6,\n1,6.1,6,25\n"
+                + "2,12,N/A,83,élément\n0,12.001,12,120").utf8)
+        for width in [1, 2, 5, 23, bytes.count] {
+            let accumulator = PacketDemandAccumulator(duration: 18, windowDuration: 6)
+            for start in stride(from: 0, to: bytes.count, by: width) {
+                accumulator.append(bytes[start..<min(start + width, bytes.count)])
+            }
+            let result = accumulator.snapshot
+            guard result.totalBytesByStream == [0: 750, 1: 65, 2: 83],
+                result.bytesByStreamAndWindow == [0: [0: 600, 1: 30, 2: 120], 1: [1: 65], 2: [2: 83]],
+                accumulator.snapshot.totalBytesByStream == result.totalBytesByStream
+            else { throw NSError(domain: "StreamDiagnosticsSmokeTest.SplitRecords", code: width) }
+        }
     }
 
     private static func adjustedRenditionDemand() throws {

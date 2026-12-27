@@ -17,7 +17,7 @@ ln -s "$engine" "$app/Contents/Resources/Engine"
 plutil -create xml1 "$app/Contents/Info.plist"
 plutil -insert ACBundledEngineRequired -bool YES "$app/Contents/Info.plist"
 names=(Localization AirCillerError ProcessDataBuffer CancellableProcess BundledEngine MediaModels
- MediaProbeService ExternalVobSub VODBuildProcess VODCommandBuilder StreamDiagnostics SubtitleService
+ MediaFileTypes MediaProbeService ExternalVobSub VODBuildProcess VODCommandBuilder StreamDiagnostics SubtitleService
  ASSSubtitleConverter PGSSubtitleConverter SubtitleOCRService SubtitleOCRTextNormalizer AirCillerStorage
  HDRConfigurationInjector HLSAudioTimeline HLSAudioTimelineInfo CapturedProcess PreparedMediaCache
  HLSPreparationService PlaybackStartupTrace)

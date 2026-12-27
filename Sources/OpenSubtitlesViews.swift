@@ -7,70 +7,69 @@ struct OpenSubtitlesSettingsView: View {
     @AirCillerState private var username = ""
     @AirCillerState private var password = ""
     @AirCillerState private var isWorking = false
-    @AirCillerState private var message: String?
+    @AirCillerState private var isLoading = true
+    @AirCillerState private var feedback: (symbol: String, text: String)?
     @AirCillerState private var hasSavedConfiguration = false
 
     var body: some View {
         Form {
             Section {
-                SecureField("Clave de API", text: $apiKey)
+                SecureField("Clave de API", text: field($apiKey))
                     .textContentType(.password)
-                TextField("Usuario (opcional)", text: $username)
+                TextField("Usuario (opcional)", text: field($username))
                     .textContentType(.username)
-                SecureField("Contraseña (opcional)", text: $password)
+                SecureField("Contraseña (opcional)", text: field($password))
                     .textContentType(.password)
-
-                Text(
-                    "La cuenta aumenta el límite de descargas. La clave, el usuario y la contraseña se guardan juntos en el Llavero de este Mac."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
 
                 HStack {
-                    Button("Guardar y comprobar") {
-                        Task { await saveAndTest() }
+                    if hasSavedConfiguration {
+                        Button("Desconectar", role: .destructive) {
+                            Task { await removeConfiguration() }
+                        }
                     }
-                    .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isWorking)
+
+                    Spacer()
 
                     if isWorking {
                         ProgressView()
                             .controlSize(.small)
                     }
 
-                    Spacer()
-
-                    if hasSavedConfiguration {
-                        Button("Desconectar", role: .destructive) {
-                            Task { await removeConfiguration() }
-                        }
-                        .disabled(isWorking)
+                    Button("Comprobar y guardar") {
+                        Task { await checkAndSave() }
                     }
+                    .disabled(apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
 
-                if let message {
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if let feedback {
+                    Label(feedback.text, systemImage: feedback.symbol)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             } header: {
                 Text("OpenSubtitles.com")
             } footer: {
                 Text(
-                    "AirCiller busca solo cuando se lo pides. Envía a OpenSubtitles la huella y el tamaño del archivo, el idioma y, si no hay coincidencia exacta, el texto de búsqueda. Nunca envía la película."
+                    "La clave se guarda en el Llavero de este Mac. Para usar la cuota de tu cuenta, añade también el usuario y la contraseña."
                 )
             }
+            .disabled(isLoading || isWorking)
 
             Section {
-                Link(
-                    "Abrir OpenSubtitles.com…",
-                    destination: URL(string: "https://www.opensubtitles.com/")!
-                )
                 Link(
                     "Cómo crear una clave de API…",
                     destination: URL(
                         string:
                             "https://opensubtitles.stoplight.io/docs/opensubtitles-api/e3750fd63a100-getting-started"
                     )!
+                )
+                Link(
+                    "Abrir OpenSubtitles.com…",
+                    destination: URL(string: "https://www.opensubtitles.com/")!
+                )
+            } footer: {
+                Text(
+                    "AirCiller busca solo cuando se lo pides. Envía a OpenSubtitles la huella y el tamaño del archivo, el idioma y, si no hay coincidencia exacta, el texto de búsqueda. Nunca envía la película."
                 )
             }
         }
@@ -79,23 +78,39 @@ struct OpenSubtitlesSettingsView: View {
         .task { await load() }
     }
 
-    @MainActor
-    private func load() async {
-        do {
-            guard let credentials = try await OpenSubtitlesService.shared.credentials() else { return }
-            apiKey = credentials.apiKey
-            username = credentials.username
-            password = credentials.password
-            hasSavedConfiguration = credentials.isConfigured
-        } catch {
-            message = error.localizedDescription
-        }
+    private func field(_ value: Binding<String>) -> Binding<String> {
+        Binding(
+            get: { value.wrappedValue },
+            set: { text in
+                feedback = nil
+                value.wrappedValue = text
+            })
     }
 
     @MainActor
-    private func saveAndTest() async {
+    private func load() async {
+        guard isLoading else { return }
+        do {
+            let credentials = try await OpenSubtitlesService.shared.credentials()
+            guard !Task.isCancelled else { return }
+            if let credentials {
+                apiKey = credentials.apiKey
+                username = credentials.username
+                password = credentials.password
+                hasSavedConfiguration = credentials.isConfigured
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            feedback = ("exclamationmark.triangle", error.localizedDescription)
+        }
+        isLoading = false
+    }
+
+    @MainActor
+    private func checkAndSave() async {
+        guard !isWorking, !isLoading else { return }
         isWorking = true
-        message = nil
+        feedback = nil
         defer { isWorking = false }
         do {
             let credentials = OpenSubtitlesCredentials(
@@ -103,26 +118,34 @@ struct OpenSubtitlesSettingsView: View {
                 username: username,
                 password: password
             )
-            try await OpenSubtitlesService.shared.saveCredentials(credentials)
+            let downloads = try await OpenSubtitlesService.shared.checkAndSave(credentials)
             hasSavedConfiguration = true
-            let downloads = try await OpenSubtitlesService.shared.testConnection()
+            let message: String
             if let downloads {
                 message = L10n.format(
-                    "Conexión correcta. La cuenta permite %lld descargas al día.",
+                    "Cuenta guardada. Puedes descargar hasta %lld subtítulos al día.",
                     Int64(downloads)
                 )
+            } else if credentials.hasAccount {
+                message = L10n.text("Cuenta guardada.")
             } else {
-                message = L10n.text("Conexión correcta. Se aplicará el límite sin cuenta.")
+                message = L10n.text("Clave guardada. Usarás OpenSubtitles sin cuenta.")
             }
+            feedback = ("checkmark.circle", message)
         } catch {
-            message = error.localizedDescription
+            let reason =
+                hasSavedConfiguration
+                ? L10n.format("Se conserva la configuración anterior. %@", error.localizedDescription)
+                : L10n.format("No se guardaron los datos. %@", error.localizedDescription)
+            feedback = ("exclamationmark.triangle", reason)
         }
     }
 
     @MainActor
     private func removeConfiguration() async {
+        guard !isWorking, !isLoading else { return }
         isWorking = true
-        message = nil
+        feedback = nil
         defer { isWorking = false }
         do {
             try await OpenSubtitlesService.shared.removeCredentials()
@@ -130,41 +153,38 @@ struct OpenSubtitlesSettingsView: View {
             username = ""
             password = ""
             hasSavedConfiguration = false
-            message = L10n.text("La configuración se ha eliminado del Llavero.")
+            feedback = ("checkmark.circle", L10n.text("La configuración se ha eliminado del Llavero."))
         } catch {
-            message = error.localizedDescription
+            feedback = ("exclamationmark.triangle", error.localizedDescription)
         }
     }
 }
 
 struct OpenSubtitlesSearchView: View {
     let videoURL: URL
-    let onUse: (URL) -> Void
+    let onUse: (URL, OpenSubtitlesSearchResult) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @AirCillerState private var query: String
     @AirCillerState private var language: String
-    @AirCillerState private var results: [OpenSubtitlesSearchResult] = []
+    @AirCillerState private var page: OpenSubtitlesSearchPage?
     @AirCillerState private var selectedID: String?
-    @AirCillerState private var isWorking = false
     @AirCillerState private var isDownloading = false
     @AirCillerState private var message: String?
-    @AirCillerState private var searchErrorMessage: String?
-    @AirCillerState private var searchNeedsConfiguration = false
-    @AirCillerState private var searchHasCompleted = false
-    @AirCillerState private var usedExactFileMatch = false
     @AirCillerState private var operationTask: Task<Void, Never>?
 
     init(
         videoURL: URL,
+        episode: EpisodePresentation.SessionTitle?,
         preferredLanguage: String,
-        onUse: @escaping (URL) -> Void
+        onUse: @escaping (URL, OpenSubtitlesSearchResult) -> Void
     ) {
         self.videoURL = videoURL
         self.onUse = onUse
-        _query = AirCillerState(initialValue: Self.defaultQuery(for: videoURL))
+        _query = AirCillerState(initialValue: episode?.subtitleQuery ?? Self.defaultQuery(for: videoURL))
         _language = AirCillerState(
-            initialValue: preferredLanguage.isEmpty ? Self.defaultLanguage : preferredLanguage
+            initialValue: preferredLanguage.isEmpty
+                ? Self.defaultLanguage : LanguageNames.canonical(preferredLanguage) ?? ""
         )
     }
 
@@ -178,6 +198,9 @@ struct OpenSubtitlesSearchView: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
+                        .truncationMode(.middle)
+                        .help(videoURL.lastPathComponent)
+                        .accessibilityLabel(videoURL.lastPathComponent)
                 }
                 Spacer()
             }
@@ -185,87 +208,82 @@ struct OpenSubtitlesSearchView: View {
             HStack(spacing: 10) {
                 TextField("Título de la película o episodio", text: $query)
                     .textFieldStyle(.roundedBorder)
-                    .onSubmit { beginNameSearch() }
+                    .onSubmit { beginSearch() }
 
                 Picker("Idioma", selection: $language) {
                     Text("Cualquier idioma").tag("")
-                    ForEach(LanguageNames.subtitlePreferenceOptions) { option in
-                        Text(L10n.text(option.name)).tag(option.code)
+                    Divider()
+                    ForEach(LanguageNames.playbackPreferenceOptions) { option in
+                        Text(verbatim: option.name).tag(option.code)
                     }
                 }
-                .frame(width: 180)
+                .frame(width: 216)
 
-                Button("Buscar") { beginNameSearch() }
-                    .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isWorking)
+                Button("Buscar") { beginSearch() }
+                    .disabled(filters.title.isEmpty || isWorking)
             }
+            .disabled(isDownloading)
 
             Group {
-                if isWorking && results.isEmpty {
+                switch content {
+                case .idle:
+                    ContentUnavailableView(
+                        "Nueva búsqueda", systemImage: "magnifyingglass",
+                        description: Text("Elige el título y el idioma y pulsa Buscar."))
+                case .loading(let exactFirst):
                     VStack(spacing: 12) {
                         ProgressView()
-                        Text("Buscando una coincidencia para este archivo…")
+                        Text(exactFirst ? "Buscando una coincidencia para este archivo…" : "Buscando por título…")
                             .foregroundStyle(.secondary)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if results.isEmpty {
+                case .failed(let reason, let needsConfiguration):
                     ContentUnavailableView {
-                        if searchErrorMessage != nil {
-                            Label("No se pudieron buscar los subtítulos", systemImage: "exclamationmark.triangle")
-                        } else if searchHasCompleted {
-                            Label("No hay resultados", systemImage: "captions.bubble")
-                        } else {
-                            Label("Buscar subtítulos", systemImage: "magnifyingglass")
-                        }
+                        Label("No se pudieron buscar los subtítulos", systemImage: "exclamationmark.triangle")
                     } description: {
-                        Text(
-                            searchErrorMessage
-                                ?? L10n.text(
-                                    searchHasCompleted
-                                        ? "Prueba con otro título o idioma."
-                                        : "Busca por título o comprueba la coincidencia del archivo."
-                                )
-                        )
+                        Text(reason)
                     } actions: {
-                        if searchNeedsConfiguration {
-                            SettingsLink {
-                                Text("Abrir Ajustes")
-                            }
+                        if needsConfiguration {
+                            SettingsLink { Text("Abrir Ajustes") }
                         }
                     }
-                } else {
+                case .results(let outcome) where outcome.results.isEmpty:
+                    ContentUnavailableView(
+                        "No hay resultados", systemImage: "captions.bubble",
+                        description: Text("Prueba con otro título o idioma."))
+                case .results(let outcome):
                     VStack(alignment: .leading, spacing: 7) {
                         Label(
-                            usedExactFileMatch
+                            outcome.usedExactFileMatch
                                 ? "Coincidencias exactas para este archivo"
                                 : "Resultados por título",
-                            systemImage: usedExactFileMatch ? "checkmark.seal.fill" : "magnifyingglass"
+                            systemImage: outcome.usedExactFileMatch ? "checkmark.seal.fill" : "magnifyingglass"
                         )
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(usedExactFileMatch ? .green : .secondary)
-
-                        List(results, selection: $selectedID) { result in
+                        .foregroundStyle(outcome.usedExactFileMatch ? .green : .secondary)
+                        List(outcome.results, selection: $selectedID) { result in
                             OpenSubtitlesResultRow(result: result)
                                 .tag(result.id)
                         }
                         .listStyle(.inset)
+                        .disabled(isDownloading)
                     }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if let message, !results.isEmpty {
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+            if let message, case .results = content {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
 
-            Text(
-                "La búsqueda es manual. AirCiller no sube el vídeo ni busca en segundo plano."
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            Text("OpenSubtitles no recibe el vídeo. Para usar la pista, pulsa «Aplicar cambios» en Audio y subtítulos.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             HStack {
-                Button("Cancelar") { dismiss() }
+                Button("Cancelar") { cancel() }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button {
@@ -278,7 +296,7 @@ struct OpenSubtitlesSearchView: View {
                             Text("Descargando…")
                         }
                     } else {
-                        Text("Descargar y usar")
+                        Text("Descargar y seleccionar")
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -287,88 +305,94 @@ struct OpenSubtitlesSearchView: View {
         }
         .padding(20)
         .frame(width: 760, height: 560)
-        .task { await search(exactFirst: true) }
+        .onAppear {
+            // An unrecognized stored preference needs a choice before any request.
+            if page == nil, !language.isEmpty { beginSearch(exactFirst: true) }
+        }
+        .onChange(of: filters) { _, current in
+            // Hiding stale results alone would still send the old title
+            // when its in-flight fingerprint lookup comes back empty.
+            guard page?.isObsoleteSearch(for: current) == true else { return }
+            operationTask?.cancel()
+            operationTask = nil
+            page = nil
+        }
         .onDisappear { operationTask?.cancel() }
     }
 
+    private var filters: OpenSubtitlesSearchPage.Filters {
+        .init(query, language: language)
+    }
+
+    private var content: OpenSubtitlesSearchPage.Content {
+        page?.visible(for: filters) ?? .idle
+    }
+
+    private var isWorking: Bool {
+        if case .loading = content { return true }
+        return isDownloading
+    }
+
     private var selectedResult: OpenSubtitlesSearchResult? {
-        guard let selectedID else { return nil }
-        return results.first(where: { $0.id == selectedID })
+        page?.selection(selectedID, for: filters)
     }
 
-    private func beginNameSearch() {
-        guard !isWorking, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        isWorking = true
+    private func cancel() {
         operationTask?.cancel()
-        operationTask = Task { await search(exactFirst: false) }
+        dismiss()
     }
 
-    private func beginDownload() {
-        guard !isWorking, let result = selectedResult else { return }
-        isWorking = true
+    private func beginSearch(exactFirst: Bool = false) {
+        let request = filters
+        guard !isWorking, exactFirst || !request.title.isEmpty else { return }
         operationTask?.cancel()
-        operationTask = Task { await download(result) }
-    }
-
-    @MainActor
-    private func search(exactFirst: Bool) async {
-        isWorking = true
         message = nil
-        searchErrorMessage = nil
-        searchNeedsConfiguration = false
-        searchHasCompleted = false
-        if !exactFirst {
-            results = []
-            selectedID = nil
-        }
-        defer { isWorking = false }
-        do {
-            let outcome =
-                if exactFirst {
-                    try await OpenSubtitlesService.shared.search(
-                        videoURL: videoURL,
-                        query: query,
-                        preferredLanguage: language
-                    )
+        selectedID = nil
+        page = .init(filters: request, content: .loading(exactFirst: exactFirst))
+        operationTask = Task {
+            do {
+                try Task.checkCancellation()
+                let outcome =
+                    if exactFirst {
+                        try await OpenSubtitlesService.shared.search(
+                            videoURL: videoURL, query: request.title, preferredLanguage: request.language)
+                    } else {
+                        try await OpenSubtitlesService.shared.searchByName(
+                            query: request.title, preferredLanguage: request.language)
+                    }
+                guard !Task.isCancelled else { return }
+                page?.content = .results(outcome)
+                selectedID = outcome.results.first?.id
+            } catch {
+                guard !Task.isCancelled else { return }
+                let needsConfiguration: Bool
+                if case OpenSubtitlesError.notConfigured = error {
+                    needsConfiguration = true
                 } else {
-                    try await OpenSubtitlesService.shared.searchByName(
-                        query: query,
-                        preferredLanguage: language
-                    )
+                    needsConfiguration = false
                 }
-            guard !Task.isCancelled else { return }
-            results = outcome.results
-            searchHasCompleted = true
-            usedExactFileMatch = outcome.usedExactFileMatch
-            selectedID = outcome.results.first?.id
-        } catch {
-            guard !Task.isCancelled else { return }
-            results = []
-            selectedID = nil
-            searchErrorMessage = error.localizedDescription
-            if case OpenSubtitlesError.notConfigured = error {
-                searchNeedsConfiguration = true
+                page?.content = .failed(error.localizedDescription, needsConfiguration: needsConfiguration)
             }
         }
     }
 
-    @MainActor
-    private func download(_ result: OpenSubtitlesSearchResult) async {
-        isWorking = true
+    private func beginDownload() {
+        guard !isWorking, let result = selectedResult else { return }
+        operationTask?.cancel()
         isDownloading = true
         message = nil
-        defer {
-            isWorking = false
-            isDownloading = false
-        }
-        do {
-            let url = try await OpenSubtitlesService.shared.download(result)
-            guard !Task.isCancelled else { return }
-            onUse(url)
-            dismiss()
-        } catch {
-            guard !Task.isCancelled else { return }
-            message = error.localizedDescription
+        operationTask = Task {
+            defer { isDownloading = false }
+            do {
+                try Task.checkCancellation()
+                let url = try await OpenSubtitlesService.shared.download(result)
+                guard !Task.isCancelled, result == selectedResult else { return }
+                onUse(url, result)
+                dismiss()
+            } catch {
+                guard !Task.isCancelled else { return }
+                message = error.localizedDescription
+            }
         }
     }
 
@@ -387,24 +411,33 @@ private struct OpenSubtitlesResultRow: View {
     let result: OpenSubtitlesSearchResult
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(result.fileName)
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: result.trackName)
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
-                Spacer()
-                Text(result.format)
-                    .font(.caption2.monospaced().weight(.semibold))
+                    .truncationMode(.middle)
+                Text(verbatim: details)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-
-            Text(details)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(result.format)
+                    .font(.callout.monospaced().weight(.medium))
+                Text(verbatim: downloads)
+                    .font(.caption.monospacedDigit())
+            }
+            .foregroundStyle(.secondary)
+            .fixedSize()
         }
         .padding(.vertical, 3)
-        .help(result.fileName)
+        .help(result.displayFileName)
+    }
+
+    private var downloads: String {
+        L10n.format(result.downloadCount == 1 ? "%lld descarga" : "%lld descargas", Int64(result.downloadCount))
     }
 
     private var details: String {
@@ -415,8 +448,9 @@ private struct OpenSubtitlesResultRow: View {
         if result.isMachineTranslated || result.isAITranslated {
             values.append(L10n.text("Traducción automática"))
         }
-        if !result.release.isEmpty { values.append(result.release) }
-        values.append(L10n.format("%lld descargas", Int64(result.downloadCount)))
+        if !result.release.isEmpty, !result.trackName.localizedCaseInsensitiveContains(result.release) {
+            values.append(result.release)
+        }
         return values.joined(separator: " · ")
     }
 }

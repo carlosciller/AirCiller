@@ -26,8 +26,9 @@ struct BitmapTimelineSmokeTest {
         try verifyTerminalBitmap()
         try verifyEmbeddedCacheDuration()
         try await verifyCachedSelection()
+        try verifySidecars()
         try await verifyExternalPGS()
-        try verifyExternalVobSub()
+        try await verifyExternalVobSub()
 
         // Optional real-media regression: first cue start/end are independent
         // expectations from the source packet clock, not generated WebVTT.
@@ -147,6 +148,38 @@ struct BitmapTimelineSmokeTest {
         print("Bitmap repeated selection: cached PGS/VobSub returned without decoding; invalid durations rejected: OK")
     }
 
+    private static func verifySidecars() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("AirCiller-Sidecars-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func file(_ name: String) -> URL { directory.appendingPathComponent(name) }
+        for name in [
+            "Film.mkv", "Film 2.MP4", "Film.3.m4v", "Film 2.es.srt", "Film.3.srt", "Film 20.ja.ass",
+            "Film.es.forced.VTT", "Film.fr_CA.sdh.srt", "Film (English).srt", "Film.ca-ES.vtt",
+            "The.English.Patient.mkv", "The.English.Patient.srt", "Forced Perspective.mkv", "Forced Perspective.es.srt",
+        ] {
+            try Data().write(to: file(name))
+        }
+        let film = MediaProbeService.discoverExternalSubtitles(for: file("Film.mkv"))
+        guard film.count == 5,
+            let spanish = SubtitleTrackSelection.preferredTrack(in: film, language: "spa"),
+            spanish.originalName == "Film.es.forced", spanish.codec == "webvtt", spanish.isForced,
+            spanish.language == "spa", spanish.isTextBased, spanish.isSelectable,
+            film.contains(where: { $0.language == "fra" && $0.isHearingImpaired }),
+            film.contains(where: { $0.language == "cat" && $0.isSelectable }),
+            film.contains(where: { $0.language == "jpn" && $0.usesAdvancedTextStyling }),
+            film.contains(where: { $0.originalName == "Film (English)" }),
+            MediaProbeService.discoverExternalSubtitles(for: file("Film 2.MP4")).map(\.originalName) == ["Film 2.es"],
+            MediaProbeService.discoverExternalSubtitles(for: file("Film.3.m4v")).map(\.originalName) == ["Film.3"]
+        else { throw Failure.timeline }
+        let untagged = MediaProbeService.discoverExternalSubtitles(for: file("The.English.Patient.mkv"))
+        guard untagged.count == 1, SubtitleTrackSelection.preferredTrack(in: untagged, language: "eng") == nil,
+            MediaProbeService.discoverExternalSubtitles(for: file("Forced Perspective.mkv"))
+                .first?.isDescribedAsForced == false
+        else { throw Failure.timeline }
+        print("External subtitles: WebVTT, language tags, overlapping titles and subtitle metadata: OK")
+    }
+
     private static func verifyExternalPGS() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("AirCiller-ExternalPGS-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -186,7 +219,7 @@ struct BitmapTimelineSmokeTest {
         print("External PGS: track metadata, source/duration cache identity, malformed and missing files: OK")
     }
 
-    private static func verifyExternalVobSub() throws {
+    private static func verifyExternalVobSub() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("AirCiller-VobSub-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -226,6 +259,20 @@ struct BitmapTimelineSmokeTest {
             .replacingOccurrences(of: "timestamp: ", with: "timestamp:\t")
         try spaced.write(to: idx, atomically: true, encoding: .utf8)
         guard try ExternalVobSub(url: idx).tracks.map(\.id) == tracks.map(\.id) else { throw Failure.timeline }
+        for updated in [
+            spaced.replacingOccurrences(of: "index: 7", with: "index: 6"),
+            spaced.replacingOccurrences(of: "id:  en", with: "id:  it"),
+        ] {
+            try updated.write(to: idx, atomically: true, encoding: .utf8)
+            guard try ExternalVobSub(url: idx).tracks.first?.id != tracks[0].id else { throw Failure.timeline }
+            do {
+                _ = try await PGSSubtitleConverter.convert(
+                    track: tracks[0], videoURL: movie, videoDuration: 120, cacheDirectory: directory)
+                throw Failure.timeline
+            } catch AirCillerError.unsupportedSubtitle(let reason) {
+                guard reason == "La pista VobSub seleccionada ya no está disponible." else { throw Failure.timeline }
+            }
+        }
         for invalid in [
             "{1}{100}MicroDVD text", header, header + "timestamp: 00:00:00:000, filepos: 0\n",
             (header + entries).replacingOccurrences(of: "index: 7", with: "index: 32"),

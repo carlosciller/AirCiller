@@ -5,10 +5,11 @@ case "${1:-}" in
   chapter-skip) fixture_type=ChapterSkip; fixture_prefix=ChapterSkip; fixture_name="Chapter Check" ;;
   playback-information) fixture_type=PreparedPlaybackInformation; fixture_prefix=PlaybackInformation; fixture_name="Information Check" ;;
   episode-presentation) fixture_type=EpisodePresentation; fixture_prefix=EpisodePresentation; fixture_name="Episode Check" ;;
+  track-menu) fixture_type=TrackMenu; fixture_prefix=TrackMenu; fixture_name="Track Menu Check" ;;
   season-continuation) fixture_type=SeasonContinuation; fixture_prefix=SeasonContinuation; fixture_name="Season Check" ;;
   subtitle-preferences) fixture_type=SubtitlePreferences; fixture_prefix=SubtitlePreferences; fixture_name="Subtitle Preferences Check" ;;
   library-recovery) fixture_type=RecoveryUI; fixture_prefix=RecoveryUI; fixture_name="Recovery Check" ;;
-  *) echo 'Usage: build_native_ui_check.sh chapter-skip|season-continuation|playback-information|episode-presentation|subtitle-preferences|library-recovery' >&2; exit 2 ;;
+  *) echo 'Usage: build_native_ui_check.sh chapter-skip|season-continuation|playback-information|episode-presentation|track-menu|subtitle-preferences|library-recovery' >&2; exit 2 ;;
 esac
 fixture_source="${fixture_type}UICheck"
 [[ "$1" != library-recovery ]] || fixture_source=LibraryRecoveryUICheck
@@ -21,6 +22,9 @@ plutil -insert CFBundleIdentifier -string "local.airciller.${fixture_type}Check.
 plutil -insert CFBundleName -string "AirCiller $fixture_name" "$fixture_app/Contents/Info.plist"
 plutil -insert CFBundleExecutable -string "${fixture_type}Check" "$fixture_app/Contents/Info.plist"
 plutil -insert CFBundlePackageType -string APPL "$fixture_app/Contents/Info.plist"
+if [[ "$1" == track-menu ]]; then
+  plutil -insert LSBackgroundOnly -bool true "$fixture_app/Contents/Info.plist"
+fi
 cp -R "$project_dir/Resources/en.lproj" "$project_dir/Resources/es.lproj" "$fixture_app/Contents/Resources/"
 xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
   -target arm64-apple-macosx14.0 -module-cache-path "$project_dir/.build/test-module-cache" \

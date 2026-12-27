@@ -19,6 +19,10 @@ struct LibraryCoordinatorSmokeTest {
             throw Failure(message: "Refusing to overwrite an existing preferences domain")
         }
         defer { defaults.removePersistentDomain(forName: domain) }
+        if CommandLine.arguments.contains("--authorization-reset-only") {
+            try await AuthorizationResetCheck.run()
+            return
+        }
         if CommandLine.arguments.contains("--remote-settings-only") {
             try checkUnchangedRemoteSettings()
             return
@@ -27,14 +31,28 @@ struct LibraryCoordinatorSmokeTest {
             try checkInterruptedSeek()
             return
         }
+        if CommandLine.arguments.contains("--library-recovery-only") {
+            try verifyRecoveryIntegration()
+            return
+        }
+        if CommandLine.arguments.contains("--recent-history-only") {
+            RecentHistoryCoordinatorCheck.run()
+            return
+        }
+        if CommandLine.arguments.contains("--season-continuation-only") {
+            try SeasonContinuationCoordinatorCheck.run()
+            return
+        }
         try await verifyFolderChoices()
         if CommandLine.arguments.contains("--folder-choices-only") { return }
         try checkInterruptedSeek()
         try checkReceiverPresentation()
         try await checkDiscoveryStart()
+        try await AuthorizationResetCheck.run()
         try SubtitlePreferenceCoordinatorCheck.run()
         try await DirectStartupCancellationCheck.run()
         try SeasonContinuationCoordinatorCheck.run()
+        RecentHistoryCoordinatorCheck.run()
         ChapterSkipCoordinatorCheck.run()
         PreparedPlaybackInformationCheck.run()
         try EpisodePresentationCheck.run()
@@ -136,6 +154,7 @@ struct LibraryCoordinatorSmokeTest {
         coordinator.selectedAudioID = conversionTrack.id
         coordinator.showConversionAlert = true
         let firstDecision = coordinator.remoteConversionDecisionID!
+        try require(coordinator.defersUpdateChecks, "Updates must wait for an audio decision")
         try require(
             !coordinator.resolveRemoteConversion(decisionID: UUID(), approve: false, equivalentEpisodes: false),
             "unknown conversion decision rejected")
@@ -153,6 +172,7 @@ struct LibraryCoordinatorSmokeTest {
         try require(
             !coordinator.showConversionAlert && coordinator.remoteConversionDecisionID == nil,
             "remote decline dismisses the actual pending conversion")
+        try require(!coordinator.defersUpdateChecks, "Declining a conversion releases the update gate")
         let declinedState = try gateway.receive(
             try sealedCommand(.operation(id: declinedOperation.operationID), session: remoteSession), now: gatewayNow)
         try require(declinedState.code == "declined", "declined conversion does not wait for receiver playback")
@@ -416,7 +436,12 @@ struct LibraryCoordinatorSmokeTest {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("RecoveryCoordinator-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let item = QueueMediaItem(path: "/synthetic/Episode.mkv", title: "Episode", lastPosition: 123)
+        let item = QueueMediaItem(
+            path: "/synthetic/Series/Episode.mkv", title: "Episode", seasonID: "/synthetic/Series",
+            lastPosition: 123, duration: 600, watched: false, displayTitleOverride: "Pilot")
+        let folder = SeasonFolder(path: "/synthetic/Series", title: "Series", isExpanded: true)
+        HistoryStore.saveSeasons([])
+        let emptyIndex = defaults.data(forKey: HistoryStore.seasonsKey)
         HistoryStore.saveQueue([item])
         let recovery = LibraryRecovery(defaults: defaults, archive: .init(directory: root))
         try require(recovery.inspect().isEmpty, "valid coordinator library has recovery copy")
@@ -433,21 +458,99 @@ struct LibraryCoordinatorSmokeTest {
             "imports, clear and activation cannot conceal unresolved recovery")
         let issue = coordinator.libraryRecoveryIssues.first { $0.collection == .queue }!
         coordinator.isPreparing = true
-        coordinator.restoreLibrary(issue, useCheckpoint: true)
+        coordinator.restoreLibrary(issue, resolution: .checkpoint)
         try require(coordinator.libraryNeedsRecovery, "busy restore is refused")
         coordinator.isPreparing = false
-        coordinator.restoreLibrary(issue, useCheckpoint: true)
+        coordinator.restoreLibrary(issue, resolution: .checkpoint)
         try require(
             !coordinator.libraryNeedsRecovery && coordinator.queueItems == [item]
                 && !coordinator.libraryRecoveryMessage.isEmpty,
             "explicit idle restore updates real coordinator and reports scope")
         try require(!coordinator.isAnalyzing && !coordinator.isStreaming, "recovery does not start playback")
+        try require(
+            coordinator.seasonFolders == [folder] && defaults.data(forKey: HistoryStore.seasonsKey) == emptyIndex,
+            "restored episodes appear grouped immediately without writing the unaffected folder index")
+
+        var closed = folder
+        closed.isExpanded = false
+        HistoryStore.saveSeasons([closed])
+        try require(recovery.inspect().isEmpty, "checkpoint captures the folded season")
+        let playlist = defaults.data(forKey: HistoryStore.queueKey)
+        let recents = defaults.data(forKey: HistoryStore.recentKey)
+        defaults.set(damaged, forKey: HistoryStore.seasonsKey)
+        let damagedIndex = StreamCoordinator(libraryRecovery: recovery)
+        damagedIndex.focusQueueItem(item)
+        guard let indexIssue = damagedIndex.libraryRecoveryIssues.first(where: { $0.collection == .seasons }) else {
+            throw Failure(message: "missing damaged season index")
+        }
+        damagedIndex.restoreLibrary(indexIssue, resolution: .checkpoint)
+        try require(
+            damagedIndex.seasonFolders == [closed] && damagedIndex.focusedQueueSeasonID == closed.id,
+            "restoring a folded season keeps its selection visible")
+        defaults.set(Data("broken again".utf8), forKey: HistoryStore.seasonsKey)
+        damagedIndex.refreshLibraryRecovery()
+        guard let resetIssue = damagedIndex.libraryRecoveryIssues.first(where: { $0.collection == .seasons }) else {
+            throw Failure(message: "missing second season incident")
+        }
+        let alert = damagedIndex.libraryRestoreAlert(resetIssue, resolution: .reset)
+        try require(
+            alert.buttons.first?.title == L10n.text("Reconstruir temporadas")
+                && alert.buttons.last?.title == L10n.text("Cancelar"),
+            "season recovery describes a rebuild, not an empty playlist")
+        damagedIndex.restoreLibrary(resetIssue, resolution: .reset)
+        let relaunched = StreamCoordinator(libraryRecovery: nil)
+        try require(
+            !damagedIndex.libraryNeedsRecovery && damagedIndex.seasonFolders == [folder]
+                && damagedIndex.seasonFolders == relaunched.seasonFolders && relaunched.queueItems == [item]
+                && defaults.data(forKey: HistoryStore.queueKey) == playlist
+                && defaults.data(forKey: HistoryStore.recentKey) == recents,
+            "rebuilding the index matches relaunch and leaves Playlist and Recents byte-identical")
+
+        let retry = LibraryRecovery(
+            defaults: defaults, archive: .init(directory: root.appendingPathComponent("retry")))
+        for key in [HistoryStore.queueKey, HistoryStore.recentKey, HistoryStore.seasonsKey] {
+            defaults.set(damaged, forKey: key)
+        }
+        let repaired = StreamCoordinator(libraryRecovery: retry)
+        try require(repaired.libraryRecoveryIssues.count == 3, "Retry fixture starts with three unreadable lists")
+        let history = RecentMediaItem(
+            path: item.path, title: item.title, lastOpened: Date(timeIntervalSince1970: 12),
+            lastPosition: 67, duration: 600)
+        defaults.set(try JSONEncoder().encode([item]), forKey: HistoryStore.queueKey)
+        defaults.set(try JSONEncoder().encode([closed]), forKey: HistoryStore.seasonsKey)
+        repaired.isPreparing = true
+        repaired.refreshLibraryRecovery()
+        try require(repaired.queueItems.isEmpty && repaired.libraryNeedsRecovery, "busy Retry must wait")
+        repaired.isPreparing = false
+        repaired.refreshLibraryRecovery()
+        try require(
+            repaired.queueItems == [item] && repaired.seasonFolders == [closed]
+                && repaired.libraryNeedsRecovery && repaired.libraryRecoveryIssues.map(\.collection) == [.recent],
+            "Retry reloads externally repaired lists before the next write")
+        repaired.focusQueueSeason(closed.id)
+        defaults.set(try JSONEncoder().encode([history]), forKey: HistoryStore.recentKey)
+        repaired.refreshLibraryRecovery()
+        try require(
+            !repaired.libraryNeedsRecovery && repaired.recentItems == [history]
+                && repaired.focusedQueueSeasonID == closed.id && !repaired.libraryRecoveryMessage.isEmpty,
+            "repairing Recents preserves the restored folder selection")
+        let incoming = root.appendingPathComponent("Another.mkv").standardizedFileURL
+        try Data([1]).write(to: incoming)
+        repaired.handleURLs([incoming], analyzeFirst: false)
+        try require(
+            repaired.queueItems.map(\.id) == [item.id, incoming.path]
+                && HistoryStore.loadQueue().first == item && HistoryStore.loadRecent() == [history]
+                && HistoryStore.loadSeasons() == [closed] && !repaired.isAnalyzing,
+            "adding a file after Retry must not replace the recovered playlist with the empty fallback")
+        print("Playlist recovery, season index rebuild and external repair before editing: OK")
     }
 
     @MainActor
     private static func verifyFolderChoices() async throws {
         let manager = FileManager.default
-        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        // Match the importer's path identity even when TMPDIR begins with /private/var.
+        let root = manager.temporaryDirectory.standardizedFileURL.appendingPathComponent(
+            UUID().uuidString, isDirectory: true)
         let film = root.appendingPathComponent("Harbour", isDirectory: true)
         let season = root.appendingPathComponent("Tides/Season 1", isDirectory: true)
         let empty = root.appendingPathComponent("Empty", isDirectory: true)
@@ -468,12 +571,15 @@ struct LibraryCoordinatorSmokeTest {
         let undo = UndoManager()
         undo.groupsByEvent = false
         demo.setLibraryUndoManager(undo)
-        func add(_ url: URL) async throws {
-            demo.handleURLs([url], analyzeFirst: false)
+        func finish(_ model: StreamCoordinator) async throws {
             let clock = ContinuousClock()
             let end = clock.now.advanced(by: .seconds(5))
-            while demo.isImportingLibrary && clock.now < end { try await Task.sleep(for: .milliseconds(10)) }
-            try require(!demo.isImportingLibrary, "bounded folder import")
+            while model.isImportingLibrary && clock.now < end { try await Task.sleep(for: .milliseconds(10)) }
+            try require(!model.isImportingLibrary, "bounded folder import")
+        }
+        func add(_ url: URL) async throws {
+            demo.handleURLs([url], analyzeFirst: false)
+            try await finish(demo)
         }
         try await add(film)
         try require(
@@ -502,11 +608,27 @@ struct LibraryCoordinatorSmokeTest {
         try verifyFolderCorrections(demo, undo: undo, season: season, movie: url)
         try await add(empty)
         let emptyMessage = demo.libraryImportMessage
+        let art = film.appendingPathComponent("cover.jpg")
+        let alias = root.appendingPathComponent("Harbour/../Empty", isDirectory: true)
+        demo.handleURLs([empty, art, alias, empty, art], analyzeFirst: false)
+        try await finish(demo)
+        try require(
+            demo.libraryImportIssues.count == 2 && demo.libraryImportIssues.contains(emptyMessage)
+                && demo.libraryImportIssues.contains { $0.contains("cover.jpg") },
+            "a single request reports each standardized location only once")
         try Data().write(to: empty.appendingPathComponent("cover.jpg"))
         try await add(empty)
         try require(
             !emptyMessage.isEmpty && demo.libraryImportMessage != emptyMessage
                 && demo.libraryImportIssues.count == 1, "empty and non-video folders have different explanations")
+        let beforeDismissal = demo.queueItems
+        demo.libraryTab = .recent
+        demo.dismissImportReceipt()
+        try require(
+            demo.libraryImportMessage.isEmpty && demo.libraryImportIssues.isEmpty
+                && demo.libraryTab == .recent && demo.queueItems == beforeDismissal,
+            "dismissing the import notice in Recents does not remove titles or change tabs")
+        demo.libraryTab = .playlist
         demo.focusQueueItem(saved[0])
         let missing = film.appendingPathComponent("gone.mkv")
         demo.handleURLs([missing])
@@ -515,6 +637,13 @@ struct LibraryCoordinatorSmokeTest {
                 && demo.libraryImportIssues.count == 1 && demo.unavailableLibraryPaths.contains(missing.path),
             "unreadable movie never replaces selection or starts playback")
         let beforeRecovery = demo.queueItems
+        guard let offline = beforeRecovery.first(where: { $0.url == missing }) else {
+            throw Failure(message: "missing movie was not retained")
+        }
+        demo.focusQueueItem(offline)
+        try require(demo.unavailableSelection == missing, "the notice targets only the missing selection")
+        demo.focusQueueItem(saved[0])
+        try require(demo.unavailableSelection == nil, "selecting another movie hides the old repair")
         try Data("back".utf8).write(to: missing)
         try await add(film)
         try require(
@@ -556,7 +685,146 @@ struct LibraryCoordinatorSmokeTest {
             restored.queueItems == historical && StreamCoordinator(libraryRecovery: nil).queueItems == historical,
             "Undo restores membership without rearranging an older interleaved playlist")
         try verifyPlaylistEdits(historical)
+        let episodes = (1...3).map { season.appendingPathComponent("Tides.S01E0\($0).mp4") }
+        let pair = Array(saved[1...2])
+        func scanningAgain() -> StreamCoordinator {
+            HistoryStore.saveQueue(pair)
+            let library = StreamCoordinator(libraryRecovery: nil)
+            library.handleURLs([season.deletingLastPathComponent(), season, url], analyzeFirst: false)
+            return library
+        }
+        let rescan = scanningAgain()
+        let changes = UndoManager()
+        changes.groupsByEvent = false
+        rescan.setLibraryUndoManager(changes)
+        action(changes) { rescan.removeQueueItem(pair[1]) }
+        changes.undo()
+        changes.redo()
+        try await finish(rescan)
+        try require(
+            rescan.queueItems.map(\.url) == [episodes[1], episodes[2], url] && rescan.importedFileCount == 2
+                && HistoryStore.loadQueue() == rescan.queueItems,
+            "Redo during two pending scans excludes just the removed episode")
+        changes.undo()
+        try require(rescan.queueItems.contains(pair[1]), "Undo after scanning restores the watched flag")
+        let dropSeason = scanningAgain()
+        dropSeason.removeSeason(season.path)
+        try await finish(dropSeason)
+        try require(
+            dropSeason.queueItems.map(\.url) == [url] && dropSeason.importedFileCount == 1,
+            "a removed season stays removed even with a newly discovered episode")
+        let requestAgain = scanningAgain()
+        requestAgain.removeSeason(season.path)
+        requestAgain.handleURLs([season], analyzeFirst: false)
+        try await finish(requestAgain)
+        try require(
+            requestAgain.queueItems.map(\.url) == [url] + episodes && requestAgain.importedFileCount == 4,
+            "a later explicit drop can restore the season before earlier scans finish")
+        func beginOverlap() -> StreamCoordinator {
+            HistoryStore.saveQueue([])
+            HistoryStore.saveSeasons([])
+            let library = StreamCoordinator(libraryRecovery: nil)
+            library.handleURLs([episodes[1], url, season, episodes[1]], analyzeFirst: false)
+            return library
+        }
+        let overlap = beginOverlap()
+        try require(
+            overlap.queueItems.map(\.url) == [episodes[1], url], "explicit paths are available before a scan ends")
+        overlap.focusQueueItem(overlap.queueItems[0])
+        overlap.setWatched(overlap.queueItems[0], watched: true)
+        try await finish(overlap)
+        try require(
+            overlap.queueItems.map(\.url) == [url] + episodes && overlap.importedFileCount == 4
+                && overlap.queueItems.dropFirst().allSatisfy { $0.seasonID == season.path }
+                && overlap.queueItems[2].watched == true && overlap.focusedQueueItemID == episodes[1].path
+                && overlap.selectedURL == nil && overlap.queueItems == HistoryStore.loadQueue(),
+            "a file included with its season counts once in natural order without losing edits or selection")
+        let names = UndoManager()
+        names.groupsByEvent = false
+        overlap.setLibraryUndoManager(names)
+        let selectedEpisode = overlap.queueItems[2]
+        action(names) { overlap.setDisplayTitle("Rooftops", for: selectedEpisode.id) }
+        overlap.handleURLs([season], analyzeFirst: false)
+        try require(overlap.isImportingLibrary, "the folder scan is pending")
+        names.undo()
+        try require(
+            names.canRedo && overlap.queueItems[2] == selectedEpisode
+                && HistoryStore.loadQueue() == overlap.queueItems,
+            "Undo during a scan restores only the displayed name and leaves Redo available")
+        names.redo()
+        try await finish(overlap)
+        try require(
+            names.canUndo && overlap.queueItems[2].displayTitle == "Rooftops"
+                && overlap.queueItems[2].watched == selectedEpisode.watched
+                && HistoryStore.loadQueue() == overlap.queueItems,
+            "Redo persists across import without changing the saved episode")
+        let removed = beginOverlap()
+        removed.removeQueueItem(removed.queueItems[0])
+        try await finish(removed)
+        try require(removed.queueItems.map(\.url) == [url, episodes[0], episodes[2]], "scan respects a removal")
+        let moved = beginOverlap()
+        try require(moved.moveQueueRow(.item(episodes[1].path), before: nil), "manual reorder during import")
+        try await finish(moved)
+        try require(
+            moved.queueItems.map(\.url) == [url, episodes[1], episodes[0], episodes[2]]
+                && moved.queueItems[1].seasonID == nil, "scan does not override a manual move")
+        let cancelled = beginOverlap()
+        try require(cancelled.defersUpdateChecks, "Do not interrupt a folder import with an update")
+        cancelled.libraryTab = .recent
+        cancelled.dismissImportReceipt()
+        try require(
+            cancelled.isImportingLibrary && !cancelled.libraryImportMessage.isEmpty,
+            "an older close action cannot dismiss an active import or hide Cancel")
+        cancelled.cancelLibraryImport()
+        try require(!cancelled.defersUpdateChecks, "A cancelled import cannot block future updates")
+        // Let the already scheduled folder task run after it has been cancelled.
+        await Task.yield()
+        try require(cancelled.queueItems.map(\.url) == [episodes[1], url], "cancel keeps explicitly dropped files")
+        try require(
+            !cancelled.isImportingLibrary && cancelled.libraryTab == .recent
+                && cancelled.libraryImportMessage.contains(L10n.text("Importación cancelada"))
+                && cancelled.libraryImportMessage.contains(L10n.format("%lld archivos añadidos", Int64(2))),
+            "an early cancel preserves the active tab and reports the two files already added")
+        cancelled.handleURLs([season, episodes[1]], analyzeFirst: false)
+        try await finish(cancelled)
+        try require(
+            cancelled.queueItems[0].seasonID == nil && cancelled.importedFileCount == 2,
+            "later folder import does not regroup a pre-existing file")
+        let latestResult = cancelled.libraryImportMessage
+        cancelled.cancelLibraryImport()
+        try require(cancelled.libraryImportMessage == latestResult, "late cancel cannot replace a finished receipt")
+        try verifyMissingContinuation(in: root)
         print("Movie/episode classification, append, identity, Undo, unavailable import and native actions: OK")
+    }
+
+    @MainActor
+    private static func verifyMissingContinuation(in root: URL) throws {
+        let prior = HistoryStore.loadRecent()
+        defer { HistoryStore.saveRecent(prior) }
+        let group = SeasonFolder(path: root.path, title: "Offline", isExpanded: false)
+        let path = root.appendingPathComponent("Unknown.S02E01.mkv").path
+        let episode = QueueMediaItem(path: path, title: "Episode 1", seasonID: group.id)
+        HistoryStore.saveQueue([episode])
+        HistoryStore.saveSeasons([group])
+        HistoryStore.saveRecent([
+            RecentMediaItem(path: path, title: "Episode 1", lastOpened: Date(), lastPosition: 73, duration: 920)
+        ])
+        let demo = StreamCoordinator(libraryRecovery: nil)
+        demo.focusQueueSeason(group.id)
+        try require(demo.unavailableSelection == nil, "browsing never scans for missing files")
+        demo.handleURLs([episode.url], analyzeFirst: false)
+        try require(demo.unavailableSelection == episode.url, "a collapsed season offers to locate its next episode")
+        demo.setWatched(episode, watched: true)
+        try require(demo.unavailableSelection == nil, "a completed season has no stale repair action")
+        demo.libraryTab = .recent
+        demo.focusedRecentItemID = path
+        try require(demo.unavailableSelection == episode.url, "Recents can locate the same unavailable path")
+        try Data().write(to: episode.url)
+        demo.handleURLs([episode.url], analyzeFirst: false)
+        try require(
+            demo.unavailableSelection == nil && demo.recentItems.first?.lastPosition == 73
+                && demo.queueItems.count == 1 && demo.queueItems.first?.watched == true && demo.selectedURL == nil,
+            "reconnecting restores the choice without changing progress, watches or the active file")
     }
 
     @MainActor
@@ -587,7 +855,33 @@ struct LibraryCoordinatorSmokeTest {
         demo.focusQueueItem(episodes[0])
         adapter.refresh(outline)
         let group = adapter.outlineView(outline, child: 0, ofItem: nil)
+        action(manager) { adapter.removeSelection() }
+        adapter.refresh(outline)
+        try require(
+            demo.focusedQueueItemID == episodes[1].id && outline.selectedRow == outline.row(forItem: group) + 1,
+            "Delete selects the next episode on screen, not an interleaved movie")
+        outline.collapseItem(group)
+        adapter.refresh(outline)
+        manager.undo()
+        adapter.refresh(outline)
+        try require(
+            demo.queueItems == original && demo.focusedQueueSeasonID == season && demo.focusedQueueItemID == nil
+                && !outline.isItemExpanded(group) && outline.selectedRow == outline.row(forItem: group),
+            "Undo after collapsing selects the folder, not an invisible episode")
+        manager.redo()
+        adapter.refresh(outline)
+        try require(
+            demo.focusedQueueSeasonID == season && demo.focusedQueueItemID == nil
+                && !outline.isItemExpanded(group) && outline.selectedRow == outline.row(forItem: group),
+            "Redo keeps the same visible season selected when the first episode moves past a movie")
+        outline.expandItem(group)
+        manager.undo()
+        adapter.refresh(outline)
         let source = adapter.outlineView(outline, child: 0, ofItem: group)
+        outline.selectRowIndexes(IndexSet(integer: outline.row(forItem: source)), byExtendingSelection: false)
+        try require(
+            demo.focusedQueueItemID == episodes[0].id && demo.queueItems == original,
+            "the restored episode is selectable when the season is open again")
         let board = NSPasteboard(name: .init("PlaylistEdits-\(UUID())"))
         defer { board.releaseGlobally() }
         guard let writer = adapter.outlineView(outline, pasteboardWriterForItem: source),
@@ -617,6 +911,72 @@ struct LibraryCoordinatorSmokeTest {
                 && menu?.items.first { $0.title == L10n.text("Mover abajo") }?.isEnabled == false,
             "the last visible root cannot move down past a hidden sibling")
 
+        guard let oldRemove = menu?.items.first(where: { $0.title == L10n.text("Quitar de la playlist") }),
+            let removeAction = oldRemove.action, adapter.menu(outline.row(forItem: group)) != nil
+        else { throw Failure(message: "missing movie or season menu") }
+        action(manager) { _ = NSApp.sendAction(removeAction, to: oldRemove.target, from: oldRemove) }
+        try require(demo.queueItems == original, "a delayed Remove cannot affect a different menu or season")
+
+        guard
+            let oldMark = adapter.menu(outline.row(forItem: source))?.items.first(where: {
+                $0.title == L10n.text("Marcar como visto")
+            }), let markAction = oldMark.action
+        else { throw Failure(message: "missing episode menu") }
+        action(manager) { demo.setWatched(episodes[0], watched: true) }
+        adapter.refresh(outline)
+        // A menu label states an explicit intent, even if playback finished in the meantime.
+        _ = NSApp.sendAction(markAction, to: oldMark.target, from: oldMark)
+        try require(demo.queueItems[0].watched == true, "Mark as Watched cannot toggle a finished episode back")
+        manager.undo()
+        adapter.refresh(outline)
+        try require(demo.queueItems == original, "a redundant menu action has no Undo entry")
+
+        let pendingMenu = adapter.menu(outline.row(forItem: group))
+        guard let resume = pendingMenu?.items.first(where: { $0.title == L10n.text("Continuar temporada") }),
+            let resumeAction = resume.action, resume.isEnabled,
+            pendingMenu?.items.contains(where: { $0.title == L10n.text("Reproducir") }) == false
+        else { throw Failure(message: "a pending season should have one playback action") }
+        action(manager) { demo.setWatched(episodes[0], watched: true) }
+        adapter.refresh(outline)
+        _ = NSApp.sendAction(resumeAction, to: resume.target, from: resume)
+        try require(!demo.isAnalyzing, "an older menu cannot start a different episode")
+        manager.undo()
+        adapter.refresh(outline)
+
+        let counter = QueueWriteProbe()
+        NotificationCenter.default.addObserver(
+            counter, selector: #selector(QueueWriteProbe.changed), name: UserDefaults.didChangeNotification,
+            object: UserDefaults.standard)
+        defer { NotificationCenter.default.removeObserver(counter) }
+        guard
+            let mark = adapter.menu(outline.row(forItem: group))?.items.first(where: {
+                $0.title == L10n.text("Marcar como visto")
+            }), let selector = mark.action, mark.isEnabled
+        else { throw Failure(message: "missing group menu action") }
+        action(manager) { _ = NSApp.sendAction(selector, to: mark.target, from: mark) }
+        adapter.refresh(outline)
+        let allWatchedMenu = adapter.menu(outline.row(forItem: group))
+        try require(
+            allWatchedMenu?.items.first { $0.title == L10n.text("Continuar temporada") }?.isEnabled == false
+                && allWatchedMenu?.items.first { $0.title == L10n.text("Reproducir") }?.isEnabled == true,
+            "a completed season still offers Play")
+        try require(
+            allWatchedMenu?.items.first { $0.title == L10n.text("Marcar como visto") }?.isEnabled == false
+                && allWatchedMenu?.items.first { $0.title == L10n.text("Marcar como pendiente") }?.isEnabled == true,
+            "a completed season only enables the mark action that would change it")
+        try require(
+            counter.writes == 1 && demo.queueItems[1] == movie
+                && demo.queueItems.filter { $0.seasonID == season }.allSatisfy { $0.watched == true }
+                && manager.undoActionName == mark.title,
+            "a native group action saves one edit, scoped to its episodes")
+        // An explicitly opened, empty Undo group consumes one Undo on macOS.
+        // No change needs a group: registering anything here would itself fail.
+        demo.setWatched(episodes, watched: true)
+        try require(
+            counter.writes == 1 && manager.undoActionName == mark.title,
+            "an unchanged group does not write or register another edit")
+        demo.focusQueueItem(movie)
+
         // No suspension before Stop: the real player and file probe never run.
         let recent = HistoryStore.loadRecent()
         defer { HistoryStore.saveRecent(recent) }
@@ -629,6 +989,19 @@ struct LibraryCoordinatorSmokeTest {
         adapter.refresh(outline)
         let keptRows = outline.reloads == reloads && demo.focusedQueueItemID == movie.id
         let savedPosition = HistoryStore.loadQueue()[0].lastPosition
+        let advanced = demo.queueItems
+        let writes = counter.writes
+        manager.undo()
+        try require(demo.queueItems.map(\.watched) == original.map(\.watched), "Undo restores mixed and unset flags")
+        try require(demo.queueItems[0].lastPosition == 61, "Undo preserves newer progress")
+        try require(HistoryStore.loadQueue() == demo.queueItems, "Undo persists current progress with restored flags")
+        try require(counter.writes == writes + 1, "Undo writes the season edit once")
+        manager.redo()
+        try require(
+            HistoryStore.loadQueue() == advanced && counter.writes == writes + 2,
+            "one Redo reapplies all flags and keeps the new progress")
+        manager.undo()
+        adapter.refresh(outline)
         func detail(_ node: Any) -> String? {
             let cell = adapter.outlineView(outline, viewFor: nil, item: node)
             let stack = cell?.subviews.compactMap { $0 as? NSStackView }.first
@@ -673,6 +1046,29 @@ struct LibraryCoordinatorSmokeTest {
             foldedTitle == episodes[0].displayTitle && foldedPause == foldedTitle
                 && expandedPause == L10n.text("En pausa") && groupAfterStop != foldedTitle,
             "a collapsed season identifies the active episode; expanding puts the status back on the episode")
+
+        let beforeSwitch = demo.queueItems
+        action(manager) { demo.removeQueueItem(movie) }
+        demo.libraryTab = .recent
+        let recentFocus = demo.focusedRecentItemID
+        manager.undo()
+        demo.focusQueueSeason(season)
+        try require(
+            demo.queueItems == beforeSwitch && demo.focusedRecentItemID == recentFocus
+                && demo.focusedQueueItemID == nil && demo.focusedQueueSeasonID == nil
+                && !demo.canMoveFocusedQueueItemUp && !demo.canMoveFocusedQueueItemDown
+                && !demo.moveFocusedQueueItem(by: -1) && !demo.moveQueueRow(.season(season), before: nil)
+                && HistoryStore.loadQueue() == beforeSwitch,
+            "Undo in Recents cannot arm a shortcut or accept a stale drop on the hidden playlist")
+        manager.redo()
+        manager.undo()
+        demo.libraryTab = .playlist
+        adapter.refresh(outline)
+        try require(
+            demo.queueItems == beforeSwitch && outline.selectedRow == -1 && !demo.canMoveFocusedQueueItemUp,
+            "returning to Playlist does not bring back a stale keyboard target")
+        demo.focusQueueItem(movie)
+        try require(demo.canMoveFocusedQueueItemUp, "a new visible selection re-enables keyboard ordering")
     }
 
     @MainActor
@@ -691,6 +1087,8 @@ struct LibraryCoordinatorSmokeTest {
         undo.redo()
         try require(StreamCoordinator(libraryRecovery: nil).queueItems == flat, "ungroup Redo survives reopening")
         undo.undo()
+        // This standalone check can run before any window has initialized NSApp.
+        let application = NSApplication.shared
         let outline = NSOutlineView()
         outline.addTableColumn(NSTableColumn(identifier: .init("Library")))
         let adapter = NativeSeasonOutline.Coordinator(demo)
@@ -711,14 +1109,52 @@ struct LibraryCoordinatorSmokeTest {
                 && adapter.tableView(outline, rowActionsForRow: 2, edge: .trailing).count == 1
                 && adapter.tableView(outline, rowActionsForRow: 2, edge: .leading).isEmpty,
             "trailing action only on a movie or episode, never a season")
-        adapter.removeMovie(at: 2, matching: movie.path)
+        adapter.removeMovie(at: 2, matching: movieNode)
         try require(demo.queueItems == saved, "a stale row action cannot remove another item")
-        action(undo) { adapter.removeMovie(at: 0, matching: movie.path) }
+        guard let remove = adapter.menu(0)?.items.first(where: { $0.title == L10n.text("Quitar de la playlist") }),
+            let selector = remove.action, let removeAccessible = movieCell?.accessibilityCustomActions()?.first?.handler
+        else { throw Failure(message: "missing movie actions") }
+        demo.focusQueueSeason(season.path)
+        var sentToStaleRow = false
+        action(undo) {
+            adapter.removeSelection()
+            adapter.moveSelection(1)
+            sentToStaleRow = application.sendAction(selector, to: remove.target, from: remove)
+        }
+        try require(sentToStaleRow, "AppKit must deliver the stale row command to the coordinator")
+        try require(
+            demo.queueItems == saved && demo.focusedQueueSeasonID == season.path,
+            "a stale outline cannot remove, reorder or refocus a row before the next refresh")
+        demo.libraryTab = .recent
+        var accessibleRemoved = false
+        var sentToHiddenList = false
+        action(undo) {
+            adapter.removeSelection()
+            adapter.removeMovie(at: 0, matching: movieNode)
+            accessibleRemoved = removeAccessible()
+            sentToHiddenList = application.sendAction(selector, to: remove.target, from: remove)
+        }
+        try require(sentToHiddenList, "AppKit must deliver the hidden playlist command to the coordinator")
+        try require(
+            demo.queueItems == saved && !accessibleRemoved && adapter.menu(0) == nil
+                && adapter.tableView(outline, rowActionsForRow: 0, edge: .trailing).isEmpty,
+            "no delayed Playlist command can edit a hidden list")
+        demo.libraryTab = .playlist
+        adapter.refresh(outline)
+        action(undo) { adapter.removeMovie(at: 0, matching: movieNode) }
         try require(
             demo.queueItems == Array(saved.dropFirst()) && FileManager.default.fileExists(atPath: movie.path),
             "remove is scoped to Playlist")
+        adapter.refresh(outline)
         undo.undo()
-        try require(demo.queueItems == saved, "row removal Undo")
+        adapter.refresh(outline)
+        action(undo) {
+            adapter.removeMovie(at: 0, matching: movieNode)
+            accessibleRemoved = removeAccessible()
+        }
+        try require(
+            demo.queueItems == saved && !accessibleRemoved && HistoryStore.loadQueue() == saved,
+            "row removal Undo restores a new row without reviving delayed actions")
     }
 
     @MainActor
@@ -755,7 +1191,7 @@ struct LibraryCoordinatorSmokeTest {
 
     @MainActor
     private static func verifySeasonIntegration(_ coordinator: StreamCoordinator, manager: UndoManager) async throws {
-        let temporaryRoot = FileManager.default.temporaryDirectory
+        let temporaryRoot = FileManager.default.temporaryDirectory.standardizedFileURL
         let fixtureBase: URL
         if let volumePath = ProcessInfo.processInfo.environment["AIRCILLER_TEST_VOLUME_ROOT"] {
             fixtureBase = URL(fileURLWithPath: volumePath, isDirectory: true)
@@ -851,10 +1287,20 @@ struct LibraryCoordinatorSmokeTest {
         try require(completedStart == 0, "completed episode marked pending restarts at the beginning")
         HistoryStore.saveQueue(coordinator.queueItems)
         try verifyNativeSeasonDrag(coordinator, manager: manager)
+        // The drag check ends by folding the season. A hidden episode must
+        // not become the target of a keyboard move until it is visible.
+        coordinator.setSeasonExpanded(first.path, expanded: false)
         coordinator.focusQueueItem(episodes[0])
+        try require(
+            coordinator.focusedQueueSeasonID == first.path && coordinator.focusedQueueItemID == nil,
+            "focus on a hidden episode resolves to its visible season")
+        coordinator.setSeasonExpanded(first.path, expanded: true)
+        coordinator.focusQueueItem(episodes[0])
+        try require(coordinator.focusedQueueItemID == episodes[0].id, "first episode receives keyboard focus")
         try require(!coordinator.canMoveFocusedQueueItemUp, "first episode disables Move Up")
         try require(!coordinator.moveFocusedQueueItem(by: -1), "episode cannot move outside its season")
         coordinator.focusQueueItem(episodes[2])
+        try require(coordinator.focusedQueueItemID == episodes[2].id, "last episode receives keyboard focus")
         try require(!coordinator.canMoveFocusedQueueItemDown, "last episode disables Move Down")
         coordinator.focusQueueItem(episodes[1])
         action(manager) { _ = coordinator.moveFocusedQueueItem(by: -1) }
@@ -913,7 +1359,8 @@ struct LibraryCoordinatorSmokeTest {
         coordinator.cancelLibraryImport()
         try await Task.sleep(for: .milliseconds(50))
         try require(
-            !coordinator.isImportingLibrary && coordinator.queueItems == beforeCancellation,
+            !coordinator.isImportingLibrary && coordinator.queueItems == beforeCancellation
+                && coordinator.libraryImportMessage == L10n.text("Importación cancelada"),
             "cancelling queued imports prevents delayed admission and retains existing items")
         coordinator.handleURLs([queuedFolder], analyzeFirst: false)
         let retryDeadline = ContinuousClock.now.advanced(by: .seconds(10))
@@ -1100,73 +1547,6 @@ struct LibraryCoordinatorSmokeTest {
     }
 
     @MainActor
-    private static func checkInterruptedSeek() throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try Data().write(to: file)
-        defer { try? FileManager.default.removeItem(at: file) }
-        let audio = AudioTrack(
-            streamIndex: 2, codec: "aac", profile: nil, channels: 2,
-            channelLayout: "stereo", language: "eng", title: nil, isDefault: false)
-        let subtitle = SubtitleTrack(
-            streamIndex: 3, codec: "subrip", language: "spa", title: nil,
-            isDefault: false, isForced: false, isHearingImpaired: false, externalPath: nil)
-        let info = MediaProbe(
-            duration: 7200, fileSize: nil, bitRate: nil, videoStreamIndex: 0,
-            videoCodec: "h264", videoProfile: nil, videoLevel: nil, hevcCodecIdentifier: nil,
-            width: 320, height: 180, frameRate: "24", colorTransfer: nil,
-            isDolbyVision: false, dolbyVisionProfile: nil, dolbyVisionLevel: nil,
-            dolbyVisionCompatibilityID: nil, audioTracks: [audio], subtitleTracks: [subtitle], chapters: [])
-        for (initialReport, confirmed) in [(true, true), (true, false), (false, false)] {
-            let coordinator = StreamCoordinator(libraryRecovery: nil)
-            coordinator.setSyntheticMediaForChecks(info, url: file)
-            coordinator.selectedAudioID = audio.id
-            coordinator.selectedSubtitleID = subtitle.id
-            coordinator.airPlay.simulateDiscovery(nil)
-            coordinator.duration = 7200
-            coordinator.currentTime = 3600
-            coordinator.beginSyntheticPlaybackSessionForChecks()
-            func report(_ position: Double) {
-                coordinator.airPlay.onPlaybackUpdate?(position, 7200, true)
-                coordinator.airPlay.onReceiverPlaybackUpdate?(
-                    .init(at: Date(), position: position, duration: 7200, playing: true))
-            }
-            if initialReport { report(3600) }
-            coordinator.seek(to: 4800)
-            if confirmed { report(4800) }
-            coordinator.airPlay.onPlaybackError?("Simulated control loss")
-            coordinator.start()
-            coordinator.start(at: 0)
-            let expected = confirmed ? 4800.0 : 3600.0
-            try require(
-                coordinator.discoveryStartTime == expected,
-                "Retry expected \(expected), requested \(String(describing: coordinator.discoveryStartTime))")
-            try require(
-                coordinator.recentItems.first(where: { $0.path == file.path })?.lastPosition == expected,
-                "Interrupted playback should persist the receiver-confirmed point")
-            try require(
-                coordinator.selectedAudioID == audio.id && coordinator.selectedSubtitleID == subtitle.id
-                    && coordinator.audioOutputMode == .original && !coordinator.showConversionAlert
-                    && !coordinator.airPlay.isPairingPresented, "Retry preserves original audio choice")
-            var requests = 0
-            coordinator.captureHLSRequestForChecks = { time, chosenAudio, chosenSubtitle, mode in
-                precondition(
-                    time == expected && chosenAudio == audio && chosenSubtitle == subtitle && mode == .original)
-                requests += 1
-            }
-            coordinator.network.simulateReadyForChecks()
-            let receiver = AirPlayDevice(
-                id: "isolated", name: "Synthetic", address: "", port: 0,
-                model: "", osVersion: "", protocolVersion: "", pairing: "", requiresPassword: false)
-            coordinator.airPlay.simulateDiscovery([receiver])
-            coordinator.airPlay.simulateDiscovery([receiver])
-            try require(
-                requests == 1 && !coordinator.airPlay.isPairingPresented && !coordinator.showConversionAlert,
-                "Exactly one original-track playback request without pairing or conversion")
-            coordinator.stop()
-        }
-    }
-
-    @MainActor
     private static func checkReceiverPresentation() throws {
         let demo = StreamCoordinator(libraryRecovery: nil)
         let controller = demo.airPlay
@@ -1213,12 +1593,30 @@ struct LibraryCoordinatorSmokeTest {
         try Data().write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
         let coordinator = StreamCoordinator(libraryRecovery: nil)
-        let info = MediaProbe(
-            duration: 90, fileSize: nil, bitRate: nil, videoStreamIndex: 0,
-            videoCodec: "h264", videoProfile: nil, videoLevel: nil, hevcCodecIdentifier: nil,
-            width: 320, height: 180, frameRate: "24", colorTransfer: nil,
-            isDolbyVision: false, dolbyVisionProfile: nil, dolbyVisionLevel: nil,
-            dolbyVisionCompatibilityID: nil, audioTracks: [], subtitleTracks: [], chapters: [])
+        func media(_ codec: String) -> MediaProbe {
+            MediaProbe(
+                duration: 90, fileSize: nil, bitRate: nil, videoStreamIndex: 0,
+                videoCodec: codec, videoProfile: nil, videoLevel: nil, hevcCodecIdentifier: nil,
+                width: 320, height: 180, frameRate: "24", colorTransfer: nil,
+                isDolbyVision: false, dolbyVisionProfile: nil, dolbyVisionLevel: nil,
+                dolbyVisionCompatibilityID: nil, audioTracks: [], subtitleTracks: [], chapters: [])
+        }
+        for codec in ["av1", "vp9", "mpeg2video", "unknown"] {
+            let blocked = StreamCoordinator(libraryRecovery: nil)
+            blocked.airPlay.simulateDiscovery(nil)
+            blocked.setSyntheticMediaForChecks(media(codec), url: file)
+            blocked.togglePlayback()
+            blocked.start()
+            try require(
+                blocked.hasError && blocked.unsupportedVideoCodec == codec && blocked.probeInfo == nil
+                    && !blocked.commandAvailability.canTogglePlayback && !blocked.commandAvailability.canEditTracks
+                    && !blocked.playbackStartPending && blocked.discoveryStartTime == nil
+                    && !blocked.playbackPowerIsActiveForChecks && blocked.diagnosticPlaybackRoute == "not prepared"
+                    && blocked.videoPlan == L10n.text(blocked.status),
+                "Reject unsupported video before offering Play or waiting for AirPlay")
+            blocked.stop()
+        }
+        let info = media("h264")
         coordinator.setSyntheticMediaForChecks(info, url: file)
         let controller = coordinator.airPlay
         let devices = ["A", "B"].map {
@@ -1255,8 +1653,13 @@ struct LibraryCoordinatorSmokeTest {
         controller.simulateDiscovery(devices)
         try require(
             coordinator.status == "idle" && controller.selectedDeviceID == "B", "Consumed Play cannot fire twice")
+        try require(
+            coordinator.probeInfo == nil && !coordinator.commandAvailability.canTogglePlayback
+                && coordinator.unavailableLibraryPaths.contains(file.path), "Loss during discovery retires the probe")
         controller.simulateDiscovery([])
         try Data().write(to: file)
+        // The recreated file needs a fresh probe before the independent retry case.
+        coordinator.setSyntheticMediaForChecks(info, url: file)
         controller.simulateDiscovery(nil)
         coordinator.start(at: 24)
         controller.simulateDiscovery([])
@@ -1272,8 +1675,56 @@ struct LibraryCoordinatorSmokeTest {
             "One receiver resumes without a second Play")
     }
 
+    @MainActor private static func checkRemoteResultSize(_ snapshot: RemotePlaybackControl.Snapshot) throws {
+        struct Delivery: Decodable {
+            let operationID: UUID
+            let deliveryID: UUID
+            let result: RemoteCommandGateway.Response
+        }
+        let operation = UUID()
+        let delivery = UUID()
+        func body(_ padding: Int, tracks: Bool = false) throws -> Data {
+            let title = "海 / \"🎬\" " + String(repeating: "a", count: padding)
+            let candidate = RemoteLibraryIndex.Item(
+                id: UUID(), title: title, seasonID: nil, seasonTitle: nil, watched: false, position: 0)
+            let other = RemoteLibraryIndex.Item(
+                id: UUID(), title: "Test", seasonID: nil, seasonTitle: nil, watched: false, position: 0)
+            let track = RemotePlaybackControl.Track(
+                id: "track", kind: "audio", language: "eng", title: title, codec: "aac", selected: true)
+            return try PrivateRemoteClient.encodedResult(
+                .init(
+                    operationID: operation, disposition: "result", code: nil, snapshot: snapshot,
+                    items: tracks ? nil : [candidate, other], tracks: tracks ? [track] : nil,
+                    receivers: nil, preferences: nil),
+                deliveryID: delivery)
+        }
+        let decoder = JSONDecoder()
+        let padding = 65_536 - (try body(0)).count
+        let valid = try body(padding)
+        let full = try decoder.decode(Delivery.self, from: valid)
+        try require(
+            valid.count == 65_536 && full.result.items?.count == 2,
+            "Keep both candidates in the largest complete response")
+        for tracks in [false, true] {
+            let reply = try decoder.decode(Delivery.self, from: body(tracks ? 70_000 : padding + 1, tracks: tracks))
+            try require(
+                reply.operationID == operation && reply.deliveryID == delivery && reply.result.operationID == operation
+                    && reply.result.snapshot.sessionID == snapshot.sessionID && reply.result.disposition == "rejected"
+                    && reply.result.code == (tracks ? "result_too_large" : "search_too_broad")
+                    && reply.result.items == nil && reply.result.tracks == nil,
+                "Large replies must remain correlated and cannot masquerade as partial results")
+        }
+    }
+
     @MainActor
     private static func checkUnchangedRemoteSettings() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        HistoryStore.saveQueue([
+            QueueMediaItem(path: file.path, title: "Coast"),
+            QueueMediaItem(path: file.deletingLastPathComponent().path, title: "Replaced"),
+        ])
         let coordinator = StreamCoordinator(libraryRecovery: nil)
         let audio = AudioTrack(
             streamIndex: 1, codec: "aac", profile: nil, channels: 2,
@@ -1284,10 +1735,12 @@ struct LibraryCoordinatorSmokeTest {
                 videoCodec: "h264", videoProfile: nil, videoLevel: nil, hevcCodecIdentifier: nil,
                 width: 1280, height: 720, frameRate: "24/1", colorTransfer: nil,
                 isDolbyVision: false, dolbyVisionProfile: nil, dolbyVisionLevel: nil,
-                dolbyVisionCompatibilityID: nil, audioTracks: [audio], subtitleTracks: [], chapters: []))
+                dolbyVisionCompatibilityID: nil, audioTracks: [audio], subtitleTracks: [], chapters: []),
+            url: file)
         coordinator.selectedAudioID = audio.id
         let key = Data(repeating: 12, count: 32)
         let control = RemotePlaybackControl(coordinator: coordinator, installationKey: key)
+        try checkRemoteResultSize(control.snapshot())
         let installation = UUID()
         let gateway = try RemoteCommandGateway(coordinator: coordinator, installationID: installation, key: key)
         let cipher = try RemoteCommandCipher(key: key, installationID: installation)
@@ -1319,6 +1772,82 @@ struct LibraryCoordinatorSmokeTest {
             let cancelled = try gateway.receive(cancellation, now: now)
             try require(cancelled.code == "operation_not_cancellable", "no-op cannot own playback cancellation")
         }
+        // A live edit owns its own prompt, not the stream, and an update
+        // from the previous audio cannot confirm the rejected new track.
+        let dts = AudioTrack(
+            streamIndex: 2, codec: "dts", profile: nil, channels: 6,
+            channelLayout: "5.1", language: "eng", title: nil, isDefault: false)
+        coordinator.audioTracks.append(dts)
+        let select = RemoteCommand.selectTracks(audioID: control.tracks()[1].id, subtitleID: nil)
+        let active = coordinator.timelineSessionID
+        let now = Date()
+        func send(_ command: RemoteCommand) throws -> RemoteCommandGateway.Response {
+            let bytes = try cipher.seal(
+                .init(
+                    operationID: UUID(), sessionID: coordinator.remoteControlSessionID,
+                    expiresAt: now.addingTimeInterval(30), command: command))
+            return try gateway.receive(bytes, now: now)
+        }
+        // A second Play can arrive before the first receiver sample. It
+        // does not acquire the right to stop an already running movie.
+        coordinator.isPlaying = true
+        let first = try control.search("Coast")[0]
+        let play = RemoteCommand.play(itemID: first.id, fromBeginning: false)
+        let repeated = try send(play)
+        let ignored = try send(.cancelOperation(id: repeated.operationID))
+        try require(
+            repeated.code == "completed_locally" && ignored.code == "operation_not_cancellable"
+                && coordinator.timelineSessionID == active, "A repeated Play cannot stop an existing stream")
+        let folderInstead = try send(.next)
+        try require(
+            folderInstead.code == "missingItem" && coordinator.timelineSessionID == active,
+            "The next path must still be a regular file")
+        let offline = try send(select)
+        try require(
+            offline.code == "unavailable" && !coordinator.showConversionAlert && !coordinator.hasError
+                && coordinator.selectedAudio == audio && coordinator.timelineSessionID == active,
+            "An unavailable destination cannot start a silent edit or prompt for conversion")
+        let receiver = AirPlayDevice(
+            id: "local", name: "Synthetic", address: "", port: 0, model: "", osVersion: "",
+            protocolVersion: "", pairing: "", requiresPassword: false)
+        coordinator.network.simulateReadyForChecks()
+        coordinator.airPlay.simulateDiscovery([receiver])
+        let pending = try send(select)
+        try require(pending.snapshot.awaitingConversion, "incompatible switch asks for permission")
+        let cancel = try send(.cancelOperation(id: pending.operationID))
+        try require(
+            cancel.code == "cancelled_locally" && !coordinator.showConversionAlert
+                && coordinator.timelineSessionID == active && coordinator.selectedAudio == audio,
+            "cancelling an edit must preserve the playing movie")
+        let rejected = try send(select)
+        coordinator.airPlay.onReceiverPlaybackUpdate?(
+            .init(at: now.addingTimeInterval(0.1), position: 15, duration: 120, playing: true))
+        coordinator.cancelAudioConversion()
+        let status = try send(.operation(id: rejected.operationID))
+        try require(status.code == "declined", "old track activity cannot confirm a declined edit")
+        let superseded = try send(select)
+        coordinator.cancelAudioConversion()
+        coordinator.applyTrackSettings(TrackSettings(audioID: dts.id, subtitleID: nil))
+        let replacement = coordinator.remoteConversionDecisionID
+        let late = try send(.cancelOperation(id: superseded.operationID))
+        try require(
+            late.code == "operation_not_cancellable" && replacement != nil
+                && coordinator.remoteConversionDecisionID == replacement && coordinator.timelineSessionID == active,
+            "a stale edit cannot cancel a later local prompt")
+        coordinator.cancelAudioConversion()
+
+        coordinator.isPlaying = false
+        var resumed: RemoteCommandGateway.Response?
+        let commands = try coordinator.airPlay.captureCommandsForChecks { resumed = try? send(play) }
+        guard let resumed else { throw Failure(message: "No response to resume") }
+        let message = try JSONSerialization.jsonObject(with: commands) as? [String: String]
+        coordinator.airPlay.onReceiverPlaybackUpdate?(
+            .init(at: now.addingTimeInterval(0.2), position: 15.1, duration: 120, playing: true))
+        let confirmation = try send(.operation(id: resumed.operationID))
+        try require(
+            message?["command"] == "resume" && confirmation.code == "receiver_confirmed",
+            "A new Play must not report a declined edit when the paused movie resumes")
+
         // A real idle change still applies, and explicitly selecting an audio
         // track still resets its output to Original rather than hiding conversion.
         coordinator.isStreaming = false
@@ -1330,6 +1859,37 @@ struct LibraryCoordinatorSmokeTest {
         try require(
             synchronized && coordinator.audioDelay == 0.25 && coordinator.subtitleDelay == -0.5,
             "real synchronization change is applied")
+        var preparations = 0
+        coordinator.captureHLSRequestForChecks = { _, _, _, _ in preparations += 1 }
+        let start = try send(play)
+        let duplicate = try send(play)
+        try require(
+            duplicate.code == "completed_locally" && preparations == 1, "A retry shares the original preparation")
+        let cancelled = try send(.cancelOperation(id: start.operationID))
+        try require(
+            cancelled.code == "cancelled_locally" && !coordinator.isPreparing,
+            "Cancellation belongs to the command that actually started preparation")
+        let retry = try send(play)
+        coordinator.airPlay.onPlaybackError?("Synthetic failure")
+        coordinator.togglePlayback()
+        let obsolete = try send(.cancelOperation(id: retry.operationID))
+        try require(
+            obsolete.code == "operation_not_cancellable" && preparations == 3 && coordinator.isPreparing,
+            "An old attempt cannot cancel a new local retry of the same movie")
+        coordinator.isPreparing = false
+        coordinator.isStreaming = true
+        coordinator.isPlaying = true
+        let liveEdit = try send(.synchronize(audio: 0.5, subtitles: 0.5))
+        try require(coordinator.isPreparing && preparations == 4, "Edit did begin a new preparation")
+        coordinator.isPreparing = false
+        coordinator.isStreaming = true
+        coordinator.airPlay.onPlaybackUpdate?(17, 120, false)
+        coordinator.airPlay.onReceiverPlaybackUpdate?(
+            .init(at: now.addingTimeInterval(0.5), position: 17, duration: 120, playing: false))
+        let paused = try send(.cancelOperation(id: liveEdit.operationID))
+        try require(
+            paused.code == "operation_not_cancellable" && coordinator.isStreaming && !coordinator.isPlaying,
+            "Cancelling a completed preparation is not Stop, even if the receiver is paused")
         print("Remote settings: unchanged requests preserve playback; real changes and cancellation ownership: OK")
     }
 
@@ -1340,11 +1900,23 @@ struct LibraryCoordinatorSmokeTest {
         manager.endUndoGrouping()
     }
 
-    private static func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+    static func require(_ condition: @autoclosure () -> Bool, _ message: String) throws {
         guard condition() else { throw Failure(message: message) }
     }
 
     private struct Failure: Error { let message: String }
+}
+
+@MainActor
+private final class QueueWriteProbe: NSObject {
+    private var last = UserDefaults.standard.data(forKey: HistoryStore.queueKey)
+    private(set) var writes = 0
+    @objc func changed(_: Notification) {
+        let data = UserDefaults.standard.data(forKey: HistoryStore.queueKey)
+        guard data != last else { return }
+        last = data
+        writes += 1
+    }
 }
 
 @MainActor

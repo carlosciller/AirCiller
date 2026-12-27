@@ -24,6 +24,7 @@ final class RemoteCommandGateway {
         let requestSessionID: UUID
         let sessionID: UUID
         let startedAt: Date
+        var playbackRequestID: UUID?
         var terminal: String?
     }
     private var operations: [UUID: Operation] = [:]
@@ -38,6 +39,10 @@ final class RemoteCommandGateway {
             state = "superseded"
         } else if current.phase == "error" {
             state = "failed"
+        } else if let requestID = operation.playbackRequestID, control.playbackRequest?.id != requestID {
+            state = "superseded"
+        } else if operation.playbackRequestID != nil, control.playbackRequest?.declined == true {
+            state = "declined"
         } else if current.awaitingConversion {
             return "awaiting_decision"
         } else if current.phase == "analyzing" || current.phase == "preparing" {
@@ -132,12 +137,20 @@ final class RemoteCommandGateway {
             if case .cancelOperation(let id) = envelope.command {
                 guard cancellableOperationID == id, let operation = operations[id],
                     operation.sessionID == snapshot.sessionID,
-                    ["accepted", "preparing", "awaiting_decision"].contains(operationState(id) ?? "")
+                    let requestID = operation.playbackRequestID, requestID == control.playbackRequest?.id,
+                    ["preparing", "awaiting_decision"].contains(operationState(id) ?? "")
                 else {
                     operations[envelope.operationID]?.terminal = "operation_not_cancellable"
                     return response("rejected", code: "operation_not_cancellable")
                 }
-                try control.dispatch(.stop, sessionID: envelope.sessionID)
+                if control.isStreaming, let decision = snapshot.conversionDecisionID {
+                    // This edit owns its prompt, never the movie underneath it.
+                    try control.dispatch(
+                        .resolveConversion(decisionID: decision, approve: false, equivalentEpisodes: false),
+                        sessionID: envelope.sessionID)
+                } else {
+                    try control.dispatch(.stop, sessionID: envelope.sessionID)
+                }
                 operations[id]?.terminal = "cancelled"
                 cancellableOperationID = nil
                 operations[envelope.operationID]?.terminal = "cancelled_locally"
@@ -153,20 +166,22 @@ final class RemoteCommandGateway {
                 operations[envelope.operationID]?.terminal = "completed_locally"
                 return response("accepted", code: "completed_locally")
             }
-            // Declining a conversion and editing an idle item's settings do not
-            // start receiver playback. They must not wait forever for it.
             switch envelope.command {
             case .resolveConversion(_, false, _):
                 operations[envelope.operationID]?.terminal = "declined"
-            case .selectTracks, .synchronize:
+                cancellableOperationID = nil
+            case .play where control.isStreaming:
+                // Resuming a paused stream did not start a new preparation.
+                // Never inherit a declined track edit from that stream.
+                break
+            case .play, .next, .selectTracks, .synchronize, .resolveConversion(_, true, _):
+                operations[envelope.operationID]?.playbackRequestID = control.playbackRequest?.id
                 if control.snapshot().phase == "idle" {
                     operations[envelope.operationID]?.terminal = "completed_locally"
+                    cancellableOperationID = nil
+                } else {
+                    cancellableOperationID = envelope.operationID
                 }
-            default: break
-            }
-            switch envelope.command {
-            case .play, .next, .selectTracks, .synchronize, .resolveConversion:
-                cancellableOperationID = operations[envelope.operationID]?.terminal == nil ? envelope.operationID : nil
             case .stop: cancellableOperationID = nil
             default: break
             }

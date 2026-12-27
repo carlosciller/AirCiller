@@ -102,15 +102,66 @@ struct OpenSubtitlesSearchResult: Identifiable, Equatable, Sendable {
 
     var id: String { "\(subtitleID)-\(fileID)" }
 
+    // A provider filename is display text, not a local path or a role tag.
+    var displayFileName: String {
+        let component = (fileName.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent
+        let name = component.components(separatedBy: CharacterSet.controlCharacters.union(.newlines))
+            .joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return name.isEmpty || ["/", ".", ".."].contains(name) ? "OpenSubtitles" : name
+    }
+
     var format: String {
-        let value = URL(fileURLWithPath: fileName).pathExtension.uppercased()
+        let value = (displayFileName as NSString).pathExtension.uppercased()
         return ["SRT", "ASS", "VTT"].contains(value) ? value : "SRT"
+    }
+
+    var trackName: String {
+        let name = displayFileName as NSString
+        return name.pathExtension.uppercased() == format ? name.deletingPathExtension : name as String
     }
 }
 
 struct OpenSubtitlesSearchOutcome: Equatable, Sendable {
     let results: [OpenSubtitlesSearchResult]
     let usedExactFileMatch: Bool
+}
+
+/// A completed lookup belongs to its submitted filters, not the current
+/// text field. Editing either filter never sends a request on its own.
+struct OpenSubtitlesSearchPage {
+    struct Filters: Equatable {
+        let title: String
+        let language: String
+
+        init(_ title: String, language: String) {
+            self.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.language = language
+        }
+    }
+
+    enum Content {
+        case idle
+        case loading(exactFirst: Bool)
+        case results(OpenSubtitlesSearchOutcome)
+        case failed(String, needsConfiguration: Bool)
+    }
+
+    let filters: Filters
+    var content: Content
+
+    func isObsoleteSearch(for current: Filters) -> Bool {
+        guard case .loading = content else { return false }
+        return filters != current
+    }
+
+    func visible(for current: Filters) -> Content {
+        filters == current ? content : .idle
+    }
+
+    func selection(_ id: String?, for current: Filters) -> OpenSubtitlesSearchResult? {
+        guard let id, case .results(let outcome) = visible(for: current) else { return nil }
+        return outcome.results.first { $0.id == id }
+    }
 }
 
 enum OpenSubtitlesError: LocalizedError, Sendable {
@@ -176,6 +227,8 @@ actor OpenSubtitlesService {
     private let credentialStore: OpenSubtitlesCredentialStore
     private let session: URLSession
     private var authorization: Authorization?
+    private var pendingCheck: UUID?
+    private var configurationRevision = 0
 
     init(
         credentialStore: OpenSubtitlesCredentialStore = OpenSubtitlesCredentialStore(),
@@ -197,24 +250,31 @@ actor OpenSubtitlesService {
         try await credentialStore.credentials()
     }
 
-    func saveCredentials(_ credentials: OpenSubtitlesCredentials) async throws {
-        let normalized = credentials.normalized
+    private func validated(_ credentials: OpenSubtitlesCredentials?) throws -> OpenSubtitlesCredentials {
+        guard let normalized = credentials?.normalized else { throw OpenSubtitlesError.notConfigured }
         guard normalized.isConfigured else { throw OpenSubtitlesError.notConfigured }
         guard normalized.username.isEmpty == normalized.password.isEmpty else {
             throw OpenSubtitlesError.incompleteAccount
         }
-        try await credentialStore.storeCredentials(normalized)
-        authorization = nil
+        return normalized
     }
 
     func removeCredentials() async throws {
+        pendingCheck = nil
         try await credentialStore.removeCredentials()
+        configurationRevision &+= 1
         authorization = nil
     }
 
-    func testConnection() async throws -> Int? {
-        let credentials = try await requiredCredentials()
-        let context = try await authorizationContext(for: credentials)
+    func checkAndSave(_ draft: OpenSubtitlesCredentials) async throws -> Int? {
+        let id = UUID()
+        pendingCheck = id
+        defer { if pendingCheck == id { pendingCheck = nil } }
+        let credentials = try validated(draft)
+        // A changed password must be checked, even if the old session is still valid.
+        let checked = try await loginIfNeeded(credentials)
+        guard pendingCheck == id else { throw CancellationError() }
+        let context = checked?.context ?? .anonymous
         var request = Self.baseRequest(
             url: context.baseURL.appendingPathComponent("infos/languages"),
             apiKey: credentials.apiKey,
@@ -223,6 +283,11 @@ actor OpenSubtitlesService {
         request.httpMethod = "GET"
         let response: LanguagesResponse = try await perform(request)
         guard !response.data.isEmpty else { throw OpenSubtitlesError.invalidResponse }
+        try Task.checkCancellation()
+        guard pendingCheck == id else { throw CancellationError() }
+        try await credentialStore.storeCredentials(credentials)
+        configurationRevision &+= 1
+        authorization = checked
         return context.allowedDownloads
     }
 
@@ -231,8 +296,7 @@ actor OpenSubtitlesService {
         query: String,
         preferredLanguage: String
     ) async throws -> OpenSubtitlesSearchOutcome {
-        let credentials = try await requiredCredentials()
-        let context = try await authorizationContext(for: credentials)
+        let (credentials, context) = try await savedSession()
         try Task.checkCancellation()
         let identity = try OpenSubtitlesFileHasher.identity(for: videoURL)
         let language = Self.apiLanguageCode(preferredLanguage)
@@ -258,21 +322,7 @@ actor OpenSubtitlesService {
         guard !cleanQuery.isEmpty else {
             return OpenSubtitlesSearchOutcome(results: [], usedExactFileMatch: false)
         }
-        var nameParameters = [
-            "order_by": "download_count",
-            "order_direction": "desc",
-            "query": cleanQuery,
-        ]
-        if !language.isEmpty { nameParameters["languages"] = language }
-        let nameResponse = try await search(
-            parameters: nameParameters,
-            credentials: credentials,
-            context: context
-        )
-        return OpenSubtitlesSearchOutcome(
-            results: Self.flatten(nameResponse, exactFileMatch: false),
-            usedExactFileMatch: false
-        )
+        return try await titleResults(cleanQuery, language: language, credentials: credentials, context: context)
     }
 
     func searchByName(
@@ -283,13 +333,18 @@ actor OpenSubtitlesService {
         guard !cleanQuery.isEmpty else {
             return OpenSubtitlesSearchOutcome(results: [], usedExactFileMatch: false)
         }
-        let credentials = try await requiredCredentials()
-        let context = try await authorizationContext(for: credentials)
-        let language = Self.apiLanguageCode(preferredLanguage)
+        let (credentials, context) = try await savedSession()
+        return try await titleResults(
+            cleanQuery, language: Self.apiLanguageCode(preferredLanguage), credentials: credentials, context: context)
+    }
+
+    private func titleResults(
+        _ query: String, language: String, credentials: OpenSubtitlesCredentials, context: AuthorizationContext
+    ) async throws -> OpenSubtitlesSearchOutcome {
         var parameters = [
             "order_by": "download_count",
             "order_direction": "desc",
-            "query": cleanQuery,
+            "query": query,
         ]
         if !language.isEmpty { parameters["languages"] = language }
         let response = try await search(
@@ -304,9 +359,8 @@ actor OpenSubtitlesService {
     }
 
     func download(_ result: OpenSubtitlesSearchResult) async throws -> URL {
-        let credentials = try await requiredCredentials()
-        let context = try await authorizationContext(for: credentials)
-        let requestedFormat = Self.supportedFormat(for: result.fileName)
+        let (credentials, context) = try await savedSession()
+        let requestedFormat = result.format.lowercased()
         let request = try Self.downloadRequest(
             baseURL: context.baseURL,
             apiKey: credentials.apiKey,
@@ -372,7 +426,11 @@ actor OpenSubtitlesService {
             URLQueryItem(name: $0.key, value: $0.value)
         }
         if let percentEncodedQuery = components?.percentEncodedQuery {
-            components?.percentEncodedQuery = percentEncodedQuery.replacingOccurrences(of: "%20", with: "+")
+            // Form queries use "+" for spaces. Protect literal plus signs first.
+            components?.percentEncodedQuery =
+                percentEncodedQuery
+                .replacingOccurrences(of: "+", with: "%2B")
+                .replacingOccurrences(of: "%20", with: "+")
         }
         guard let url = components?.url else { throw OpenSubtitlesError.invalidResponse }
         var request = baseRequest(url: url, apiKey: apiKey, token: token)
@@ -426,40 +484,33 @@ actor OpenSubtitlesService {
         return try await perform(request)
     }
 
-    private func requiredCredentials() async throws -> OpenSubtitlesCredentials {
-        guard let credentials = try await credentialStore.credentials()?.normalized,
-            credentials.isConfigured
-        else {
-            throw OpenSubtitlesError.notConfigured
-        }
-        guard credentials.username.isEmpty == credentials.password.isEmpty else {
-            throw OpenSubtitlesError.incompleteAccount
-        }
-        return credentials
-    }
-
-    private func authorizationContext(
-        for credentials: OpenSubtitlesCredentials
-    ) async throws -> AuthorizationContext {
-        guard credentials.hasAccount else {
-            return AuthorizationContext(
-                baseURL: Self.initialBaseURL,
-                token: nil,
-                allowedDownloads: nil
-            )
-        }
+    private func savedSession() async throws -> (OpenSubtitlesCredentials, AuthorizationContext) {
+        let revision = configurationRevision
+        let credentials = try validated(await credentialStore.credentials())
+        guard revision == configurationRevision else { throw CancellationError() }
+        guard credentials.hasAccount else { return (credentials, .anonymous) }
         if let authorization,
             authorization.apiKey == credentials.apiKey,
             authorization.username == credentials.username,
             authorization.expiresAt > Date()
         {
-            return authorization.context
+            return (credentials, authorization.context)
         }
+        let session = try await loginIfNeeded(credentials)
+        guard revision == configurationRevision else { throw CancellationError() }
+        authorization = session
+        return (credentials, session?.context ?? .anonymous)
+    }
 
+    private func loginIfNeeded(_ credentials: OpenSubtitlesCredentials) async throws -> Authorization? {
+        guard credentials.hasAccount else { return nil }
         let request = try Self.loginRequest(credentials: credentials)
         let response: LoginResponse = try await perform(request)
+        guard !response.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw OpenSubtitlesError.invalidResponse
+        }
         let baseURL = Self.validatedAPIBaseURL(response.baseURL) ?? Self.initialBaseURL
-        let newAuthorization = Authorization(
+        return Authorization(
             apiKey: credentials.apiKey,
             username: credentials.username,
             token: response.token,
@@ -467,8 +518,6 @@ actor OpenSubtitlesService {
             allowedDownloads: response.user.allowedDownloads,
             expiresAt: Date().addingTimeInterval(11 * 60 * 60)
         )
-        authorization = newAuthorization
-        return newAuthorization.context
     }
 
     private func perform<Response: Decodable & Sendable>(
@@ -590,12 +639,7 @@ actor OpenSubtitlesService {
         return mapping[base] ?? base
     }
 
-    private static func supportedFormat(for fileName: String) -> String {
-        let value = URL(fileURLWithPath: fileName).pathExtension.lowercased()
-        return ["srt", "ass", "vtt"].contains(value) ? value : "srt"
-    }
-
-    private static func cachedFileName(
+    static func cachedFileName(
         responseName: String,
         fallbackName: String,
         fileID: Int,
@@ -603,15 +647,25 @@ actor OpenSubtitlesService {
         requestedFormat: String
     ) -> String {
         let source = responseName.isEmpty ? fallbackName : responseName
-        var base = URL(fileURLWithPath: source).deletingPathExtension().lastPathComponent
+        var base = ((source as NSString).lastPathComponent as NSString).deletingPathExtension
         let disallowed = CharacterSet(charactersIn: "/:\u{0}").union(.newlines).union(.controlCharacters)
         base = base.components(separatedBy: disallowed).joined(separator: "-")
-        base = String(base.prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines)
-        if base.isEmpty { base = "subtitle" }
-        let languageCode = apiLanguageCode(language)
-        let cleanLanguage = (languageCode.isEmpty ? "und" : languageCode)
-            .replacingOccurrences(of: "-", with: "_")
-        return "online-\(fileID)-\(base).\(cleanLanguage).\(requestedFormat)"
+        let code = apiLanguageCode(language).replacingOccurrences(of: "-", with: "_")
+        let validCode =
+            (2...12).contains(code.utf8.count)
+            && code.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_") }
+        let prefix = "online-\(fileID)-"
+        let suffix = ".\(validCode ? code : "und").\(requestedFormat)"
+
+        // A single visible character can occupy several UTF-16 units after
+        // filesystem normalization. Keep the ID and the format intact.
+        var remaining = 255 - prefix.utf16.count - suffix.utf16.count
+        let title = base.prefix(120).decomposedStringWithCanonicalMapping.prefix { character in
+            remaining -= character.utf16.count
+            return remaining >= 0
+        }
+        base = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return prefix + (base.isEmpty ? "subtitle" : base) + suffix
     }
 
     private static func looksLikeHTML(_ data: Data) -> Bool {
@@ -664,6 +718,8 @@ actor OpenSubtitlesService {
     }
 
     private struct AuthorizationContext {
+        static let anonymous = AuthorizationContext(baseURL: initialBaseURL, token: nil, allowedDownloads: nil)
+
         let baseURL: URL
         let token: String?
         let allowedDownloads: Int?

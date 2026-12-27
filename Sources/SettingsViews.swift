@@ -48,25 +48,32 @@ struct AirCillerSettingsView: View {
 struct SupportSettingsView: View {
     @Bindable var coordinator: StreamCoordinator
     @Bindable var components: ComponentManager
-    @AirCillerState private var showingResetConfirmation = false
-    @AirCillerState private var operationMessage: String?
+    @AirCillerState private var resetTarget: AirPlayDevice?
+    @AirCillerState private var authorizationMessage: String?
+    @AirCillerState private var exportMessage: String?
 
-    private var playbackIsBusy: Bool {
-        coordinator.isPreparing || coordinator.isStreaming
+    private var canReset: Bool {
+        coordinator.airPlay.selectedDevice != nil && !coordinator.commandAvailability.canStop
+            && !coordinator.airPlay.isScanning && !coordinator.airPlay.isResettingAuthorization
     }
 
     var body: some View {
         Form {
-            Section("Informe local") {
-                Text(
-                    "Crea un archivo de texto sin nombres de películas, rutas personales, nombres o direcciones de receptores ni credenciales. No se envía automáticamente."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
+            Section {
                 Button("Exportar diagnóstico…") {
                     exportDiagnostics()
                 }
+                .disabled(!components.hasRefreshed)
+                if let exportMessage {
+                    Text(exportMessage).font(.caption).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Informe local")
+            } footer: {
+                Text(
+                    "Crea un archivo de texto sin nombres de películas, rutas personales, nombres o direcciones de receptores ni credenciales. No se envía automáticamente."
+                )
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             Section {
@@ -108,12 +115,13 @@ struct SupportSettingsView: View {
                 }
 
                 Button("Restablecer autorización…", role: .destructive) {
-                    showingResetConfirmation = true
+                    guard canReset else { return }
+                    resetTarget = coordinator.airPlay.selectedDevice
                 }
-                .disabled(coordinator.airPlay.selectedDevice == nil || playbackIsBusy)
+                .disabled(!canReset)
 
-                if let operationMessage {
-                    Text(operationMessage)
+                if let authorizationMessage {
+                    Text(authorizationMessage)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -129,16 +137,25 @@ struct SupportSettingsView: View {
         .disclosureGroupStyle(SectionDisclosureStyle())
         .padding(16)
         .confirmationDialog(
-            L10n.format("¿Restablecer la autorización de %@?", coordinator.airPlay.selectedDevice?.name ?? "AirPlay"),
-            isPresented: $showingResetConfirmation,
-            titleVisibility: .visible
-        ) {
+            L10n.format("¿Restablecer la autorización de %@?", resetTarget?.name ?? "AirPlay"),
+            isPresented: Binding(
+                get: { resetTarget != nil },
+                set: { if !$0 { resetTarget = nil } }),
+            titleVisibility: .visible, presenting: resetTarget
+        ) { target in
             Button("Restablecer autorización", role: .destructive) {
-                Task { await resetAuthorization() }
+                Task { await resetAuthorization(for: target.id) }
             }
             Button("Cancelar", role: .cancel) {}
-        } message: {
+        } message: { _ in
             Text("Puede que el receptor pida un código al volver a reproducir.")
+        }
+        .onChange(of: coordinator.airPlay.selectedDevice?.id) { _, _ in
+            resetTarget = nil
+            authorizationMessage = nil
+        }
+        .onChange(of: canReset) { _, enabled in
+            if !enabled { resetTarget = nil }
         }
         .task {
             await components.refresh()
@@ -154,7 +171,7 @@ struct SupportSettingsView: View {
         let status = components.status(for: component)
         LabeledContent(component.title) {
             HStack(spacing: 6) {
-                if let version = status.version {
+                if let version = status.versionLabel {
                     Text(version)
                         .foregroundStyle(.secondary)
                 }
@@ -165,13 +182,17 @@ struct SupportSettingsView: View {
         }
     }
 
-    private func resetAuthorization() async {
+    private func resetAuthorization(for deviceID: String) async {
+        guard canReset, coordinator.airPlay.selectedDevice?.id == deviceID else { return }
+        let result: String
         do {
-            try await coordinator.airPlay.resetSelectedDeviceAuthorization()
-            operationMessage = L10n.text("La autorización se ha eliminado correctamente.")
+            try await coordinator.airPlay.resetAuthorization(for: deviceID)
+            result = L10n.text("La autorización se ha eliminado correctamente.")
         } catch {
-            operationMessage = L10n.format("No se pudo restablecer la autorización: %@", error.localizedDescription)
+            result = L10n.format("No se pudo restablecer la autorización: %@", error.localizedDescription)
         }
+        guard coordinator.airPlay.selectedDevice?.id == deviceID else { return }
+        authorizationMessage = result
     }
 
     private func exportDiagnostics() {
@@ -184,9 +205,9 @@ struct SupportSettingsView: View {
 
         do {
             try diagnosticsReport.write(to: url, atomically: true, encoding: .utf8)
-            operationMessage = L10n.text("Diagnóstico guardado.")
+            exportMessage = L10n.text("Diagnóstico guardado.")
         } catch {
-            operationMessage = L10n.format("No se pudo guardar el diagnóstico: %@", error.localizedDescription)
+            exportMessage = L10n.format("No se pudo guardar el diagnóstico: %@", error.localizedDescription)
         }
     }
 
@@ -196,25 +217,19 @@ struct SupportSettingsView: View {
         let receiver = coordinator.airPlay.selectedDevice
         let ffmpeg = components.status(for: .ffmpeg)
         let airPlay = components.status(for: .airPlay)
-        let playbackState =
-            coordinator.isPreparing
-            ? "preparing"
-            : coordinator.isStreaming
-                ? (coordinator.isPlaying ? "playing" : "paused")
-                : "idle"
         let snapshot = DiagnosticsReportSnapshot(
             appVersion: bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?",
             appBuild: bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?",
             systemVersion: ProcessInfo.processInfo.operatingSystemVersionString,
             architecture: Self.architecture,
             appLanguage: L10n.locale.identifier,
-            playbackState: playbackState,
+            playbackState: coordinator.sessionPresentation.diagnosticName,
             playbackRoute: coordinator.diagnosticPlaybackRoute,
             currentTime: coordinator.currentTime,
             duration: coordinator.duration,
             rebufferEvents: coordinator.rebufferEvents,
             networkReady: coordinator.network.isReady,
-            videoCodec: probe?.videoCodec,
+            videoCodec: probe?.videoCodec ?? coordinator.unsupportedVideoCodec,
             videoDimensions: probe.flatMap { probe in
                 guard let width = probe.width, let height = probe.height else { return nil }
                 return "\(width)x\(height)"
@@ -228,14 +243,14 @@ struct SupportSettingsView: View {
                 if subtitle.isDescribedAsForced { return "forced" }
                 return subtitle.isDescribedAsSDH ? "sdh" : "standard"
             },
-            receiverModel: receiver?.model,
-            receiverSystem: receiver.map { $0.osVersion.isEmpty ? "unknown" : "tvOS \($0.osVersion)" },
-            receiverProtocol: receiver?.protocolVersion,
+            receiver: receiver.map {
+                DiagnosticReceiver(model: $0.model, osVersion: $0.osVersion, protocolVersion: $0.protocolVersion)
+            },
             authorizationState: authorizationDescription,
-            ffmpegVersion: ffmpeg.version,
-            ffmpegSource: ffmpeg.source,
-            airPlayVersion: airPlay.version,
-            airPlaySource: airPlay.source
+            ffmpeg: DiagnosticComponent(
+                version: ffmpeg.versionLabel, source: ffmpeg.source, isReady: ffmpeg.isCompatible),
+            airPlay: DiagnosticComponent(
+                version: airPlay.versionLabel, source: airPlay.source, isReady: airPlay.isCompatible)
         )
         return DiagnosticsReport.render(snapshot) + coordinator.startupDiagnostics
     }
@@ -306,11 +321,11 @@ struct UpdateSettingsView: View {
                 .disabled(!updateController.canCheckForUpdates)
             } footer: {
                 Text(
-                    updateController.isPlaybackBusy
-                        ? "Las actualizaciones se aplazan mientras AirCiller prepara o reproduce una película."
-                        : updateController.isConfigured
-                            ? "AirCiller pide confirmación antes de instalar una actualización."
-                            : "Las actualizaciones no están disponibles en esta copia."
+                    !updateController.isConfigured
+                        ? "Las actualizaciones no están disponibles en esta copia."
+                        : updateController.isPlaybackBusy
+                            ? "Podrás buscar actualizaciones cuando termine la operación en curso."
+                            : "AirCiller pide confirmación antes de instalar una actualización."
                 )
             }
         }
@@ -328,56 +343,35 @@ struct PlaybackSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Picker(
-                    "Idioma de audio",
-                    selection: Binding(
-                        get: { coordinator.preferredAudioLanguage },
-                        set: { coordinator.setPreferredAudioLanguage($0) }
-                    )
-                ) {
-                    Text("Pista predeterminada del archivo").tag("")
-                    ForEach(LanguageNames.subtitlePreferenceOptions) { option in
-                        Text(L10n.text(option.name)).tag(option.code)
+                languagePicker(
+                    "Idioma de audio", none: "Pista predeterminada del archivo",
+                    selected: coordinator.preferredAudioLanguage,
+                    save: coordinator.setPreferredAudioLanguage)
+            } header: {
+                Text("Audio")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !coordinator.preferredAudioLanguage.isEmpty {
+                        Text("Si falta ese idioma, se usa la pista predeterminada del archivo.")
                     }
-                }
-
-                if !coordinator.preferredAudioLanguage.isEmpty {
-                    Text("Si falta ese idioma, se usa la pista predeterminada del archivo.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-
-                Picker(
-                    "Idioma de subtítulos",
-                    selection: Binding(
-                        get: { coordinator.preferredSubtitleLanguage },
-                        set: { coordinator.setPreferredSubtitleLanguage($0) }
+                    Text(
+                        "AirCiller pide permiso para convertir el audio. El permiso solo cubre la misma conversión al avanzar por la playlist y termina al detener la sesión o elegir otro vídeo."
                     )
-                ) {
-                    Text("No activar automáticamente").tag("")
-                    ForEach(LanguageNames.subtitlePreferenceOptions) { option in
-                        Text(L10n.text(option.name)).tag(option.code)
-                    }
                 }
+                .fixedSize(horizontal: false, vertical: true)
+            }
 
+            Section {
+                languagePicker(
+                    "Idioma de subtítulos", none: "No activar automáticamente",
+                    selected: coordinator.preferredSubtitleLanguage,
+                    save: coordinator.setPreferredSubtitleLanguage)
                 if !coordinator.preferredSubtitleLanguage.isEmpty {
-                    Picker(
-                        "Idioma alternativo de subtítulos",
-                        selection: Binding(
-                            get: { coordinator.fallbackSubtitleLanguage },
-                            set: { coordinator.setFallbackSubtitleLanguage($0) }
-                        )
-                    ) {
-                        Text("Sin idioma alternativo").tag("")
-                        ForEach(LanguageNames.subtitlePreferenceOptions) { option in
-                            Text(L10n.text(option.name)).tag(option.code)
-                        }
-                    }
-
-                    if !coordinator.fallbackSubtitleLanguage.isEmpty {
-                        Text("Se usa si no hay subtítulos del tipo elegido en el idioma principal.")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-
+                    languagePicker(
+                        "Idioma alternativo", none: "Sin idioma alternativo",
+                        selected: coordinator.fallbackSubtitleLanguage,
+                        excluding: coordinator.preferredSubtitleLanguage,
+                        save: coordinator.setFallbackSubtitleLanguage)
                     Picker(
                         "Tipo de subtítulo",
                         selection: Binding(
@@ -389,26 +383,53 @@ struct PlaybackSettingsView: View {
                             Text(preference.title).tag(preference)
                         }
                     }
-                    Text(coordinator.preferredSubtitleKind.explanation)
-                        .font(.callout).foregroundStyle(.secondary)
                 }
             } header: {
-                Text("Pistas predeterminadas")
+                Text("Subtítulos")
             } footer: {
-
-                Text("Estas preferencias se aplican al abrir otro vídeo.")
-            }
-
-            Section("Conversión") {
-                Text(
-                    "AirCiller pide permiso antes de convertir el audio. La misma conversión queda autorizada para los siguientes episodios hasta que detengas la sesión o elijas otra reproducción."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    if !coordinator.preferredSubtitleLanguage.isEmpty {
+                        Text(coordinator.preferredSubtitleKind.explanation)
+                        if let fallback = LanguageNames.canonical(coordinator.fallbackSubtitleLanguage),
+                            fallback != LanguageNames.canonical(coordinator.preferredSubtitleLanguage)
+                        {
+                            Text("Solo se prueba el idioma alternativo si no hay una pista válida en el principal.")
+                        }
+                    }
+                    Text("Estas preferencias se aplican al abrir otro vídeo.")
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
         .formStyle(.grouped)
         .padding(16)
+    }
+
+    private func languagePicker(
+        _ title: LocalizedStringKey, none: LocalizedStringKey,
+        selected: String, excluding primary: String = "",
+        save: @escaping @MainActor @Sendable (String) -> Void
+    ) -> some View {
+        let code = LanguageNames.canonical(selected)
+        let selection = code ?? selected
+        let excluded = LanguageNames.canonical(primary)
+        // Swift 6.3 can crash in IRGen when passing the isolated setter directly to Binding.
+        return Picker(title, selection: Binding(get: { selection }, set: { save($0) })) {
+            Text(none).tag("")
+            Divider()
+            // Keep a saved but inactive value selectable for replacement.
+            // Viewing Settings must never rewrite it.
+            if !selection.isEmpty && code == nil {
+                Text("Idioma no reconocido").tag(selection).disabled(true)
+            } else if selection == excluded {
+                Text("Sin efecto (mismo idioma)").tag(selection).disabled(true)
+            }
+            ForEach(LanguageNames.playbackPreferenceOptions) { option in
+                if option.code != excluded {
+                    Text(verbatim: option.name).tag(option.code)
+                }
+            }
+        }
     }
 }
 
@@ -420,28 +441,22 @@ struct StorageSettingsView: View {
     @AirCillerState private var changingPreparedCache = false
     @AirCillerState private var subtitleCacheError: String?
     @AirCillerState private var temporaryMediaError: String?
-    @AirCillerState private var snapshot = AirCillerStorage.snapshot()
+    @AirCillerState private var snapshot: AirCillerStorageSnapshot?
+    @AirCillerState private var storageRevision = 0
 
     private var playbackIsBusy: Bool { coordinator.isPreparing || coordinator.isStreaming }
 
     var body: some View {
         Form {
-            Section("Películas en caché") {
-                LabeledContent("Caché local") {
-                    if let preparedCacheBytes = preparedCacheState.sizeBytes {
-                        Text(
-                            L10n.format(
-                                "%@ de %@",
-                                preparedByteCount(preparedCacheBytes),
-                                preparedByteCount(Int64(preparedCacheLimitGiB) * 1_024 * 1_024 * 1_024)
-                            )
-                        )
-                        .monospacedDigit()
-                    } else {
-                        Text("Pendiente")
-                            .foregroundStyle(.secondary)
-                    }
-                }
+            if playbackIsBusy {
+                Text("Los tamaños y los controles se actualizarán al detener la reproducción.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Section {
+                usageRow(
+                    bytes: preparedCacheState.sizeBytes,
+                    limit: Int64(preparedCacheLimitGiB) * 1_024 * 1_024 * 1_024,
+                    pending: !preparedCacheState.sizeReadFailed)
                 Picker(
                     "Límite",
                     selection: Binding(
@@ -453,22 +468,11 @@ struct StorageSettingsView: View {
                         if gibibytes == 0 {
                             Text("Desactivada").tag(gibibytes)
                         } else {
-                            Text(preparedByteCount(Int64(gibibytes) * 1_024 * 1_024 * 1_024)).tag(gibibytes)
+                            Text(byteCount(Int64(gibibytes) * 1_024 * 1_024 * 1_024)).tag(gibibytes)
                         }
                     }
                 }
                 .disabled(playbackIsBusy || changingPreparedCache)
-
-                Text(
-                    "Guarda películas ya preparadas para que arranquen antes. Cambiar las pistas puede requerir una nueva preparación."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                Text(
-                    "Si falta espacio, se retiran las copias menos recientes. Una película mayor que el límite no se guarda."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
 
                 HStack {
                     Button("Vaciar caché de películas", role: .destructive) {
@@ -490,19 +494,23 @@ struct StorageSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
+            } header: {
+                Text("Películas en caché")
+            } footer: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(
+                        "Con las mismas pistas, AirCiller puede reutilizar la copia preparada. Si falta espacio, retira primero las menos recientes."
+                    )
+                    Text("Las copias que superan el límite no se guardan.")
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
 
-            Section("Subtítulos en caché") {
-                LabeledContent("Caché local") {
-                    Text(
-                        L10n.format(
-                            "%@ de %@",
-                            byteCount(snapshot.subtitleCacheBytes),
-                            byteCount(snapshot.subtitleCacheLimitBytes)
-                        )
-                    )
-                    .monospacedDigit()
-                }
+            Section {
+                usageRow(
+                    bytes: snapshot?.subtitleCacheBytes,
+                    limit: Int64(cacheLimitMB) * 1_024 * 1_024,
+                    pending: snapshot == nil)
 
                 Picker("Límite", selection: $cacheLimitMB) {
                     ForEach(AirCillerStorage.subtitleCacheLimitOptionsMB, id: \.self) { megabytes in
@@ -519,21 +527,15 @@ struct StorageSettingsView: View {
                             "El límite se ha guardado, pero no se pudo completar la limpieza de la caché."
                         )
                     }
-                    refresh()
+                    storageRevision += 1
                 }
-
-                Text(
-                    "Incluye los subtítulos reconocidos en el Mac y los que hayas descargado. Vaciar la caché no modifica los originales."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
 
                 Button("Vaciar caché de subtítulos", role: .destructive) {
                     clearSubtitleCache()
                 }
                 .disabled(
                     !CacheCleanupAvailability.canClear(
-                        reportedBytes: snapshot.subtitleCacheBytes,
+                        reportedBytes: snapshot?.subtitleCacheBytes,
                         previousFailure: subtitleCacheError != nil,
                         busy: playbackIsBusy || changingPreparedCache
                     )
@@ -543,25 +545,21 @@ struct StorageSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
+            } header: {
+                Text("Subtítulos en caché")
+            } footer: {
+                Text("Incluye los subtítulos descargados y los que ha reconocido el Mac. Los originales se conservan.")
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
-            Section("Preparación de películas") {
-                LabeledContent("Restos temporales") {
-                    Text(byteCount(snapshot.preparedMediaBytes))
-                        .monospacedDigit()
-                }
-                Text(
-                    "La sesión de reproducción se elimina al detener. Aquí puedes borrar restos de un cierre inesperado; la caché de películas se gestiona por separado."
-                )
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-                Button("Eliminar restos temporales", role: .destructive) {
+            Section {
+                usageRow(bytes: snapshot?.preparedMediaBytes, pending: snapshot == nil)
+                Button("Eliminar archivos temporales", role: .destructive) {
                     clearTemporaryMedia()
                 }
                 .disabled(
                     !CacheCleanupAvailability.canClear(
-                        reportedBytes: snapshot.preparedMediaBytes,
+                        reportedBytes: snapshot?.preparedMediaBytes,
                         previousFailure: temporaryMediaError != nil,
                         busy: playbackIsBusy || changingPreparedCache
                     )
@@ -571,40 +569,51 @@ struct StorageSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 }
+            } header: {
+                Text("Archivos temporales")
+            } footer: {
+                Text(
+                    "AirCiller los elimina al detener la reproducción. Si la app se cerró de forma inesperada, puedes borrarlos aquí."
+                ).fixedSize(horizontal: false, vertical: true)
             }
         }
         .formStyle(.grouped)
         .padding(16)
-        .task {
-            refresh()
-            await refreshPreparedCache()
+        .task(id: playbackIsBusy ? nil : storageRevision) {
+            guard !playbackIsBusy else { return }
+            // Read only while this tab is visible. The child task measures
+            // outside the main actor and inherits cancellation from the view.
+            let active = coordinator.activePreparedDirectory
+            async let measurement = AirCillerStorage.snapshot(excluding: active)
+            let result = await measurement
+            guard !Task.isCancelled, !playbackIsBusy else { return }
+            snapshot = result
         }
-        .onChange(of: playbackIsBusy) { _, busy in
-            if !busy {
-                Task {
-                    refresh()
-                    await refreshPreparedCache()
-                }
-            }
+        .task(id: playbackIsBusy) {
+            if !playbackIsBusy { await refreshPreparedCache() }
         }
     }
 
-    private func refresh() {
-        snapshot = AirCillerStorage.snapshot(
-            excluding: coordinator.activePreparedDirectory
-        )
+    private func usageRow(
+        bytes: Int64?, limit: Int64? = nil, pending: Bool
+    ) -> some View {
+        LabeledContent("Espacio usado") {
+            if let bytes {
+                if let limit, limit > 0 {
+                    Text(L10n.format("%@ de %@", byteCount(bytes), byteCount(limit)))
+                } else {
+                    Text(byteCount(bytes))
+                }
+            } else {
+                Text(L10n.text(pending ? "Pendiente" : "No disponible"))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .monospacedDigit()
     }
 
     private func byteCount(_ bytes: Int64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        return formatter.string(fromByteCount: bytes)
-    }
-
-    private func preparedByteCount(_ bytes: Int64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .binary
-        return formatter.string(fromByteCount: bytes)
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .binary)
     }
 
     private func refreshPreparedCache() async {
@@ -671,7 +680,7 @@ struct StorageSettingsView: View {
         } catch {
             subtitleCacheError = L10n.text("No se pudo vaciar la caché de subtítulos. Vuelve a intentarlo.")
         }
-        refresh()
+        storageRevision += 1
     }
 
     private func clearTemporaryMedia() {
@@ -682,6 +691,6 @@ struct StorageSettingsView: View {
         } catch {
             temporaryMediaError = L10n.text("No se pudieron eliminar todos los restos temporales. Vuelve a intentarlo.")
         }
-        refresh()
+        storageRevision += 1
     }
 }

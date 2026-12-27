@@ -27,7 +27,8 @@ struct OpenSubtitlesRedirectSmokeTest {
         let service = OpenSubtitlesService(
             credentialStore: OpenSubtitlesCredentialStore(backend: FixtureCredentials()), session: session)
         do {
-            _ = try await service.testConnection()
+            guard let draft = try await service.credentials() else { throw Failure.policy }
+            _ = try await service.checkAndSave(draft)
             throw Failure.followedRedirect
         } catch OpenSubtitlesError.http(let status, _) where status == 307 {
             // The redirect response remains visible; no request reaches its target.

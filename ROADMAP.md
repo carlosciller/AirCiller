@@ -7,6 +7,10 @@ works today; [release notes](CHANGELOG.md) describe shipped changes.
 
 ## Releases
 
+- **0.20.2:** [Play from Beginning and episode handoff](Docs/RELEASE_0.20.2.md)
+  keep applied tracks with the open movie, preserve confirmed positions
+  across interrupted seeks and scope conversion approval to a session.
+
 - **0.20.1:** [Playlist and Recents](Docs/LIBRARY_SEASONS.md) keep the
   current episode visible in collapsed seasons, preserve interleaved
   entries when reordering and avoid rebuilding the list on progress saves.
@@ -36,14 +40,17 @@ control are already available.
 
 ## Next
 
-1. Review native swipe reveal and cancellation on a trackpad, including
-   subsequent drag and vertical scrolling. Verify keyboard focus through
-   the inspector and popover with Keyboard Navigation enabled.
-2. For continuity, qualify a loss of control after two quick seeks if
-   receiver evidence is needed. Reuse unaffected playback checks.
-3. Exercise a complete downgrade with an isolated library. The earlier
-   compatibility check covered the data readers only. Keep the latest
-   library and preferences when restoring the previous application.
+The [library review](Docs/LIBRARY_REVIEW_2026_12.md) and [track review](Docs/TRACK_REVIEW_2026_12.md)
+cover the local changes. The two [targeted receiver checks](Docs/RELEASE_0.20.2.md)
+passed on the digital capture. Two separate checks still need a different environment:
+
+1. **At the keyboard and trackpad:** verify inspector and popover focus
+   with Keyboard Navigation on. Reveal and cancel a row action, then drag
+   and scroll. The native outline tests do not establish physical gestures.
+2. **In an isolated account:** launch the older app and return to the
+   newer one without losing library edits or preferences. The [package
+   swap and data round trip](Docs/INTERRUPTED_SEEK_AND_LIBRARY_ROLLBACK.md#package-and-library-round-trip)
+   passed separately. They do not prove a running downgrade.
 
 ## Closed or conditional
 
@@ -75,14 +82,22 @@ benefit reasons in the [maintenance review](Docs/MAINTENANCE_2026_11.md).
 Their PRs are not automatically accepted. No playback engine was changed.
 
 The actual 17-item library's in-process remote searches measured 0.029 to 0.045 ms
-after initialization. No new index/cache is justified by that result. Return to
-bounded search if real library growth produces slow queries or large replies.
+after initialization. No new index or cache is justified. The [private
+client](Docs/PRIVATE_REMOTE_CONTROL.md#controls-and-operation-identity) now
+asks for a narrower query when a complete reply exceeds the relay's byte
+limit. Consider paging only if a real, specific query still cannot fit.
 
 Retain the original manual HDR Stop/replay timeout as an unexplained historical
 failure. The independently reproduced helper-overlap defect is corrected, and
 the directed digital replay checks pass. Do not claim that this proves the cause
 of the earlier timeout. Investigate further if it recurs with new evidence;
 there is no reason to repeat an unchanged passing batch now.
+
+The [high-bitrate MP4 check](Docs/DIRECT_PLAYER_READS_2026_12.md) confirmed
+less work for the paused player on the Mac. The candidate uses the local
+file when it matches the validated HTTP asset. Keep the existing MP4 header
+reservation. Verify playback in the next focused direct check; no faster
+start has been demonstrated.
 
 Further work needs a concrete case from actual use: a repeated playback failure,
 a slow library query or a useful unsupported file. External artwork/metadata
@@ -93,7 +108,7 @@ still needs a separate privacy, provider and cache decision.
 | Work | Reason to start | Scope and limits |
 | --- | --- | --- |
 | Dependency maintenance | A security fix, compatibility fix or useful upstream change | Review callers and lock together; keep engines pinned and bundled |
-| Bounded remote search | A real library becomes slow or responses become too large | Limit or paginate private-control results; no background index or media upload |
+| Paged remote search | A specific title still returns too many matches | Preserve all candidates across pages without indexing in the background |
 | Further startup work | A repeatable bottleneck and a specific alternative | Measure before changing code; preserve complete VOD and original media |
 | Audio coverage | A useful unsupported file with a trustworthy reference | Qualify PCM precision/rates/layouts; full-length TrueHD 7.1 and 16-bit coverage remain incomplete |
 | Subtitle coverage | A useful TTML/IMSC1, DVB or XSUB sample | Local, selectable output; specialized in-cue WebVTT timestamps still need seek coverage |
@@ -114,6 +129,12 @@ samples. One exceeded the ordinary 16 GiB cache and needed an isolated larger
 limit for that experiment. A link-API alternative had no reliable worthwhile
 saving, so it was not adopted. [Cache record](Docs/LIBRARY_STARTUP_MEASUREMENT.md)
 and [direct-analysis baseline](Docs/DIRECT_DEMAND_MEASUREMENT.md).
+
+The [December warm HLS comparison](Docs/HLS_REUSE_2026_12.md) eliminated the
+extra move for each immutable segment. On two long synthetic movies all
+eight paired preparations were faster and yielded identical files. Use a
+warm hit for the HLS receiver check above. The older real-library samples
+have different inputs and do not establish the size of the gain.
 
 The recorded 3.31-second receiver interval is not an established removable
 delay. Capture added about 1.28 seconds in one comparison, not a universal

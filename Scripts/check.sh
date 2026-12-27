@@ -350,6 +350,7 @@ AIRCILLER_TEST_FFMPEG="$engine_path/ffmpeg/bin/ffmpeg" compile_and_run attached-
   "$project_dir/Sources/ManagedComponentModels.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
+  "$project_dir/Sources/MediaFileTypes.swift" \
   "$project_dir/Sources/MediaProbeService.swift" \
   "$project_dir/Sources/ExternalVobSub.swift" \
   "$project_dir/Tests/AttachedArtworkProbeSmokeTest.swift"
@@ -363,6 +364,7 @@ compile_and_run media-probe-validation \
   "$project_dir/Sources/CancellableProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
+  "$project_dir/Sources/MediaFileTypes.swift" \
   "$project_dir/Sources/MediaProbeService.swift" \
   "$project_dir/Sources/ExternalVobSub.swift" \
   "$project_dir/Tests/MediaProbeValidationSmokeTest.swift"
@@ -375,6 +377,7 @@ compile_and_run media-probe-cancellation \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
   "$project_dir/Sources/MediaAnalysisTasks.swift" \
+  "$project_dir/Sources/MediaFileTypes.swift" \
   "$project_dir/Sources/MediaProbeService.swift" \
   "$project_dir/Sources/ExternalVobSub.swift" \
   "$project_dir/Tests/MediaProbeCancellationSmokeTest.swift"
@@ -391,6 +394,7 @@ compile_and_run stream-diagnostics \
   "$project_dir/Sources/CancellableProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
+  "$project_dir/Sources/MediaFileTypes.swift" \
   "$project_dir/Sources/MediaProbeService.swift" \
   "$project_dir/Sources/ExternalVobSub.swift" \
   "$project_dir/Sources/VODBuildProcess.swift" \
@@ -421,6 +425,7 @@ compile_and_run bitmap-timeline \
   "$project_dir/Sources/CancellableProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
+  "$project_dir/Sources/MediaFileTypes.swift" \
   "$project_dir/Sources/MediaProbeService.swift" \
   "$project_dir/Sources/ExternalVobSub.swift" \
   "$project_dir/Sources/HLSAudioTimelineInfo.swift" \
@@ -458,6 +463,7 @@ compile_and_run hls-subtitle-preparation \
   "$project_dir/Sources/CancellableProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
+  "$project_dir/Sources/MediaFileTypes.swift" \
   "$project_dir/Sources/MediaProbeService.swift" \
   "$project_dir/Sources/ExternalVobSub.swift" \
   "$project_dir/Sources/HLSAudioTimelineInfo.swift" \
@@ -482,6 +488,7 @@ compile_and_run hls-preparation-service \
   "$project_dir/Sources/CancellableProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
+  "$project_dir/Sources/MediaFileTypes.swift" \
   "$project_dir/Sources/MediaProbeService.swift" \
   "$project_dir/Sources/ExternalVobSub.swift" \
   "$project_dir/Sources/VODBuildProcess.swift" \
@@ -510,6 +517,7 @@ compile_and_run flac-manifest \
   "$project_dir/Sources/CancellableProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
+  "$project_dir/Sources/MediaFileTypes.swift" \
   "$project_dir/Sources/MediaProbeService.swift" \
   "$project_dir/Sources/ExternalVobSub.swift" \
   "$project_dir/Sources/HLSAudioTimelineInfo.swift" \

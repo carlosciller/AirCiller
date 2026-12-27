@@ -1,15 +1,49 @@
 # Library admission and season folders
 
-## Playlist and Recents in 0.20.1
+## Playlist and Recents
 
 Collapse a season while an episode is playing. The folder shows its title
 and a speaker or pause symbol. Expand the season to see the status on the
 episode instead. Selection is independent: you can browse other titles
 without changing what's playing.
 
+For a [recognized episode filename](EPISODE_PRESENTATION.md), the player shows
+the series above the episode number and title. A Playlist nickname stays in
+the list. Hover over the heading or open **File and Tracks** in the connection
+details to read the original filename. Selectable filenames don't add
+invisible line-break characters to the text.
+
 An unplayed title shows its length when known. Hover over the title for
 the original filename. Recents only shows a progress bar for a partially
 played item. The active item shows its playback state instead.
+Reopening a title doesn't move its row. When a 31st title arrives, the
+least recently opened title gives way. For equal dates the lower row goes
+first.
+
+Playlist, Recents and **Continue Season** use the same resume point.
+Playlist takes precedence, including an explicit start at zero. Older
+entries with no saved position can use their time from Recents. A watched
+item starts over. The final 30 seconds also count as a restart, so the
+lists do not offer a timestamp there. Opening a longer copy can make a
+saved position usable again once AirCiller reads the new duration.
+
+Choose **Play** in either list while AirCiller is still reading the file
+to start it when analysis finishes. Play on the same loaded file keeps
+your applied audio, subtitles and timing. A replacement at the same path
+is analyzed again. Repeating Play during preparation leaves that request
+alone. During playback it resumes a pause or leaves the movie playing.
+
+Audio conversion approved at the prompt lasts for that session. Stop or
+the end of the playlist clears the approval, even when replaying the
+same file. An output you select in Audio & Subtitles stays selected for
+the loaded file. Choosing Keep Original clears the previous approval.
+
+**Play from Beginning** starts at zero with the tracks and timing you
+applied to the same file, including subtitles you added by hand. It ends
+the old session, so it asks again if conversion needs your approval.
+Selecting a season whose next episode is already on screen leaves the
+player and its live position in view.
+The season preview returns when it points to another episode.
 
 Drag an episode or use **Move Up** and **Move Down** (⌥⌘↑ and ⌥⌘↓).
 Only episodes in that season exchange places. For example, if an older
@@ -24,7 +58,7 @@ Saving progress no longer reloads the whole outline while the active row
 shows Now Playing or Paused. After Stop, an unfinished episode shows its
 saved time again.
 
-## Adding movies and episodes in 0.20.0
+## Adding movies and episodes
 
 Add files or folders with **Add to Playlist**. **Open** also selects the
 first readable file in a file-only selection when idle. Folder scans never
@@ -47,6 +81,15 @@ still look like a series. Right-click a group and choose **Ungroup**. This
 changes only membership. Undo restores the group. No existing entries are
 reclassified on launch or reimport. New siblings follow the last existing
 episode; older interleaved playback order is retained.
+
+If you drop a folder and one of its episodes together, you can select the
+episode immediately. Once the scan finishes, it appears once in the season.
+Moving the episode yourself takes precedence over that automatic placement.
+
+You can remove items during a scan. For example, if you remove episode 2
+while AirCiller finds episode 3, only episode 3 is added. Remove the whole
+season and neither episode returns. Undo restores the previous entries and
+their watched marks. Drop the folder again to look for all its episodes.
 
 When a folder is partially readable, inspect the import details to see
 which items need attention. A missing movie explicitly added by path can
@@ -82,8 +125,10 @@ Folder membership, expansion, watched status and position persist locally.
 Existing Playlist entries decode without the new optional fields. Missing group
 metadata can be reconstructed from episode folder identifiers. Relinking retains
 episode state. Episode moves stay inside their season; moving a season moves
-its episodes together. Removal changes only the library; Undo restores membership
-and order. Original files are untouched.
+its episodes together. Removal changes only the library; it never deletes a file
+or stops the movie. If you keep watching after removing the current entry,
+Undo restores it at the last position you reached, even if you have since
+opened another file. An entry you reopened separately keeps its newer progress.
 
 The context menu supports watched/unwatched marking. Natural completion marks
 an episode watched before the existing next-item flow. Manual marking preserves

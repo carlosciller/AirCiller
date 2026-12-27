@@ -134,11 +134,9 @@ final class AirCillerAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Let AppKit honor the launcher's activation choice, including the
+        // private controller's explicit request to open without taking focus.
         undoCommands.start()
-        #if !AIRCILLER_PLAYBACK_CHECKS
-            NSApplication.shared.setActivationPolicy(.regular)
-            NSApplication.shared.activate(ignoringOtherApps: true)
-        #endif
         #if !AIRCILLER_PLAYBACK_CHECKS && !AIRCILLER_UI_CHECKS
             updateController.start()
         #endif
@@ -222,37 +220,24 @@ struct PlaybackInformationView: View {
             DisclosureGroup("Detalles técnicos", isExpanded: $showingTechnicalDetails) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 9) {
-                        PlaybackInformationRow(title: "Necesita", value: demandText(demand))
-                        PlaybackInformationRow(
-                            title: "Disponible",
-                            value: capacity == nil ? L10n.text("Se medirá al reproducir") : bitrate(capacity))
-                        PlaybackInformationRow(title: "Margen", value: marginText(demand, capacity: capacity))
-                        Text("Estimación de la red local durante el envío, no de la velocidad de Internet.")
-                            .font(.callout).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        demandRows(demand, capacity: capacity)
+                        if coordinator.isStreaming || coordinator.streamTelemetry != .empty {
+                            transferRows
+                        }
                         Divider()
-
-                        Text("Formato del archivo original")
-                            .font(.headline)
+                        Text("Archivo y pistas").font(.headline)
+                        if let filename = coordinator.selectedURL?.lastPathComponent {
+                            Text(verbatim: filename)
+                                .font(.callout)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
                         ForEach(coordinator.mediaBadges) { badge in
                             PlaybackInformationRow(
                                 title: badge.label,
                                 value: "\(L10n.text(badge.value)) · \(L10n.text(badge.detail))"
                             )
                         }
-                        Divider()
-                        PlaybackInformationRow(title: "Media del archivo", value: bitrate(demand?.averageBitsPerSecond))
-                        PlaybackInformationRow(
-                            title: "Objetivo seguro", value: bitrate(demand?.safeTargetBitsPerSecond))
-                        PlaybackInformationRow(
-                            title: "Caudal activo", value: bitrate(coordinator.streamTelemetry.activeBitsPerSecond))
-                        PlaybackInformationRow(
-                            title: "Datos enviados", value: byteCount(coordinator.streamTelemetry.totalBytesSent))
-                        PlaybackInformationRow(
-                            title: "Transferencias",
-                            value: L10n.format(
-                                "%lld completadas", Int64(coordinator.streamTelemetry.completedTransfers)))
-                        PlaybackInformationRow(title: "Esperas", value: "\(coordinator.rebufferEvents)")
                         Divider()
                         Text("Preparación elegida")
                             .font(.headline)
@@ -269,12 +254,15 @@ struct PlaybackInformationView: View {
                             PlaybackInformationRow(title: "Audio preparado", value: prepared.audio)
                             PlaybackInformationRow(title: "Subtítulo preparado", value: prepared.subtitles)
                         }
-                        Divider()
-                        PlaybackInformationRow(
-                            title: "Estado del receptor",
-                            value: (coordinator.isStreaming ? coordinator.remoteReceiverObservation : nil).map {
-                                L10n.text($0.playing ? "Comunica reproducción" : "Comunica pausa")
-                            } ?? L10n.text("Sin confirmación de estado"))
+                        if coordinator.isStreaming {
+                            Divider()
+                            PlaybackInformationRow(
+                                title: "Estado del receptor",
+                                value: coordinator.remoteReceiverObservation.map {
+                                    L10n.text($0.playing ? "Comunica reproducción" : "Comunica pausa")
+                                } ?? L10n.text("Sin confirmación de estado"))
+                            PlaybackInformationRow(title: "Petición del destino", value: destinationRequest)
+                        }
                         Text(
                             "El archivo y la preparación en el Mac no confirman la salida de vídeo o audio del receptor."
                         )
@@ -315,7 +303,7 @@ struct PlaybackInformationView: View {
         case .excellent, .good:
             return (
                 "Conexión con margen",
-                demand?.isMeasured == true
+                demand?.measuredPeakStart != nil
                     ? "La velocidad observada supera los picos medidos en la película."
                     : "La velocidad parece suficiente. Los picos de la película son estimados.",
                 "checkmark.circle", .green
@@ -342,9 +330,54 @@ struct PlaybackInformationView: View {
         }
     }
 
-    private func demandText(_ demand: StreamDemandProfile?) -> String {
-        guard let demand, let peak = demand.peakBitsPerSecond else { return L10n.text("Pico no disponible") }
-        return L10n.format(demand.isMeasured ? "%@ en el pico" : "%@ de pico estimado", bitrate(peak))
+    @ViewBuilder
+    private func demandRows(_ demand: StreamDemandProfile?, capacity: Double?) -> some View {
+        PlaybackInformationRow(title: "Caudal medio", value: bitrate(demand?.averageBitsPerSecond))
+        if let start = demand?.measuredPeakStart {
+            PlaybackInformationRow(
+                title: "Pico medido",
+                value: L10n.format(
+                    "%@ a partir de %@", bitrate(demand?.peakBitsPerSecond), TimeFormatting.duration(start))
+            )
+        } else if let peak = demand?.peakBitsPerSecond {
+            PlaybackInformationRow(title: "Pico estimado", value: bitrate(peak))
+        }
+        if let target = demand?.safeTargetBitsPerSecond {
+            PlaybackInformationRow(title: "Caudal recomendado", value: bitrate(target))
+        }
+        let pending = coordinator.isStreaming ? "Pendiente" : "Se medirá al reproducir"
+        PlaybackInformationRow(
+            title: "Velocidad observada", value: capacity == nil ? L10n.text(pending) : bitrate(capacity))
+        if capacity != nil, demand?.peakBitsPerSecond != nil {
+            PlaybackInformationRow(title: "Margen", value: marginText(demand, capacity: capacity))
+        }
+        Text("Estimación de la red local durante el envío, no de la velocidad de Internet.")
+            .font(.callout).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private var transferRows: some View {
+        let telemetry = coordinator.streamTelemetry
+        Divider()
+        if let activeRate = telemetry.activeBitsPerSecond {
+            PlaybackInformationRow(title: "Caudal activo", value: bitrate(activeRate))
+        }
+        PlaybackInformationRow(title: "Datos enviados", value: byteCount(telemetry.totalBytesSent))
+        PlaybackInformationRow(title: "Transferencias completadas", value: "\(telemetry.completedTransfers)")
+        PlaybackInformationRow(title: "Esperas", value: "\(coordinator.rebufferEvents)")
+    }
+
+    private var destinationRequest: String {
+        switch coordinator.streamTelemetry.requests.mostSpecificRequest {
+        case .mp4: return L10n.text("Archivo MP4")
+        case .videoSegment: return L10n.text("Segmento de vídeo")
+        case .audioSegment: return L10n.text("Segmento de audio")
+        case .subtitles: return L10n.text("Subtítulos")
+        case .initialization: return L10n.text("Cabecera de pista")
+        case .playlist: return L10n.text("Lista HLS")
+        case nil: return L10n.text("Sin identificar")
+        }
     }
 
     private func marginText(_ demand: StreamDemandProfile?, capacity: Double?) -> String {
@@ -391,22 +424,14 @@ struct PlaybackInformationRow: View {
     }
 }
 
-enum LibraryTab: String, CaseIterable, Identifiable {
-    case playlist = "Playlist"
-    case recent = "Recientes"
-    var id: String { rawValue }
-}
-
 struct LibrarySidebar: View {
-    var coordinator: StreamCoordinator
-    @Binding var selectedTab: LibraryTab
-    @Binding var selectedRecentID: String?
+    @Bindable var coordinator: StreamCoordinator
     @AirCillerState private var confirmingClearRecent = false
     @AirCillerState private var showingLibraryRecovery = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Picker("Tu biblioteca", selection: $selectedTab) {
+            Picker("Tu biblioteca", selection: $coordinator.libraryTab) {
                 ForEach(LibraryTab.allCases) { tab in
                     Text(L10n.text(tab.rawValue)).tag(tab)
                 }
@@ -426,7 +451,7 @@ struct LibrarySidebar: View {
                 .padding(.bottom, 8)
             }
             Group {
-                if selectedTab == .recent {
+                if coordinator.libraryTab == .recent {
                     recentList
                 } else {
                     playlistView
@@ -436,9 +461,6 @@ struct LibrarySidebar: View {
         }
         .sheet(isPresented: $showingLibraryRecovery) {
             LibraryRecoveryView(coordinator: coordinator)
-        }
-        .onChange(of: selectedTab) { _, tab in
-            if tab == .recent { coordinator.clearQueueFocus() }
         }
         .alert("¿Borrar el historial?", isPresented: $confirmingClearRecent) {
             Button("Cancelar", role: .cancel) {}
@@ -455,7 +477,7 @@ struct LibrarySidebar: View {
             if coordinator.recentItems.isEmpty {
                 LibraryEmptyView(symbol: "clock.arrow.circlepath", text: "Aquí aparecerán las películas que abras")
             } else {
-                List(selection: $selectedRecentID) {
+                List(selection: $coordinator.focusedRecentItemID) {
                     ForEach(coordinator.recentItems) { item in
                         recentRow(item)
                             .tag(item.id)
@@ -478,6 +500,9 @@ struct LibrarySidebar: View {
                         coordinator.playRecent(item)
                     }
                 }
+            }
+            importStatus
+            if !coordinator.recentItems.isEmpty {
                 Button("Borrar historial", role: .destructive) { confirmingClearRecent = true }
                     .font(.caption)
                     .buttonStyle(.plain)
@@ -489,7 +514,11 @@ struct LibrarySidebar: View {
     }
 
     private func recentRow(_ item: RecentMediaItem) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        let queued = coordinator.queueItems.first { $0.id == item.id }
+        let progress = LibraryProgress(queued: queued, recent: item, analysis: coordinator.libraryAnalysis)
+        let duration = progress.duration
+        let start = progress.displayPosition
+        return VStack(alignment: .leading, spacing: 3) {
             Text(item.title.softWrappedFilename)
                 .font(.body)
                 .lineLimit(2)
@@ -501,16 +530,20 @@ struct LibrarySidebar: View {
                     Label(
                         L10n.text(coordinator.isPlaying ? "En reproducción" : "En pausa"),
                         systemImage: coordinator.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
-                } else if item.progress > 0 && item.progress < 1 {
+                } else if queued?.watched == true {
+                    Label("Visto", systemImage: "checkmark.circle")
+                } else if start > 0 {
                     HStack(spacing: 8) {
-                        Text(L10n.format("Continuar en %@", TimeFormatting.duration(item.lastPosition)))
+                        Text(L10n.format("Continuar en %@", TimeFormatting.duration(start)))
                             .layoutPriority(1)
-                        ProgressView(value: item.progress)
-                            .controlSize(.small)
-                            .frame(maxWidth: 48)
+                        if duration > 0 {
+                            ProgressView(value: start / duration)
+                                .controlSize(.small)
+                                .frame(maxWidth: 48)
+                        }
                     }
-                } else if item.duration > 0 {
-                    Text(TimeFormatting.duration(item.duration))
+                } else if duration > 0 {
+                    Text(TimeFormatting.duration(duration))
                 }
             }
             .font(.caption.monospacedDigit())
@@ -518,6 +551,74 @@ struct LibrarySidebar: View {
         }
         .padding(.vertical, 5)
         .frame(minHeight: 44, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var importStatus: some View {
+        let message = coordinator.libraryImportMessage
+        let issues = coordinator.libraryImportIssues
+        if coordinator.isImportingLibrary {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(message).font(.caption).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Cancelar") { coordinator.cancelLibraryImport() }
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 12)
+        } else if !message.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .top, spacing: 4) {
+                    if !issues.isEmpty && issues != [message] {
+                        DisclosureGroup {
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 6) {
+                                    ForEach(issues.indices, id: \.self) { index in
+                                        Text(verbatim: issues[index])
+                                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }.padding(.trailing, 8)
+                            }
+                            .frame(maxHeight: 120)
+                        } label: {
+                            Text(message).help("Detalles de importación")
+                        }
+                        .disclosureGroupStyle(SectionDisclosureStyle())
+                    } else if issues.isEmpty {
+                        Text(message)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                    } else {
+                        let detail = Text(verbatim: message)
+                            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            .help(message)
+                        ViewThatFits(in: .vertical) {
+                            detail
+                            ScrollView { detail.padding(.trailing, 8) }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 24, maxHeight: 88, alignment: .topLeading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Button {
+                        coordinator.dismissImportReceipt()
+                    } label: {
+                        Label("Cerrar aviso de importación", systemImage: "xmark")
+                            .labelStyle(.iconOnly)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Cerrar aviso de importación")
+                }
+                if coordinator.libraryTab == .recent, coordinator.importedFileCount > 0 {
+                    Button("Ver playlist") { coordinator.libraryTab = .playlist }
+                        .buttonStyle(.link)
+                }
+            }
+            .font(.callout)
+            .padding(.horizontal, 12)
+        }
     }
 
     private var playlistView: some View {
@@ -529,40 +630,7 @@ struct LibrarySidebar: View {
             } else {
                 NativeSeasonOutline(streamCoordinator: coordinator)
             }
-            if coordinator.isImportingLibrary {
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text(coordinator.libraryImportMessage).font(.caption)
-                    Button("Cancelar") { coordinator.cancelLibraryImport() }
-                }.padding(.horizontal, 12)
-            } else if !coordinator.libraryImportIssues.isEmpty,
-                coordinator.libraryImportIssues != [coordinator.libraryImportMessage]
-            {
-                let issues = coordinator.libraryImportIssues
-                DisclosureGroup {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 6) {
-                            ForEach(issues.indices, id: \.self) { index in
-                                Text(issues[index].softWrappedFilename)
-                                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }.padding(.trailing, 8)
-                    }
-                    .frame(maxHeight: 120)
-                } label: {
-                    Text(coordinator.libraryImportMessage)
-                        .help("Detalles de importación")
-                }
-                .disclosureGroupStyle(SectionDisclosureStyle())
-                .font(.callout).padding(.horizontal, 12)
-            } else if !coordinator.libraryImportMessage.isEmpty {
-                Text(coordinator.libraryImportMessage.softWrappedFilename)
-                    .font(.callout).foregroundStyle(.secondary)
-                    .lineLimit(3).truncationMode(.middle)
-                    .help(coordinator.libraryImportMessage)
-                    .accessibilityLabel(coordinator.libraryImportMessage)
-                    .padding(.horizontal, 12)
-            }
+            importStatus
             Button {
                 coordinator.addToQueue()
             } label: {
@@ -577,6 +645,37 @@ struct LibrarySidebar: View {
     }
 }
 
+struct InspectorTrackMenu: View {
+    let title: LocalizedStringKey
+    @Binding var selection: String?
+    let options: [InspectorTrackOption]
+    let off: String
+
+    var body: some View {
+        let current = options.first { $0.id == selection }
+        return Menu {
+            Picker(title, selection: $selection) {
+                Text(verbatim: off).tag(String?.none)
+                ForEach(options) { option in
+                    Text(verbatim: option.detail).tag(Optional(option.id))
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.inline)
+        } label: {
+            Text(verbatim: current?.name ?? off)
+                .lineLimit(3)
+                .truncationMode(.middle)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .help(current?.detail ?? off)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(current?.detail ?? off)
+    }
+}
+
 struct TrackSettingsView: View {
     @Bindable var coordinator: StreamCoordinator
     @Binding var isPresented: Bool
@@ -585,6 +684,7 @@ struct TrackSettingsView: View {
     @AirCillerState private var showingAudioOptions = false
     @AirCillerState private var showingSubtitleOptions = false
     @AirCillerState private var draft: TrackSettings
+    @AirCillerState private var draftIssue: String?
     @AirCillerState private var original: TrackSettings
     private let videoURL: URL?
     private let onApplied: () -> Void
@@ -596,6 +696,10 @@ struct TrackSettingsView: View {
         _draft = AirCillerState(initialValue: coordinator.trackSettings)
         videoURL = coordinator.selectedURL
         self.onApplied = onApplied
+    }
+
+    private var selectedAudioTrack: AudioTrack? {
+        coordinator.audioTracks.first { $0.id == draft.audioID }
     }
 
     private var selectedSubtitle: SubtitleTrack? {
@@ -613,9 +717,7 @@ struct TrackSettingsView: View {
     }
 
     private var audioOutputAvailable: Bool {
-        draft.hasSupportedAudioOutput(
-            audio: coordinator.audioTracks.first { $0.id == draft.audioID },
-            isHDR: coordinator.probeInfo?.isHDR)
+        draft.hasSupportedAudioOutput(audio: selectedAudioTrack, isHDR: coordinator.probeInfo?.isHDR)
     }
 
     private var hasConflict: Bool {
@@ -641,16 +743,43 @@ struct TrackSettingsView: View {
             .padding(.top, 21)
             .padding(.bottom, 7)
             if let videoURL {
-                Text(videoURL.lastPathComponent.softWrappedFilename)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .textSelection(.enabled)
-                    .help(videoURL.lastPathComponent)
-                    .accessibilityLabel(videoURL.lastPathComponent)
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 10)
-                editor
+                Group {
+                    if videoURL == coordinator.selectedURL, let episode = coordinator.sessionEpisode {
+                        Text(verbatim: "\(episode.series) · \(episode.episode)")
+                            .lineLimit(3)
+                            .textSelection(.enabled)
+                            .contextMenu {
+                                Button("Copiar nombre de archivo") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(videoURL.lastPathComponent, forType: .string)
+                                }
+                            }
+                    } else {
+                        Text.selectableFilename(videoURL.lastPathComponent)
+                            .lineLimit(2)
+                    }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .truncationMode(.middle)
+                .help(videoURL.lastPathComponent)
+                .accessibilityLabel(videoURL.lastPathComponent)
+                .padding(.horizontal, 18)
+                .padding(.bottom, 10)
+                if coordinator.isAnalyzing {
+                    ProgressView("Analizando la película…")
+                        .controlSize(.small)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if coordinator.probeInfo == nil {
+                    ContentUnavailableView(
+                        "Pistas no disponibles", systemImage: "captions.bubble",
+                        description: coordinator.unsupportedVideoCodec == nil
+                            ? Text("Las pistas aparecerán cuando AirCiller pueda leer el archivo.") : nil
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    editor
+                }
             } else {
                 ContentUnavailableView(
                     "Sin película", systemImage: "captions.bubble",
@@ -659,19 +788,25 @@ struct TrackSettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .onChange(of: coordinator.trackSettings) { _, current in
-            // A playback alert can choose an output while this inspector stays
-            // open. Refresh an untouched draft without discarding user edits.
-            guard draft == original else { return }
+        .onChange(of: draft) { previous, current in
+            if previous.subtitleID != current.subtitleID || current == original { draftIssue = nil }
+        }
+        .onChange(of: draft.editorRefresh(replacing: original, current: coordinator.trackSettings)) { _, current in
+            guard let current, videoURL == coordinator.selectedURL else { return }
             draft = current
             original = current
         }
         .sheet(isPresented: $showingOpenSubtitles) {
             if let videoURL {
-                OpenSubtitlesSearchView(videoURL: videoURL, preferredLanguage: coordinator.preferredSubtitleLanguage) {
-                    url in
-                    guard coordinator.selectedURL == videoURL else { return }
-                    draft.subtitleID = coordinator.registerExternalSubtitle(url)?.id
+                OpenSubtitlesSearchView(
+                    videoURL: videoURL,
+                    episode: videoURL == coordinator.selectedURL ? coordinator.sessionEpisode : nil,
+                    preferredLanguage: coordinator.preferredSubtitleLanguage
+                ) { url, result in
+                    if let track = coordinator.registerDownloadedSubtitle(url, result: result, for: videoURL) {
+                        draftIssue = nil
+                        draft.subtitleID = track.id
+                    }
                 }
             }
         }
@@ -681,110 +816,119 @@ struct TrackSettingsView: View {
     private var editor: some View {
         Form {
             Section {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Audio").font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true)
-                    Picker("Audio", selection: selectedAudio) {
-                        Text("Sin audio").tag(String?.none)
-                        ForEach(coordinator.audioTracks) { track in
-                            Text("\(L10n.text(track.displayName)) · \(L10n.text(track.technicalDescription))")
-                                .tag(Optional(track.id))
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help(selectedAudioDescription)
-                    .accessibilityValue(selectedAudioDescription)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Subtítulos").font(.subheadline).foregroundStyle(.secondary).accessibilityHidden(true)
-                    Picker("Subtítulos", selection: $draft.subtitleID) {
-                        Text("Desactivados").tag(String?.none)
-                        ForEach(coordinator.subtitleTracks) { track in
-                            Text(L10n.text(track.displayName)).tag(Optional(track.id))
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .help(selectedSubtitle?.displayName ?? L10n.text("Desactivados"))
-                    .accessibilityValue(selectedSubtitle?.displayName ?? L10n.text("Desactivados"))
-                }
-                if draft.audioID != nil && draft.audioOutputMode != .original && !showingAudioOptions {
-                    Text(draft.audioOutputMode.explanation)
+                VStack(alignment: .leading, spacing: 6) {
+                    trackHeading(
+                        "Audio", detail: selectedAudioTrack?.inspectorDetail(outputMode: draft.audioOutputMode))
+                    InspectorTrackMenu(
+                        title: "Audio", selection: selectedAudio,
+                        options: InspectorTrackOption.audio(coordinator.audioTracks),
+                        off: L10n.text("Sin audio"))
+                    if draft.audioID != nil && draft.audioOutputMode != .original && !showingAudioOptions {
+                        Text(
+                            coordinator.preparedPlaybackInformation?.convertedAudioLabel(
+                                for: draft.audioID, mode: draft.audioOutputMode) ?? draft.audioOutputMode.explanation
+                        )
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    }
                 }
-                if let reason = selectedSubtitle?.unsupportedReason {
-                    Label(L10n.text(reason), systemImage: "exclamationmark.triangle")
-                        .font(.callout)
-                        .foregroundStyle(.orange)
-                } else if let notice = selectedSubtitle?.stylingNotice {
-                    Text(L10n.text(notice))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 6) {
+                    trackHeading("Subtítulos", detail: selectedSubtitle?.inspectorDetail)
+                    InspectorTrackMenu(
+                        title: "Subtítulos", selection: subtitleSelection,
+                        options: InspectorTrackOption.subtitles(coordinator.subtitleTracks),
+                        off: L10n.text("Desactivados"))
+                    if let reason = selectedSubtitle?.unsupportedReason {
+                        Label(L10n.text(reason), systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                    } else if coordinator.preparedPlaybackInformation?.hasRecognized(selectedSubtitle) != true,
+                        let notice = selectedSubtitle?.selectionNotice
+                    {
+                        Text(notice)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             DisclosureGroup("Sincronización", isExpanded: $showingSynchronization) {
-                delayControl("Audio (s)", value: $draft.audioDelay, range: -5...5, step: 0.05)
+                delayControl(
+                    "Audio (s)", value: $draft.audioDelay, original: original.audioDelay, range: -5...5, step: 0.05
+                )
+                .disabled(selectedAudioTrack == nil)
                 if draft.hasAdjustedAudioTimeline(
                     isHDR: coordinator.probeInfo?.isHDR,
-                    hasSelectedAudio: coordinator.audioTracks.contains { $0.id == draft.audioID }
+                    hasSelectedAudio: selectedAudioTrack != nil
                 ) {
                     Text(draft.adjustedAudioTimelineExplanation)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                delayControl("Subtítulos (s)", value: $draft.subtitleDelay, range: -10...10, step: 0.1)
-                Text("Un valor positivo retrasa la pista; uno negativo la adelanta.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            DisclosureGroup("Opciones de audio", isExpanded: $showingAudioOptions) {
-                Picker("Formato de salida", selection: $draft.audioOutputMode) {
-                    ForEach(AudioOutputMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
-                            .disabled(
-                                (mode == .losslessFLAC && abs(draft.audioDelay) >= 0.001)
-                                    || !mode.isAvailable(
-                                        audio: coordinator.audioTracks.first { $0.id == draft.audioID },
-                                        isDirectMP4: coordinator.probeInfo?.isHDR == true && draft.subtitleID != nil
-                                    ))
-                    }
-                }
-                .pickerStyle(.menu)
-                .disabled(draft.audioID == nil)
-                Text(draft.audioOutputMode.explanation)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            DisclosureGroup("Opciones de subtítulos", isExpanded: $showingSubtitleOptions) {
-                Button {
-                    if let track = coordinator.chooseExternalSubtitle() {
-                        draft.subtitleID = track.id
-                    }
-                } label: {
-                    Label("Añadir archivo de subtítulos…", systemImage: "plus")
-                }
-                Button {
-                    showingOpenSubtitles = true
-                } label: {
-                    Label("Buscar en OpenSubtitles…", systemImage: "magnifyingglass")
-                }
+                delayControl(
+                    "Subtítulos (s)", value: $draft.subtitleDelay, original: original.subtitleDelay, range: -10...10,
+                    step: 0.1
+                )
+                .disabled(selectedSubtitle?.isSelectable != true)
                 Text(
-                    L10n.text(
-                        selectedSubtitle?.usesBitmapOCR == true
-                            ? "El primer uso puede tardar mientras se reconoce la pista completa. El resultado queda en una caché local para las siguientes reproducciones."
-                            : selectedSubtitle?.usesAdvancedTextStyling == true
-                                ? (coordinator.probeInfo?.isHDR == true
-                                    ? "En HDR, los subtítulos siguen siendo seleccionables, con un estilo ASS simplificado."
-                                    : "Se conserva la posición ASS. El tamaño final depende del receptor.")
-                                : "El tamaño y la posición dependen de los ajustes del receptor."
-                    )
+                    selectedAudioTrack == nil && selectedSubtitle?.isSelectable != true
+                        ? L10n.text("Elige una pista para ajustar la sincronización.")
+                        : L10n.text("Un valor positivo retrasa la pista; uno negativo la adelanta.")
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            }
+            DisclosureGroup("Opciones de audio", isExpanded: $showingAudioOptions) {
+                VStack(alignment: .leading, spacing: 3) {
+                    trackHeading("Formato de salida", detail: nil)
+                    Picker("Formato de salida", selection: $draft.audioOutputMode) {
+                        ForEach(AudioOutputMode.allCases) { mode in
+                            Text(mode.inspectorTitle).tag(mode)
+                                .disabled(
+                                    (mode == .losslessFLAC && abs(draft.audioDelay) >= 0.001)
+                                        || !mode.isAvailable(
+                                            audio: selectedAudioTrack,
+                                            isDirectMP4: coordinator.probeInfo?.isHDR == true && draft.subtitleID != nil
+                                        ))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .help(draft.audioOutputMode.title)
+                    .accessibilityValue(draft.audioOutputMode.title)
+                    .disabled(draft.audioID == nil)
+                }
+                Text(draft.audioID == nil ? L10n.text("Sin audio") : draft.audioOutputMode.explanation)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            DisclosureGroup("Opciones de subtítulos", isExpanded: $showingSubtitleOptions) {
+                Button {
+                    if let track = coordinator.chooseExternalSubtitle(onIssue: { draftIssue = $0 }) {
+                        draftIssue = nil
+                        draft.subtitleID = track.id
+                    }
+                } label: {
+                    Label("Añadir archivo…", systemImage: "plus")
+                }
+                .help("Añadir archivo de subtítulos…")
+                .accessibilityLabel(L10n.text("Añadir archivo de subtítulos…"))
+                Button {
+                    showingOpenSubtitles = true
+                } label: {
+                    Label("OpenSubtitles…", systemImage: "magnifyingglass")
+                }
+                .help("Buscar en OpenSubtitles…")
+                .accessibilityLabel(L10n.text("Buscar en OpenSubtitles…"))
+                Text(
+                    selectedSubtitle?.stylingNotice
+                        ?? L10n.text("El tamaño y la posición dependen de los ajustes del receptor.")
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
                 if coordinator.subtitleTracks.contains(where: \.isDescribedAsSDH) {
                     Text("SDH incluye diálogo, identificación del hablante y descripciones de sonidos o música.")
                         .font(.caption)
@@ -811,6 +955,10 @@ struct TrackSettingsView: View {
                 Text("No se puede aplicar esta salida de audio. Elige otro formato o restablece la sincronía.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            } else if let draftIssue {
+                Label(draftIssue, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if draft != original && coordinator.isStreaming {
                 Text("La película se preparará con estas pistas y continuará desde la posición actual.")
                     .font(.caption)
@@ -827,9 +975,11 @@ struct TrackSettingsView: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Aplicar cambios") {
                     guard canApply else { return }
-                    coordinator.trackSettings = draft
+                    draftIssue = nil
+                    guard coordinator.applyTrackSettings(draft, onTrackIssue: { draftIssue = $0.message })
+                    else { return }
+                    draft = coordinator.trackSettings
                     original = draft
-                    coordinator.applyTrackSettings()
                     onApplied()
                 }
                 .buttonStyle(.borderedProminent)
@@ -839,19 +989,32 @@ struct TrackSettingsView: View {
         .padding(18)
     }
 
-    private var selectedAudioDescription: String {
-        guard let track = coordinator.audioTracks.first(where: { $0.id == draft.audioID }) else {
-            return L10n.text("Sin audio")
+    private func trackHeading(_ title: LocalizedStringKey, detail: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title).fixedSize()
+            Spacer(minLength: 0)
+            if let detail {
+                Text(detail)
+                    .multilineTextAlignment(.trailing)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        return "\(L10n.text(track.displayName)) · \(L10n.text(track.technicalDescription))"
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .accessibilityHidden(true)
     }
 
     private func delayControl(
-        _ title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double
+        _ title: String, value: Binding<Double>, original: Double, range: ClosedRange<Double>, step: Double
     ) -> some View {
-        LabeledContent {
+        let stepped = Binding(
+            get: { value.wrappedValue },
+            set: { value.wrappedValue = TrackSettings.steppedDelay($0, original: original) }
+        )
+        return LabeledContent {
             HStack(spacing: 6) {
-                Stepper(value: value, in: range, step: step) {
+                Stepper(value: stepped, in: range, step: step) {
                     Text(String(format: "%+.2f", locale: L10n.locale, value.wrappedValue))
                         .monospacedDigit()
                 }
@@ -864,6 +1027,7 @@ struct TrackSettingsView: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Restablecer")
+                .accessibilityLabel(L10n.format("Restablecer %@", L10n.text(title)))
                 .disabled(value.wrappedValue == 0)
             }
         } label: {
@@ -874,10 +1038,14 @@ struct TrackSettingsView: View {
     private var selectedAudio: Binding<String?> {
         Binding(
             get: { draft.audioID },
-            set: { identifier in
-                draft.audioID = identifier
-                draft.audioOutputMode = .original
-            }
+            set: { draft.selectAudio($0, original: original) }
+        )
+    }
+
+    private var subtitleSelection: Binding<String?> {
+        Binding(
+            get: { draft.subtitleID },
+            set: { draft.selectSubtitle($0, original: original) }
         )
     }
 }
@@ -923,20 +1091,28 @@ struct AirPlayDevicePicker: View {
                 }
             }
             Divider()
-            if controller.selectedDevice != nil {
+            if let device = controller.selectedDevice {
                 Button {
-                    controller.beginPairing()
+                    guard controller.selectedDeviceID == device.id else { return }
+                    if controller.needsAuthorizationLookup {
+                        Task { await controller.retryAuthorizationLookup(for: device.id) }
+                    } else {
+                        controller.beginPairing()
+                    }
                 } label: {
-                    Label(
-                        L10n.text(
-                            controller.isCheckingAuthorization
-                                ? "Comprobando autorización…"
-                                : (controller.requiresPairing
-                                    ? "Autorizar AirCiller…" : "Renovar autorización…")),
-                        systemImage: "lock.open"
-                    )
+                    if controller.authorizationState == .checking {
+                        Label("Comprobando autorización…", systemImage: "lock")
+                    } else if controller.needsAuthorizationLookup {
+                        Label("Comprobar autorización", systemImage: "lock")
+                    } else {
+                        Label(
+                            controller.requiresPairing ? "Autorizar AirCiller…" : "Renovar autorización…",
+                            systemImage: "lock.open")
+                    }
                 }
-                .disabled(controller.isCheckingAuthorization || controller.isSessionActive)
+                .disabled(
+                    controller.authorizationState == .checking || controller.isSessionActive || controller.isScanning
+                        || controller.isResettingAuthorization || controller.isPairingPresented)
             }
             Button {
                 Task { await controller.refreshDevices() }
@@ -965,47 +1141,55 @@ struct AirPlayDevicePicker: View {
 struct AirPlayPairingView: View {
     var controller: AirPlayController
     @AirCillerState private var pin = ""
+    @FocusState private var enteringCode: Bool
 
     var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "airplayvideo.circle.fill")
-                .font(.system(size: 52, weight: .medium))
-                .foregroundStyle(Color.airCillerYellow)
-
-            VStack(spacing: 6) {
-                Text(L10n.format("Autorizar AirCiller en %@", controller.destinationName))
-                    .font(.title2.bold())
-                Text("El código se procesa solo en este Mac.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+        VStack(spacing: 16) {
+            VStack(spacing: 10) {
+                if case .failed = controller.pairingState {
+                    Image(systemName: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                    Text("No se pudo autorizar")
+                        .font(.title2.bold())
+                } else {
+                    Image(systemName: "airplayvideo")
+                        .foregroundStyle(.secondary)
+                    Text(L10n.format("Autorizar AirCiller en %@", controller.destinationName))
+                        .font(.title2.bold())
+                        .lineLimit(3)
+                        .help(controller.destinationName)
+                }
             }
+            .font(.system(size: 36, weight: .regular))
+            .accessibilityElement(children: .combine)
 
             pairingContent
 
             HStack {
-                Button("Cancelar") {
-                    controller.cancelPairing()
-                }
                 Spacer()
-                if case .waitingForPIN = controller.pairingState {
-                    Button("Autorizar") {
-                        let submittedPIN = pin
-                        pin = ""
-                        controller.submitPairingPIN(submittedPIN)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(pin.count != 4)
+                Button("Cancelar") { controller.cancelPairing() }
+                    .keyboardShortcut(.cancelAction)
+                switch controller.pairingState {
+                case .waitingForPIN:
+                    Button("Autorizar", action: submitPIN)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(pin.count != 4)
+                case .failed:
+                    Button("Volver a intentar") { controller.retryPairing() }
+                        .keyboardShortcut(.defaultAction)
+                default:
+                    EmptyView()
                 }
             }
+            .padding(.top, 4)
         }
-        .padding(26)
+        .multilineTextAlignment(.center)
+        .padding(24)
         .frame(width: 420)
-        .frame(minHeight: 300)
-        .onDisappear {
-            if controller.pairingState != .success {
-                controller.cancelPairing(closeSheet: false)
-            }
+        .frame(minHeight: 272)
+        .onChange(of: controller.pairingState, initial: true) {
+            enteringCode = controller.pairingState == .waitingForPIN
+            if !enteringCode { pin = "" }
         }
     }
 
@@ -1013,52 +1197,43 @@ struct AirPlayPairingView: View {
     private var pairingContent: some View {
         switch controller.pairingState {
         case .idle, .starting:
-            VStack(spacing: 10) {
-                ProgressView()
-                Text("Solicitando un código…")
-                    .foregroundStyle(.secondary)
-            }
+            ProgressView("Solicitando un código…")
         case .waitingForPIN:
             VStack(spacing: 10) {
-                Text(L10n.format("Introduce el código de cuatro cifras que aparece en %@.", controller.destinationName))
-                    .font(.callout.weight(.semibold))
+                Text("Introduce el código de cuatro cifras que aparece en pantalla.")
                 SecureField("Código", text: pinBinding)
                     .textFieldStyle(.roundedBorder)
                     .font(.title2.monospacedDigit())
-                    .multilineTextAlignment(.center)
                     .frame(width: 130)
-                    .onSubmit {
-                        guard pin.count == 4 else { return }
-                        let submittedPIN = pin
-                        pin = ""
-                        controller.submitPairingPIN(submittedPIN)
-                    }
-            }
-        case .verifying:
-            VStack(spacing: 10) {
-                ProgressView()
-                Text("Comprobando el código…")
+                    .focused($enteringCode)
+                    .onSubmit(submitPIN)
+                Text("El código se procesa solo en este Mac.")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
+        case .verifying:
+            ProgressView("Comprobando el código…")
         case .success:
             Label("Autorización completada", systemImage: "checkmark.circle.fill")
                 .font(.headline)
                 .foregroundStyle(.green)
         case .failed(let message):
-            VStack(spacing: 9) {
-                Label("No se pudo autorizar", systemImage: "exclamationmark.triangle.fill")
-                    .font(.headline)
-                    .foregroundStyle(.orange)
-                Text(L10n.text(message))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                Button("Volver a intentar") {
-                    pin = ""
-                    controller.retryPairing()
-                }
+            let explanation = Text(L10n.text(message))
+            ViewThatFits(in: .vertical) {
+                explanation.fixedSize(horizontal: false, vertical: true)
+                ScrollView { explanation.frame(maxWidth: .infinity) }
+                    .frame(height: 140)
             }
+            .frame(maxHeight: 140)
+            .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func submitPIN() {
+        guard controller.pairingState == .waitingForPIN, pin.count == 4 else { return }
+        let submitted = pin
+        pin = ""
+        controller.submitPairingPIN(submitted)
     }
 
     private var pinBinding: Binding<String> {
@@ -1073,6 +1248,16 @@ struct AirPlayPairingView: View {
 
 extension Color {
     static let airCillerYellow = Color(nsColor: .systemYellow)
+}
+
+extension Text {
+    // Keep copyable text verbatim. Filenames are identifiers, so don't use
+    // dictionary hyphenation or insert invisible characters to break lines.
+    static func selectableFilename(_ name: String) -> some View {
+        Text(verbatim: name)
+            .typesettingLanguage(Locale.Language(identifier: "zxx"))
+            .textSelection(.enabled)
+    }
 }
 
 extension String {

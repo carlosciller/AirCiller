@@ -34,8 +34,27 @@ struct SeasonContinuationSmokeTest {
         precondition(target([pending])?.position == 0)
         pending.lastPosition = -7
         precondition(target([pending])?.position == 0)
-        precondition(SeasonContinuation.resumePosition(queued: nil, recent: recent) == 23)
-        precondition(SeasonContinuation.resumePosition(queued: nil, recent: nil) == 0)
+        precondition(LibraryProgress.resumePosition(queued: nil, recent: recent) == 23)
+        precondition(LibraryProgress.resumePosition(queued: nil, recent: nil) == 0)
+        var ending = first
+        ending.lastPosition = 69
+        precondition(target([ending])?.displayPosition == 69)
+        ending.lastPosition = 70
+        precondition(target([ending])?.displayPosition == 0, "Never promise a resume during the final 30 seconds")
+        precondition(target([ending])?.position == 70, "Only the new probe can discard the saved time")
+        ending.duration = nil
+        precondition(target([ending], recent: [recent])?.displayPosition == 0)
+        precondition(target([ending])?.displayPosition == 70, "Do not infer the end without a duration")
+        precondition(LibraryProgress.resumePosition(queued: watched, recent: recent) == 0)
+        precondition(LibraryProgress.resumePosition(queued: first, recent: recent) == 42)
+        let legacy = LibraryProgress(queued: nil, recent: recent, analysis: nil)
+        precondition(legacy.displayPosition == 23 && legacy.duration == 100)
+        ending.duration = 100
+        let sameFile = LibraryProgress(queued: ending, recent: recent, analysis: .init(path: ending.id, duration: 200))
+        precondition(sameFile.displayPosition == 70 && sameFile.duration == 200)
+        let differentFile = LibraryProgress(
+            queued: ending, recent: recent, analysis: .init(path: other.id, duration: 200))
+        precondition(differentFile.displayPosition == 0 && differentFile.duration == 100)
         // No file-system filtering: a missing pending episode is not silently skipped.
         precondition(target([first, second])?.item.path == "/fixture/02.mkv")
         print("Season continuation: manual order, watched state, resume, legacy progress and completed seasons: OK")

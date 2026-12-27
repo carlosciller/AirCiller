@@ -36,7 +36,7 @@ actor PreparedMediaCache {
         let digest: String?
     }
 
-    fileprivate struct SourceIdentity: Codable, Equatable, Sendable {
+    struct SourceIdentity: Codable, Equatable, Sendable {
         let path: String
         let device: Int32
         let inode: UInt64
@@ -171,28 +171,34 @@ actor PreparedMediaCache {
             else {
                 throw CacheError.destinationExists
             }
-            // Subtitle extraction may already be writing into this session.
-            // Stage only the base files and never replace the whole directory.
+            // Nothing serves this private session until preparation completes. Link immutable
+            // HLS payloads once, tracking each for rollback before validation. Only publish
+            // the independent playlists (or single direct MP4) after all checks pass.
+            // Concurrent subtitle extraction owns its own files in the same directory.
             let temporary = directory.appendingPathComponent(".hls-cache-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: false)
             staging = temporary
+            var stagedNames: [String] = []
             for file in files {
                 try Task.checkCancellation()
                 let source = entry.appendingPathComponent(file.name)
-                let target = temporary.appendingPathComponent(file.name)
-                if Self.isPlaylist(file.name) {
+                let metadata = Self.isPlaylist(file.name)
+                let staged = key.directFile || metadata
+                let target = (staged ? temporary : directory).appendingPathComponent(file.name)
+                if metadata {
                     try FileManager.default.copyItem(at: source, to: target)
                 } else {
                     try FileManager.default.linkItem(at: source, to: target)
                 }
+                if staged { stagedNames.append(file.name) } else { created.append(target) }
                 guard try Self.matches(file, url: target) else { throw CacheError.invalidFile }
             }
             try Task.checkCancellation()
             guard key.isCurrent else { throw CacheError.changedSource }
-            for file in files {
+            for name in stagedNames {
                 try Task.checkCancellation()
-                let target = directory.appendingPathComponent(file.name)
-                try FileManager.default.moveItem(at: temporary.appendingPathComponent(file.name), to: target)
+                let target = directory.appendingPathComponent(name)
+                try FileManager.default.moveItem(at: temporary.appendingPathComponent(name), to: target)
                 created.append(target)
             }
             try Task.checkCancellation()
@@ -545,7 +551,10 @@ actor PreparedMediaCache {
     }
 
     private func removeEntry(_ entry: URL) throws {
-        guard entry.deletingLastPathComponent().standardizedFileURL.path == rootDirectory.path,
+        // Standardize both paths now: before a cache exists, Foundation can keep
+        // /private/var; once created, the same URL can standardize to /var.
+        try Self.requireDirectory(rootDirectory)
+        guard entry.deletingLastPathComponent().standardizedFileURL.path == rootDirectory.standardizedFileURL.path,
             Self.isEntryName(entry.lastPathComponent)
         else { throw CacheError.invalidDirectory }
         // FileManager unlinks symlinks, never follows them when removing items.

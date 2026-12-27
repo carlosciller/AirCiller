@@ -22,7 +22,8 @@ final class LocalHTTPServer: @unchecked Sendable {
     private var expectedDisconnects = 0
     private var unexpectedErrors = 0
     private var lastActivity: Date?
-    private var hasConfirmedMediaRequest = false
+    private var fileRequests = HTTPFileRequests()
+    private var hasDistinctDestination = false
     private var lastTelemetryEmission = Date.distantPast
 
     private struct TransferState {
@@ -74,6 +75,13 @@ final class LocalHTTPServer: @unchecked Sendable {
                         else {
                             gate.resume(continuation, with: .failure(ServerError.noLocalAddress))
                             return
+                        }
+                        // A local receiver can share the preview player's address. Attribute neither.
+                        // Only the isolated loopback fixtures deliberately model a remote client here.
+                        if let destination = self.telemetryClientAddress {
+                            self.hasDistinctDestination =
+                                self.allowsLoopbackAddress
+                                || !NetworkAddressIdentity.matches(address, destination)
                         }
                         gate.resume(continuation, with: .success(url))
                     case .failed(let error):
@@ -358,7 +366,7 @@ final class LocalHTTPServer: @unchecked Sendable {
             handle = try FileHandle(forReadingFrom: fileURL)
         } catch {
             logger.error(
-                "HTTP \(status, privacy: .public) no pudo abrir \(fileURL.lastPathComponent, privacy: .private): \(error.localizedDescription, privacy: .public)"
+                "HTTP \(status, privacy: .public) no pudo abrir \(fileURL.lastPathComponent, privacy: .private): \(error.localizedDescription, privacy: .private)"
             )
             deliveryFailureHandler?(error.localizedDescription)
             send(status: 500, reason: "Read Error", body: Data(), type: "text/plain", on: connection)
@@ -392,7 +400,7 @@ final class LocalHTTPServer: @unchecked Sendable {
         connection.send(
             content: header,
             contentContext: .defaultMessage,
-            isComplete: false,
+            isComplete: range.isEmpty,
             completion: .contentProcessed { [weak self, weak connection] error in
                 guard let connection else {
                     try? handle.close()
@@ -452,11 +460,12 @@ final class LocalHTTPServer: @unchecked Sendable {
 
         let nextRemaining = remaining - chunk.count
         let isFinalChunk = nextRemaining == 0
-        let shouldClose = isFinalChunk && transfers[identifier]?.keepAlive != true
+        // Finish each message even on a persistent connection. Otherwise a finalMessage
+        // response (e.g. HEAD or 404) can wait indefinitely behind this file.
         connection.send(
             content: chunk,
             contentContext: .defaultMessage,
-            isComplete: shouldClose,
+            isComplete: isFinalChunk,
             completion: .contentProcessed { [weak self, weak connection] error in
                 guard let connection else {
                     try? handle.close()
@@ -495,7 +504,7 @@ final class LocalHTTPServer: @unchecked Sendable {
             )
         } else {
             logger.error(
-                "HTTP \(status, privacy: .public) interrumpido durante el envío progresivo: \(String(describing: error), privacy: .public)"
+                "HTTP \(status, privacy: .public) interrumpido durante el envío progresivo: \(String(describing: error), privacy: .private)"
             )
         }
         activeConnections.removeValue(forKey: ObjectIdentifier(connection))
@@ -566,8 +575,10 @@ final class LocalHTTPServer: @unchecked Sendable {
     ) {
         let identifier = ObjectIdentifier(connection)
         let isTelemetryClient = shouldMeasure(connection)
-        let isFirstConfirmedRequest = !hasConfirmedMediaRequest
-        hasConfirmedMediaRequest = true
+        let isFirstConfirmedRequest = !fileRequests.hasAccess
+        fileRequests.record(
+            file: fileName, expectedBytes: expectedBytes, fromDestination: isTelemetryClient && hasDistinctDestination
+        )
         transfers[identifier] = TransferState(
             startedAt: Date(),
             expectedBytes: expectedBytes,
@@ -671,7 +682,7 @@ final class LocalHTTPServer: @unchecked Sendable {
                 activeBitsPerSecond: activeRate,
                 observedCapacityBitsPerSecond: observedCapacity,
                 lastActivity: lastActivity,
-                hasConfirmedMediaRequest: hasConfirmedMediaRequest
+                requests: fileRequests
             ))
     }
 
@@ -716,12 +727,12 @@ final class LocalHTTPServer: @unchecked Sendable {
         connection.send(
             content: response,
             contentContext: keepAlive ? .defaultMessage : .finalMessage,
-            isComplete: !keepAlive,
+            isComplete: true,
             completion: .contentProcessed { [weak self, weak connection, logger] error in
                 guard let connection else { return }
                 if let error {
                     logger.error(
-                        "HTTP \(status, privacy: .public) falló al enviar \(responseSize, privacy: .public) bytes: \(String(describing: error), privacy: .public)"
+                        "HTTP \(status, privacy: .public) falló al enviar \(responseSize, privacy: .public) bytes: \(String(describing: error), privacy: .private)"
                     )
                     connection.cancel()
                     return

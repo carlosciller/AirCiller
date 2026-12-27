@@ -216,11 +216,17 @@ struct AirPlayControllerStopSmokeTest {
         precondition(
             observations[1].position == nil && observations[1].duration == nil,
             "Missing receiver timing must not inherit the interpolated clock or seek target")
+        let pausedUpdates = updates
+        try await Task.sleep(for: .milliseconds(650))
+        precondition(updates == pausedUpdates, "A paused clock must not publish synthetic progress")
 
         controller.receiveEventTestOutput(
             Data("{\"event\":\"status\",\"position\":41.25,\"duration\":64.922,\"playing\":true}\n".utf8),
             sessionID: sessionID)
         precondition(observations.count == 3 && observations[2].position == 41.25 && observations[2].playing)
+        let resumedUpdates = updates
+        try await Task.sleep(for: .milliseconds(650))
+        precondition(updates > resumedUpdates && observations.count == 3, "Resume must restart only the UI clock")
         controller.beginSeekForEventTest(id: "first", position: 45)
         controller.beginSeekForEventTest(id: "second", position: 55)
         for json in [

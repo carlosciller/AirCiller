@@ -49,7 +49,7 @@ enum PGSSubtitleConverter {
             if codec == "dvd_subtitle" {
                 let pair = try ExternalVobSub(url: inputURL)
                 guard pair.indexURL.path == inputURL.path,
-                    pair.tracks.contains(where: { $0.streamIndex == streamIndex })
+                    pair.tracks.contains(where: { $0.id == track.id })
                 else { throw AirCillerError.unsupportedSubtitle("La pista VobSub seleccionada ya no está disponible.") }
                 bitmapCompanion = pair.bitmapURL
             } else {

@@ -46,9 +46,24 @@ struct AudioTrack: Identifiable, Hashable, Sendable {
         return tracks.filter { $0.id != id && $0.canPassThrough && LanguageNames.canonical($0.language) == code }
     }
 
+    /// This hint also feeds HLS channel signaling. A mix name such as
+    /// "Atmosphere" is not a codec, and a converted source is not Atmos.
     var isAtmos: Bool {
-        profile?.localizedCaseInsensitiveContains("Atmos") == true
-            || title?.localizedCaseInsensitiveContains("Atmos") == true
+        let type = codec.lowercased()
+        guard type == "eac3" || type == "truehd" else { return false }
+        return Self.hasAtmosLabel(profile) || Self.hasAtmosLabel(title)
+    }
+
+    private static func hasAtmosLabel(_ text: String?) -> Bool {
+        guard let text, text.localizedCaseInsensitiveContains("atmos") else { return false }
+        let words = text.lowercased().split { !$0.isLetter }
+        for index in words.indices where words[index] == "atmos" || words[index] == "dolbyatmos" {
+            let start = index > 0 && words[index - 1] == "dolby" ? index - 1 : index
+            if start > 0, ["non", "no", "not", "without", "sin", "from"].contains(words[start - 1]) { continue }
+            if index + 1 < words.count, ["off", "free", "disabled", "downmix"].contains(words[index + 1]) { continue }
+            return true
+        }
+        return false
     }
 
     var canPassThrough: Bool {
@@ -100,6 +115,15 @@ struct AudioTrack: Identifiable, Hashable, Sendable {
             .compactMap { $0 }.joined(separator: " ")
     }
 
+    /// Keep a long source title intact in the menu without hiding the useful
+    /// distinction between tracks when the inspector is narrow.
+    func inspectorDetail(outputMode: AudioOutputMode) -> String? {
+        let name = TrackNames.cleaned(language).map(LanguageNames.name(for:))
+        let layout = outputMode == .original ? (isAtmos ? "Atmos" : channelDescription) : nil
+        let detail = [name, layout].compactMap { $0 }.joined(separator: " · ")
+        return detail.isEmpty ? nil : detail
+    }
+
     var codecDisplayName: String {
         switch codec.lowercased() {
         case "eac3": return "E-AC-3"
@@ -125,6 +149,51 @@ struct AudioTrack: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Names are hints, not stream dispositions. Match whole tags so that
+/// "unforced", "non-SDH" and "no forzados" don't opt a full track in.
+struct SubtitleRoles: Equatable, Sendable {
+    private(set) var forced = false
+    private(set) var sdh = false
+
+    init(_ label: String?, forced: Bool = false, sdh: Bool = false) {
+        self.forced = forced
+        self.sdh = sdh
+        guard let label, !label.isEmpty else { return }
+        let words = label.lowercased().split { !$0.isLetter && !$0.isNumber }
+        func asserted(_ index: Int, count: Int = 1) -> Bool {
+            if index > 0, ["no", "non", "not", "without", "sin"].contains(words[index - 1]) {
+                return false
+            }
+            let after = index + count
+            guard after < words.endIndex else { return true }
+            // "SDH, no forced" still describes SDH. A trailing "SDH: no" does not.
+            if words[after] == "no" {
+                return after + 1 < words.endIndex
+                    && ["forced", "sdh", "hearing", "forzados", "forzadas"].contains(words[after + 1])
+            }
+            return !["false", "off", "disabled", "0"].contains(words[after])
+        }
+        for i in words.indices {
+            switch words[i] {
+            case "forced", "forzado", "forzados", "forzada", "forzadas":
+                if asserted(i) { self.forced = true }
+            case "sdh":
+                if asserted(i) { self.sdh = true }
+            case "hearing" where i + 1 < words.count && words[i + 1] == "impaired":
+                if asserted(i, count: 2) { self.sdh = true }
+            default:
+                break
+            }
+        }
+    }
+
+    static func sidecarLabel(_ name: String, movieStem: String?) -> String {
+        guard let movieStem, name == movieStem || name.hasPrefix(movieStem + ".") || name.hasPrefix(movieStem + " ")
+        else { return name }
+        return String(name.dropFirst(movieStem.count).drop(while: { $0 == "." || $0 == " " }))
+    }
+}
+
 struct SubtitleTrack: Identifiable, Hashable, Sendable {
     let streamIndex: Int?
     let codec: String
@@ -134,10 +203,56 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
     let isForced: Bool
     let isHearingImpaired: Bool
     let externalPath: String?
+    // Keep the selected download label separate from both the cache key
+    // and title (which can supply missing tags for local files).
+    var downloadName: String? = nil
+    var bitmapCompanionPath: String? = nil
+    var dvdStreamID: Int? = nil
+    var bitmapIndexDate: Date? = nil
+
+    // Only on Add/Play/Apply, never while rendering a track menu. The
+    // extractor still validates content; this protects an existing stream
+    // from being torn down for a missing or empty external input.
+    func externalFileIssue() -> String? {
+        guard let externalPath else { return nil }
+        func properties(_ path: String) -> URLResourceValues? {
+            let url = URL(filePath: path, directoryHint: .notDirectory).resolvingSymlinksInPath()
+            guard
+                let values = try? url.resourceValues(forKeys: [
+                    .isRegularFileKey, .isReadableKey, .fileSizeKey, .contentModificationDateKey,
+                ]), values.isRegularFile == true, values.isReadable == true
+            else { return nil }
+            return values
+        }
+
+        let source = properties(externalPath)
+        if let bitmapCompanionPath {
+            guard (source?.fileSize ?? 0) > 0, (properties(bitmapCompanionPath)?.fileSize ?? 0) > 0 else {
+                return L10n.text(
+                    "Comprueba que los archivos .idx y .sub sigan juntos o elige otra pista en Audio y subtítulos."
+                )
+            }
+            if let bitmapIndexDate, source?.contentModificationDate != bitmapIndexDate {
+                return L10n.text("El índice VobSub ha cambiado. Vuelve a añadirlo o elige otra pista.")
+            }
+            return nil
+        }
+        if (source?.fileSize ?? 0) > 0 { return nil }
+        if source?.fileSize == 0, downloadName == nil {
+            return L10n.text("El archivo de subtítulos está vacío. Elige otro archivo.")
+        }
+        return downloadName == nil
+            ? L10n.text("Comprueba el archivo de subtítulos o elige otra opción en Audio y subtítulos.")
+            : L10n.text("Vuelve a descargar los subtítulos o elige otra opción en Audio y subtítulos.")
+    }
 
     var id: String {
         if let externalPath {
-            if codec.lowercased() == "dvd_subtitle" { return "external-\(externalPath)-\(streamIndex ?? -1)" }
+            if codec.lowercased() == "dvd_subtitle" {
+                // A revised IDX can reuse the same demuxer position for a
+                // different language or DVD substream.
+                return "vobsub-\(streamIndex ?? -1)-\(dvdStreamID ?? -1)-\(language ?? "und")-\(externalPath)"
+            }
             return "external-\(externalPath)"
         }
         return "subtitle-\(streamIndex ?? -1)"
@@ -159,10 +274,31 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
         isTextBased || usesBitmapOCR
     }
 
+    var inspectorDetail: String? {
+        let name = TrackNames.cleaned(language).map(LanguageNames.name(for:))
+        // Origin and filename are in the menu. Keep the two facts that
+        // change what you read together in the narrow inspector.
+        let roles = qualifiers(includeOrigin: false)
+        let facts = [name, roles.isEmpty ? nil : roles.joined(separator: " ")].compactMap { $0 }
+        if facts.isEmpty { return externalPath == nil ? nil : L10n.text("externos") }
+        guard facts.joined(separator: " ") != originalName else { return nil }
+        return facts.joined(separator: " · ")
+    }
+
+    var selectionNotice: String? {
+        if usesBitmapOCR {
+            return L10n.text("El Mac reconocerá los subtítulos. La primera vez puede tardar.")
+        }
+        if usesAdvancedTextStyling {
+            return L10n.text("Algunos estilos ASS se simplifican al reproducir.")
+        }
+        return nil
+    }
+
     var stylingNotice: String? {
         if usesBitmapOCR {
             return L10n.text(
-                "PGS/VobSub: AirCiller extrae solo esta pista, usa Apple Vision localmente y crea WebVTT seleccionable. Conserva tiempos y posición aproximada; no quema el texto ni modifica la película."
+                "Apple Vision reconoce esta pista en el Mac. AirCiller guarda el texto en caché como WebVTT seleccionable, con los mismos tiempos y posiciones aproximadas. El vídeo no se modifica."
             )
         }
         if usesAdvancedTextStyling {
@@ -173,15 +309,12 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
         return nil
     }
 
-    var isDescribedAsForced: Bool {
-        isForced || title?.localizedCaseInsensitiveContains("forced") == true
-            || title?.localizedCaseInsensitiveContains("forzad") == true
+    fileprivate var describedRoles: SubtitleRoles {
+        SubtitleRoles(title, forced: isForced, sdh: isHearingImpaired)
     }
 
-    var isDescribedAsSDH: Bool {
-        isHearingImpaired || title?.localizedCaseInsensitiveContains("SDH") == true
-            || title?.localizedCaseInsensitiveContains("hearing impaired") == true
-    }
+    var isDescribedAsForced: Bool { describedRoles.forced }
+    var isDescribedAsSDH: Bool { describedRoles.sdh }
 
     var displayName: String {
         TrackNames.combined(original: originalName, interpreted: interpretedName)
@@ -189,8 +322,9 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
 
     var originalName: String {
         if let externalPath {
+            if let downloadName { return downloadName }
             if codec.lowercased() == "dvd_subtitle", let title = TrackNames.cleaned(title) { return title }
-            return URL(fileURLWithPath: externalPath).deletingPathExtension().lastPathComponent
+            return URL(filePath: externalPath, directoryHint: .notDirectory).deletingPathExtension().lastPathComponent
         }
         return TrackNames.original(
             language: language,
@@ -201,23 +335,83 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
 
     var interpretedName: String {
         let base = TrackNames.cleaned(language).map(LanguageNames.name(for:)) ?? L10n.text("Subtítulos")
+        return ([base] + qualifiers(includeOrigin: true)).joined(separator: " ")
+    }
+
+    private func qualifiers(includeOrigin: Bool) -> [String] {
         var qualifiers: [String] = []
-        if externalPath != nil {
+        if includeOrigin, externalPath != nil {
             qualifiers.append(L10n.text("externos"))
         }
-        if isDescribedAsForced {
+        let roles = describedRoles
+        if roles.forced {
             qualifiers.append(L10n.text("forzados"))
         }
-        if isDescribedAsSDH {
+        if roles.sdh {
             qualifiers.append("SDH")
         }
-        return ([base] + qualifiers).joined(separator: " ")
+        return qualifiers
     }
 
     var unsupportedReason: String? {
         guard !isSelectable else { return nil }
         return L10n.format(
             "Apple TV no admite esta clase de subtítulo (%@) como pista HLS nativa.", codec)
+    }
+}
+
+/// Keep source names intact for the closed menu. Add a format only to
+/// disambiguate names, and a track identifier only when that isn't enough.
+struct InspectorTrackOption: Identifiable {
+    let id: String
+    let name: String
+    let detail: String
+
+    static func audio(_ tracks: [AudioTrack]) -> [Self] {
+        options(
+            tracks.map {
+                (
+                    $0.id, $0.originalName, "\($0.displayName) · \($0.technicalDescription)", $0.codecDisplayName,
+                    $0.streamIndex
+                )
+            }, appendCodecToDuplicateDetails: false)
+    }
+
+    static func subtitles(_ tracks: [SubtitleTrack]) -> [Self] {
+        options(
+            tracks.map { track in
+                let format =
+                    switch track.codec.lowercased() {
+                    case "hdmv_pgs_subtitle": "PGS"
+                    case "dvd_subtitle": "VobSub"
+                    case "webvtt": "WebVTT"
+                    case "subrip": "SRT"
+                    default: track.codec.uppercased()
+                    }
+                return (
+                    track.id, track.originalName, track.displayName, format,
+                    track.externalPath == nil ? track.streamIndex : nil
+                )
+            }, appendCodecToDuplicateDetails: true)
+    }
+
+    private typealias Source = (id: String, name: String, display: String, format: String, index: Int?)
+
+    private static func options(_ tracks: [Source], appendCodecToDuplicateDetails: Bool) -> [Self] {
+        let names = Dictionary(grouping: tracks, by: \.name)
+        let formats = Dictionary(grouping: tracks) { "\($0.name) · \($0.format)" }
+        return tracks.enumerated().map { position, track in
+            let needsFormat = names[track.name]?.count != 1
+            let formatted = "\(track.name) · \(track.format)"
+            let name = needsFormat ? formatted : track.name
+            let detail =
+                appendCodecToDuplicateDetails && needsFormat ? "\(track.display) · \(track.format)" : track.display
+            guard needsFormat, formats[formatted]?.count != 1 else {
+                return Self(id: track.id, name: name, detail: detail)
+            }
+            let prefix = track.index.map { "#\($0)" } ?? "\(position + 1)/\(tracks.count)"
+            return Self(id: track.id, name: "\(prefix) · \(name)", detail: "\(prefix) · \(detail)")
+        }
     }
 }
 
@@ -239,11 +433,12 @@ enum SubtitleTrackPreference: String, CaseIterable, Identifiable, Sendable {
     var explanation: String {
         switch self {
         case .standard:
-            return L10n.text("Prefiere subtítulos normales y usa SDH si no hay otra pista del idioma elegido.")
+            return L10n.text("Se prefieren los subtítulos normales, después los SDH y por último los forzados.")
         case .sdh:
-            return L10n.text("Prefiere SDH y usa una pista normal si no hay SDH en el idioma elegido.")
+            return L10n.text(
+                "Se prefieren los SDH (diálogo y sonidos), después los normales y por último los forzados.")
         case .forced:
-            return L10n.text("Activa únicamente una pista forzada. Si no existe, deja los subtítulos desactivados.")
+            return L10n.text("Solo se activan subtítulos forzados. Si no los hay, se dejan desactivados.")
         }
     }
 }
@@ -276,6 +471,15 @@ enum AudioOutputMode: String, CaseIterable, Identifiable {
         }
     }
 
+    var inspectorTitle: String {
+        switch self {
+        case .original: title
+        case .compatible: L10n.text("Convertir a E-AC-3")
+        case .stereo: L10n.text("Convertir a AAC")
+        case .losslessFLAC: L10n.text("Convertir a FLAC")
+        }
+    }
+
     var explanation: String {
         switch self {
         case .losslessFLAC:
@@ -288,11 +492,11 @@ enum AudioOutputMode: String, CaseIterable, Identifiable {
             )
         case .compatible:
             return L10n.text(
-                "Convierte solo la pista elegida a E-AC-3, hasta 5.1 canales. El vídeo permanece intacto."
+                "Convierte solo el audio a E-AC-3 con pérdida (hasta 5.1)."
             )
         case .stereo:
             return L10n.text(
-                "Convierte solo la pista elegida a AAC estéreo. El vídeo permanece intacto."
+                "Convierte solo el audio a AAC estéreo con pérdida."
             )
         }
     }
@@ -403,8 +607,7 @@ struct RecentMediaItem: Codable, Identifiable, Hashable {
     var lastPosition: Double
     var duration: Double
 
-    var url: URL { URL(fileURLWithPath: path) }
-    var progress: Double { duration > 0 ? min(max(lastPosition / duration, 0), 1) : 0 }
+    var url: URL { URL(filePath: path, directoryHint: .notDirectory) }
 }
 
 struct SeasonFolder: Codable, Identifiable, Hashable, Sendable {
@@ -423,7 +626,7 @@ struct QueueMediaItem: Codable, Identifiable, Hashable, Sendable {
     var duration: Double? = nil
     var watched: Bool? = nil
     var displayTitleOverride: String? = nil
-    var url: URL { URL(fileURLWithPath: path) }
+    var url: URL { URL(filePath: path, directoryHint: .notDirectory) }
     var displayTitle: String {
         if let value = displayTitleOverride.flatMap(EpisodePresentation.validCorrection) { return value }
         guard seasonID != nil, title == url.deletingPathExtension().lastPathComponent else { return title }
@@ -439,33 +642,68 @@ struct QueueMediaItem: Codable, Identifiable, Hashable, Sendable {
 
 /// Presentation only. Never derives identity, episode order or metadata from a name.
 enum EpisodePresentation {
+    struct SessionTitle {
+        let series: String
+        let episode: String
+        let code: String
+
+        var subtitleQuery: String { "\(series) \(code)" }
+    }
+
+    private static let episodeToken = try? NSRegularExpression(
+        pattern: #"S[0-9]{2}E[0-9]{2}"#, options: [.caseInsensitive])
+    private static let sceneName = try? NSRegularExpression(
+        pattern:
+            #"^.+[. _-](S[0-9]{2}E[0-9]{2})[. _-]+(.+?)[. _-]+(?:720|1080|2160)p[. _-]+(?:BluRay|WEB-DL|WEBRip|HDTV)(?:[. _-].*)?$"#,
+        options: [.caseInsensitive])
+    private static let additionalEpisode = try? NSRegularExpression(
+        pattern: #"(?:^|[^a-z0-9])(?:s[0-9]{2}e[0-9]{2}|e[0-9]{2})(?:$|[^a-z0-9])"#, options: [.caseInsensitive])
+
     static func title(from filename: String) -> String? {
-        guard let token = try? NSRegularExpression(pattern: #"S[0-9]{2}E[0-9]{2}"#, options: [.caseInsensitive]),
-            token.numberOfMatches(in: filename, range: NSRange(filename.startIndex..., in: filename)) == 1
-        else { return nil }
+        parts(from: filename)?.episode
+    }
+
+    static func sessionTitle(for url: URL, in queue: [QueueMediaItem]) -> SessionTitle? {
+        let name = url.deletingPathExtension().lastPathComponent
+        guard let episode = sessionTitle(from: name) else { return nil }
+        let path = url.path
+        guard queue.contains(where: { $0.seasonID != nil && $0.path == path && $0.title == name }) else { return nil }
+        return episode
+    }
+
+    static func sessionTitle(from filename: String) -> SessionTitle? {
+        guard let parts = parts(from: filename) else { return nil }
+        let series = readableName(parts.prefix).trimmingCharacters(in: CharacterSet(charactersIn: "- "))
+        guard !series.isEmpty else { return nil }
+        return SessionTitle(series: series, episode: parts.episode, code: parts.code)
+    }
+
+    private static func parts(from filename: String) -> (prefix: Substring, episode: String, code: String)? {
         // Recognize only the observed scene-style single-episode convention.
         // Compound episodes, numbered movies and unknown suffixes stay unchanged.
-        let pattern =
-            #"^.+[. _-](S[0-9]{2}E[0-9]{2})[. _-]+(.+?)[. _-]+(?:720|1080|2160)p[. _-]+(?:BluRay|WEB-DL|WEBRip|HDTV)(?:[. _-].*)?$"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-            let match = regex.firstMatch(in: filename, range: NSRange(filename.startIndex..., in: filename)),
+        let range = NSRange(filename.startIndex..., in: filename)
+        guard let episodeToken, let sceneName, let additionalEpisode,
+            episodeToken.numberOfMatches(in: filename, range: range) == 1,
+            let match = sceneName.firstMatch(in: filename, range: range),
             let episodeRange = Range(match.range(at: 1), in: filename),
             let titleRange = Range(match.range(at: 2), in: filename)
         else { return nil }
-        let name = filename[titleRange].replacingOccurrences(of: ".", with: " ")
-            .replacingOccurrences(of: "_", with: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        guard !name.isEmpty,
-            name.range(
-                of: #"(?:^|[^a-z0-9])(?:s[0-9]{2}e[0-9]{2}|e[0-9]{2})(?:$|[^a-z0-9])"#,
-                options: [.regularExpression, .caseInsensitive]) == nil
+        let name = readableName(filename[titleRange])
+        guard !name.isEmpty, additionalEpisode.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) == nil
         else { return nil }
-        return "\(filename[episodeRange].uppercased()) · \(name)"
+        let code = filename[episodeRange].uppercased()
+        return (filename[..<episodeRange.lowerBound], "\(code) · \(name)", code)
+    }
+
+    private static func readableName(_ text: Substring) -> String {
+        text.replacingOccurrences(of: ".", with: " ")
+            .replacingOccurrences(of: "_", with: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     static func validCorrection(_ text: String) -> String? {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, value.count <= 160,
-            value.rangeOfCharacter(from: .controlCharacters) == nil
+            value.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil
         else { return nil }
         return value
     }
@@ -509,6 +747,18 @@ struct QueueOrdering {
 
     var canMoveUp: Bool { source > 0 }
     var canMoveDown: Bool { source + 1 < slots.count }
+
+    /// Delete follows visible siblings, not the flat playback sequence. Removing
+    /// the only episode also removes its parent from the outline.
+    var neighbourAfterRemoval: Row? {
+        guard canMoveDown || canMoveUp else {
+            guard isEpisode, let id = items[slots[source]].seasonID else { return nil }
+            return QueueOrdering(items, row: .season(id))?.neighbourAfterRemoval
+        }
+        let next = items[slots[canMoveDown ? source + 1 : source - 1]]
+        if !isEpisode, let id = next.seasonID { return .season(id) }
+        return .item(next.id)
+    }
 
     func moving(by offset: Int) -> [QueueMediaItem]? {
         let shift = min(max(offset, -source), slots.count - 1 - source)
@@ -627,14 +877,24 @@ enum LanguageNames {
         return Locale(identifier: "en_US").localizedString(forLanguageCode: base)?.capitalized ?? code.uppercased()
     }
 
-    static let subtitlePreferenceOptions: [LanguageOption] =
-        ["spa", "eng", "cat", "fra", "deu", "ita", "por", "jpn", "kor"].map {
-            LanguageOption(code: $0, name: name(for: $0))
+    // Both pickers use the same canonical codes. The subtitle service translates
+    // them at the request boundary; a saved preference is never a raw API filter.
+    static let playbackPreferenceOptions: [LanguageOption] = Set(canonicalCodes.values)
+        .map { LanguageOption(code: $0, name: name(for: $0)) }
+        .sorted {
+            $0.name.compare($1.name, options: [.caseInsensitive, .diacriticInsensitive], locale: L10n.locale)
+                == .orderedAscending
         }
 
     static func matches(preferred: String, language: String?, title: String?) -> Bool {
         guard let preferredCode = canonical(preferred) else { return false }
-        if canonical(language) == preferredCode { return true }
+        // A title can mention the dialogue or the source master in another
+        // language. Only infer language for untagged/undetermined tracks.
+        if let tag = TrackNames.cleaned(language),
+            tag.prefix(while: { $0 != "-" && $0 != "_" }).lowercased() != "und"
+        {
+            return canonical(tag) == preferredCode
+        }
         guard
             let title = TrackNames.cleaned(title)?.folding(
                 options: [.caseInsensitive, .diacriticInsensitive],
@@ -669,6 +929,48 @@ enum LanguageNames {
         "kor": ["korean", "coreano", "kor"],
     ]
 
+    // Parse only the suffix after the film name. Separate fields like
+    // "es" or "fr-CA" are stronger than prose. In "Español de España"
+    // and "en español", de and en are words, not language codes.
+    static func sidecarLanguage(from label: String) -> String? {
+        let fields = label.split { ".[]()".contains($0) }
+        let tags = Set(
+            fields.compactMap { field -> String? in
+                let parts = field.split { $0 == "-" || $0 == "_" }
+                guard parts.count == 1 || (parts.count == 2 && parts[1].count == 2) else { return nil }
+                return canonical(String(parts[0]))
+            })
+        if !tags.isEmpty { return tags.count == 1 ? tags.first : nil }
+
+        let folded = label.folding(
+            options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX")
+        ).lowercased()
+        let names = Set(folded.split { !$0.isLetter }.compactMap { writtenLanguages[String($0)] })
+        if !names.isEmpty { return names.count == 1 ? names.first : nil }
+
+        // A region in a single tag such as fr-CA is not another language.
+        let words = folded.split { !$0.isLetter && $0 != "-" && $0 != "_" }
+        let loose = Set(
+            words.compactMap { word in
+                word.split { $0 == "-" || $0 == "_" }.lazy.compactMap { canonical(String($0)) }.first
+            })
+        return loose.count == 1 ? loose.first : nil
+    }
+
+    private static let writtenLanguages: [String: String] = {
+        var names = [
+            "dutch": "nld", "neerlandes": "nld", "holandes": "nld", "nederlands": "nld",
+            "polish": "pol", "polaco": "pol", "polski": "pol",
+            "turkish": "tur", "turco": "tur", "turkce": "tur",
+            "russian": "rus", "ruso": "rus", "русский": "rus",
+            "chinese": "zho", "chino": "zho", "中文": "zho",
+        ]
+        for (code, aliases) in aliases {
+            for word in aliases where canonicalCodes[word] == nil { names[word] = code }
+        }
+        return names
+    }()
+
     static func canonical(_ code: String?) -> String? {
         guard let code = TrackNames.cleaned(code) else { return nil }
         let normalized = code.lowercased().replacingOccurrences(of: "_", with: "-")
@@ -699,36 +1001,25 @@ enum SubtitleTrackSelection {
     private static func preferredTrackForLanguage(
         in tracks: [SubtitleTrack], language: String, preference: SubtitleTrackPreference
     ) -> SubtitleTrack? {
-        let matching =
-            tracks
-            .filter {
-                $0.isSelectable
-                    && LanguageNames.matches(
-                        preferred: language,
-                        language: $0.language,
-                        title: $0.title
-                    )
+        var best: (track: SubtitleTrack, rank: Int)?
+        for track in tracks {
+            // An untagged sidecar has already been checked as a whole. Don't
+            // select an ambiguous filename for either of its two languages.
+            guard track.isSelectable, track.language != nil || track.externalPath == nil,
+                LanguageNames.matches(preferred: language, language: track.language, title: track.title)
+            else { continue }
+            let roles = track.describedRoles
+            guard preference != .forced || roles.forced else { continue }
+            let rank = preferenceRank(for: roles, preference: preference)
+            if let best, rank > best.rank || (rank == best.rank && !winsTie(track, over: best.track)) {
+                continue
             }
-        let eligible =
-            preference == .forced
-            ? matching.filter(\.isDescribedAsForced)
-            : matching
-        return
-            eligible
-            .sorted { isPreferred($0, $1, preference: preference) }
-            .first
+            best = (track, rank)
+        }
+        return best?.track
     }
 
-    private static func isPreferred(
-        _ left: SubtitleTrack,
-        _ right: SubtitleTrack,
-        preference: SubtitleTrackPreference
-    ) -> Bool {
-        let leftRank = preferenceRank(for: left, preference: preference)
-        let rightRank = preferenceRank(for: right, preference: preference)
-        if leftRank != rightRank {
-            return leftRank < rightRank
-        }
+    private static func winsTie(_ left: SubtitleTrack, over right: SubtitleTrack) -> Bool {
         if left.isTextBased != right.isTextBased {
             return left.isTextBased
         }
@@ -742,15 +1033,15 @@ enum SubtitleTrackSelection {
     }
 
     private static func preferenceRank(
-        for track: SubtitleTrack,
+        for roles: SubtitleRoles,
         preference: SubtitleTrackPreference
     ) -> Int {
-        if track.isDescribedAsForced { return preference == .forced ? 0 : 2 }
+        if roles.forced { return preference == .forced ? 0 : 2 }
         switch preference {
         case .standard, .forced:
-            return track.isDescribedAsSDH ? 1 : 0
+            return roles.sdh ? 1 : 0
         case .sdh:
-            return track.isDescribedAsSDH ? 0 : 1
+            return roles.sdh ? 0 : 1
         }
     }
 }

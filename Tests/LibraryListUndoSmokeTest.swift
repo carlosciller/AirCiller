@@ -48,8 +48,16 @@ struct LibraryListUndoSmokeTest {
         guard let clearUndo = LibraryListUndo(before: fullHistory, after: [RecentMediaItem]()) else {
             throw Failure(message: "bounded clear undo missing")
         }
+        var restoredIDs: [String] = []
         let boundedRestore = clearUndo.applying(
-            to: [extra, latestActive], maximumCount: HistoryStore.maximumRecentItems)
+            to: [extra, latestActive], maximumCount: HistoryStore.maximumRecentItems
+        ) { item in
+            restoredIDs.append(item.id)
+            return item
+        }
+        try require(
+            restoredIDs == fullHistory.dropLast(2).map(\.id),
+            "a deleted opening cannot write through to a newer opening or an entry outside the limit")
         try require(boundedRestore.count == HistoryStore.maximumRecentItems, "recent limit after clear undo")
         try require(boundedRestore.first == extra, "new opening retained at recent limit")
         try require(boundedRestore.last == latestActive, "latest active progress retained even at old tail")
@@ -99,12 +107,36 @@ struct LibraryListUndoSmokeTest {
         }
         try require(offlineUndo.applying(to: []) == [missing], "unavailable paths restore without file access")
         // Corrupt duplicate identity input must remain safe to process.
-        if let duplicateUndo = LibraryListUndo(before: [a, a, b], after: [b]) {
-            _ = duplicateUndo.applying(to: [b])
-        }
+        let duplicateUndo = LibraryListUndo(before: [a, a, b], after: [b])
+        try require(duplicateUndo?.applying(to: [b]) == [b, a], "ambiguous order restores membership only")
+        let ambiguous = [a, b, b]
+        try require(
+            duplicateUndo?.applying(to: ambiguous) == ambiguous,
+            "matching duplicate counts must not replace a different entry")
+        try checkLookupCost()
         print(
             "Library Undo/Redo: membership, order, selection, active progress, new entries and target-only invalidation OK"
         )
+    }
+
+    private static func checkLookupCost() throws {
+        // Count ID lookups, not wall time: a scan per restored slot would be quadratic.
+        final class Entry: Identifiable {
+            let key: Int
+            var reads = 0
+            init(_ key: Int) { self.key = key }
+            var id: Int {
+                reads += 1
+                return key
+            }
+        }
+        let original = (0..<256).map(Entry.init)
+        let moved = Array(original.reversed())
+        let edit = LibraryListUndo(before: original, after: moved)
+        for item in original { item.reads = 0 }
+        let restored = edit?.applying(to: moved)
+        try require(restored?.map(\.key) == original.map(\.key), "long playlist restores exact order")
+        try require(original.allSatisfy { $0.reads <= 8 }, "Undo looks each identity up a bounded number of times")
     }
 
     private static func recent(_ name: String, position: Double) -> RecentMediaItem {

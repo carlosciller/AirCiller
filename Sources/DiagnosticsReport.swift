@@ -1,5 +1,45 @@
 import Foundation
 
+/// Discovery fields are supplied by the receiver and can contain arbitrary
+/// text. Only keep known hardware IDs, numeric versions and protocol labels.
+struct DiagnosticReceiver: Equatable, Sendable {
+    let model: String
+    let system: String
+    let protocolVersion: String
+
+    init(model: String, osVersion: String, protocolVersion: String) {
+        let family: String?
+        if model.wholeMatch(of: /AppleTV[0-9]{1,3},[0-9]{1,3}/) != nil {
+            family = "tvOS"
+        } else if model.wholeMatch(of: /(?:Mac|Macmini|MacPro|MacBook(?:Pro|Air)?|iMac(?:Pro)?)[0-9]{1,3},[0-9]{1,3}/)
+            != nil
+        {
+            family = "macOS"
+        } else {
+            family = nil
+        }
+        self.model = family == nil ? "unknown" : model
+        if let family, osVersion.wholeMatch(of: /[0-9]{1,3}(?:\.[0-9]{1,3}){0,2}/) != nil {
+            system = "\(family) \(osVersion)"
+        } else {
+            system = "unknown"
+        }
+        self.protocolVersion =
+            ["AirPlay", "AirPlay 1", "AirPlay 2"].contains(protocolVersion) ? protocolVersion : "unknown"
+    }
+}
+
+struct DiagnosticComponent: Equatable, Sendable {
+    let version: String?
+    let source: String?
+    let isReady: Bool
+
+    var details: String {
+        [version, source, isReady ? "ready" : "unavailable"].compactMap { $0 }
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
 struct DiagnosticsReportSnapshot: Equatable, Sendable {
     let appVersion: String
     let appBuild: String
@@ -20,14 +60,10 @@ struct DiagnosticsReportSnapshot: Equatable, Sendable {
     let audioMode: String?
     let subtitleCodec: String?
     let subtitleKind: String?
-    let receiverModel: String?
-    let receiverSystem: String?
-    let receiverProtocol: String?
+    let receiver: DiagnosticReceiver?
     let authorizationState: String
-    let ffmpegVersion: String?
-    let ffmpegSource: String?
-    let airPlayVersion: String?
-    let airPlaySource: String?
+    let ffmpeg: DiagnosticComponent
+    let airPlay: DiagnosticComponent
 }
 
 enum DiagnosticsReport {
@@ -57,12 +93,12 @@ enum DiagnosticsReport {
             ("Audio mode", snapshot.audioMode ?? "none selected"),
             ("Subtitle codec", snapshot.subtitleCodec ?? "none selected"),
             ("Subtitle kind", snapshot.subtitleKind ?? "none selected"),
-            ("Receiver model", snapshot.receiverModel ?? "not selected"),
-            ("Receiver system", snapshot.receiverSystem ?? "unknown"),
-            ("Receiver protocol", snapshot.receiverProtocol ?? "unknown"),
+            ("Receiver model", snapshot.receiver?.model ?? "not selected"),
+            ("Receiver system", snapshot.receiver?.system ?? "unknown"),
+            ("Receiver protocol", snapshot.receiver?.protocolVersion ?? "unknown"),
             ("Authorization", snapshot.authorizationState),
-            ("FFmpeg", component(version: snapshot.ffmpegVersion, source: snapshot.ffmpegSource)),
-            ("AirPlay engine", component(version: snapshot.airPlayVersion, source: snapshot.airPlaySource)),
+            ("FFmpeg", snapshot.ffmpeg.details),
+            ("AirPlay engine", snapshot.airPlay.details),
         ]
 
         let lines = fields.map { "\($0.0): \(sanitize($0.1))" }
@@ -99,14 +135,4 @@ enum DiagnosticsReport {
         return String(format: "%.3f / %.3f seconds", safePosition, safeDuration)
     }
 
-    private static func component(version: String?, source: String?) -> String {
-        [version, source].compactMap { value in
-            guard let value, !value.isEmpty else { return nil }
-            return value
-        }.joined(separator: " · ").nilIfEmpty ?? "not available"
-    }
-}
-
-extension String {
-    fileprivate var nilIfEmpty: String? { isEmpty ? nil : self }
 }

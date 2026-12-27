@@ -11,7 +11,7 @@ final class NetworkMonitor {
 
     private let monitor = NWPathMonitor()
     #if AIRCILLER_UI_CHECKS
-        func simulateReadyForChecks() { isReady = true }
+        func simulateReadyForChecks(_ ready: Bool = true) { isReady = ready }
     #endif
     private let queue = DispatchQueue(label: "local.airciller.network-monitor", qos: .utility)
 

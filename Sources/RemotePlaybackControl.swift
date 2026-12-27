@@ -95,6 +95,10 @@ final class RemotePlaybackControl {
             }
     }
 
+    // Local to the owning operation; never part of a relay payload.
+    var playbackRequest: StreamCoordinator.PlaybackRequest? { coordinator.playbackRequest }
+    var isStreaming: Bool { coordinator.isStreaming }
+
     func snapshot() -> Snapshot {
         let phase: String
         if coordinator.hasError {
@@ -131,7 +135,7 @@ final class RemotePlaybackControl {
 
     /// Returns dispatch acceptance, never audiovisual confirmation. Relative
     /// commands require the transport's ledger admission before this call.
-    /// False means the validated track/settings request was already satisfied.
+    /// False means the validated request needed no new work.
     @discardableResult
     func dispatch(_ command: RemoteCommand, sessionID: UUID) throws -> Bool {
         _ = try command.validatedEncoding()
@@ -170,26 +174,38 @@ final class RemotePlaybackControl {
             }
             settings.subtitleID = subtitle?.id
             guard settings != coordinator.trackSettings else { return false }
-            coordinator.trackSettings = settings
-            coordinator.applyTrackSettings()
+            try applyTrackEdit(settings)
         case .synchronize(let audio, let subtitles):
             guard coordinator.commandAvailability.canEditTracks else { throw Failure.unavailable }
             guard audio != coordinator.audioDelay || subtitles != coordinator.subtitleDelay else { return false }
-            coordinator.audioDelay = audio
-            coordinator.subtitleDelay = subtitles
-            coordinator.applyTrackSettings()
+            var settings = coordinator.trackSettings
+            settings.audioDelay = audio
+            settings.subtitleDelay = subtitles
+            try applyTrackEdit(settings)
         case .play(let itemID, let fromBeginning):
-            guard let item = library.resolve(itemID, queue: coordinator.queueItems),
-                FileManager.default.fileExists(atPath: item.path)
-            else { throw Failure.missingItem }
-            if fromBeginning { coordinator.playQueueItemFromBeginning(item) } else { coordinator.playQueueItem(item) }
+            guard !coordinator.libraryNeedsRecovery else { throw Failure.unavailable }
+            guard let item = library.resolve(itemID, queue: coordinator.queueItems) else { throw Failure.missingItem }
+            if !fromBeginning, item.url == coordinator.selectedURL {
+                if coordinator.playbackStartPending || (coordinator.isStreaming && coordinator.isPlaying) {
+                    return false
+                }
+                if coordinator.isStreaming {
+                    guard coordinator.commandAvailability.canTogglePlayback, coordinator.airPlay.resume()
+                    else { throw Failure.unavailable }
+                    return true
+                }
+            }
+            guard coordinator.requestRemotePlayback(item, fromBeginning: fromBeginning) else {
+                throw Failure.missingItem
+            }
         case .next:
             guard let selected = coordinator.selectedURL,
                 let current = coordinator.queueItems.firstIndex(where: { $0.url == selected }),
                 coordinator.queueItems.indices.contains(current + 1)
             else { throw Failure.noNextItem }
             let next = coordinator.queueItems[current + 1]
-            guard FileManager.default.fileExists(atPath: next.path) else { throw Failure.missingItem }
+            guard !coordinator.libraryNeedsRecovery else { throw Failure.unavailable }
+            guard HistoryStore.isAvailable(next.url) else { throw Failure.missingItem }
             coordinator.loadVideo(next.url, autoStart: true, continuingPlaylist: true)
         case .pause:
             guard coordinator.isStreaming, coordinator.commandAvailability.canTogglePlayback else {
@@ -215,5 +231,13 @@ final class RemotePlaybackControl {
             throw Failure.unsupportedCommand
         }
         return true
+    }
+
+    private func applyTrackEdit(_ settings: TrackSettings) throws {
+        var failure = Failure.unavailable
+        let accepted = coordinator.applyTrackSettings(settings) { issue in
+            if case .missingTrack = issue { failure = .missingTrack }
+        }
+        guard accepted else { throw failure }
     }
 }

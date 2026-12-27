@@ -9,7 +9,7 @@ enum AirCillerError: LocalizedError {
     case unsupportedSubtitle(String)
     case subtitlePreparationFailed(String)
     case invalidVODPackage(String)
-    case receiverDidNotRequestMedia
+    case noMediaRequest
 
     var errorDescription: String? {
         switch self {
@@ -38,9 +38,9 @@ enum AirCillerError: LocalizedError {
                 "La película preparada no superó la comprobación: %@",
                 L10n.text(message)
             )
-        case .receiverDidNotRequestMedia:
+        case .noMediaRequest:
             return L10n.text(
-                "El Apple TV aceptó la orden, pero no solicitó ningún dato de la película. AirCiller ha cerrado la sesión fantasma."
+                "AirCiller no recibió ninguna solicitud de vídeo. Comprueba que el destino sigue conectado y pulsa Reproducir para reintentarlo."
             )
         }
     }

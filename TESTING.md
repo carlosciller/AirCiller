@@ -73,6 +73,15 @@ not overwrite the original report or be described as a new capture. Repair
 verification defects with a regression, not by weakening a criterion to make
 the candidate pass.
 
+## Track menu interaction
+
+For changes to the inspector's audio and subtitle menus, build the isolated
+fixture with `./Scripts/build_native_ui_check.sh track-menu`. Run
+`Contents/MacOS/TrackMenuCheck --skip-device-scan` inside the resulting app
+bundle on macOS 14.4 or newer. It checks native item labels, checkmarks,
+alternate tracks, Off and restoration without bringing up a window. Verify
+the edited layout separately. This fixture does not test receiver output.
+
 ## Deterministic checks
 
 Run `./Scripts/check.sh` from the repository root. It validates formatting,
@@ -144,7 +153,10 @@ that source cannot be guaranteed.
 
 Select applicable cases from this catalogue according to the changed boundary.
 Use separate evidence for the two media paths and distinguish command
-acknowledgements from receiver-confirmed behavior.
+acknowledgements from receiver-confirmed behavior. The legacy startup trace
+can include the Mac's own GET. Compare [destination requests](ARCHITECTURE.md#what-a-request-means)
+separately if timing HTTP access. A playlist, an MP4 range or even a video
+segment request cannot confirm picture or sound.
 
 | Path | Case | Expected result |
 | --- | --- | --- |
@@ -214,6 +226,7 @@ the initial wrapper failure and why no production optimization was adopted.
 Read the record relevant to the change, not every previous run. Each records its
 own candidate, failures, observations and remaining limits.
 
+- [Library and playback review, December 2026](Docs/LIBRARY_REVIEW_2026_12.md)
 - [0.20.0 interface and library review](Docs/INTERFACE_0.20.0.md)
 - [Interrupted seek and library downgrade checks](Docs/INTERRUPTED_SEEK_AND_LIBRARY_ROLLBACK.md)
 - [October reliability, security and interaction review](Docs/REVIEW_2026_10.md)

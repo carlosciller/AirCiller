@@ -183,26 +183,37 @@ enum MediaProbeService {
         return try JSONDecoder().decode(ProbeResponse.self, from: outputBuffer.snapshot)
     }
 
-    static func externalTrack(url: URL) -> SubtitleTrack {
-        let extensionName = url.pathExtension.lowercased()
-        let language = inferredLanguage(from: url.deletingPathExtension().lastPathComponent)
+    static func externalCodec(for url: URL) -> String {
+        switch url.pathExtension.lowercased() {
+        case "sup": "hdmv_pgs_subtitle"
+        case "srt": "subrip"
+        case "vtt": "webvtt"
+        case let format: format
+        }
+    }
+
+    static func externalTrack(url: URL, movieStem: String? = nil) -> SubtitleTrack {
+        let codec = externalCodec(for: url)
+        let name = url.deletingPathExtension().lastPathComponent
+        let label = SubtitleRoles.sidecarLabel(name, movieStem: movieStem)
+        let roles = SubtitleRoles(label)
         return SubtitleTrack(
-            streamIndex: extensionName == "sup" ? 0 : nil,
-            codec: extensionName == "sup" ? "hdmv_pgs_subtitle" : (extensionName == "srt" ? "subrip" : extensionName),
-            language: language,
-            title: url.deletingPathExtension().lastPathComponent,
+            streamIndex: codec == "hdmv_pgs_subtitle" ? 0 : nil,
+            codec: codec,
+            language: LanguageNames.sidecarLanguage(from: label),
+            title: label,
             isDefault: false,
-            isForced: url.lastPathComponent.localizedCaseInsensitiveContains("forced"),
-            isHearingImpaired: url.lastPathComponent.localizedCaseInsensitiveContains("sdh"),
+            isForced: roles.forced,
+            isHearingImpaired: roles.sdh,
             externalPath: url.path
         )
     }
 
-    static func externalTracks(url: URL) throws -> [SubtitleTrack] {
+    static func externalTracks(url: URL, movieStem: String? = nil) throws -> [SubtitleTrack] {
         if ["idx", "sub"].contains(url.pathExtension.lowercased()) {
-            return try ExternalVobSub(url: url).tracks
+            return try ExternalVobSub(url: url, movieStem: movieStem).tracks
         }
-        return [externalTrack(url: url)]
+        return [externalTrack(url: url, movieStem: movieStem)]
     }
 
     static func discoverExternalSubtitles(for videoURL: URL) -> [SubtitleTrack] {
@@ -218,24 +229,36 @@ enum MediaProbeService {
 
         // Only discover the index; choosing either half manually resolves the pair.
         let allowed = Set(["srt", "ass", "ssa", "vtt", "sup", "idx"])
-        return
-            files
-            .filter { candidate in
-                allowed.contains(candidate.pathExtension.lowercased())
-                    && (candidate.deletingPathExtension().lastPathComponent == base
-                        || candidate.deletingPathExtension().lastPathComponent.hasPrefix(base + ".")
-                        || candidate.deletingPathExtension().lastPathComponent.hasPrefix(base + " "))
+        let dotted = base + "."
+        let spaced = base + " "
+        var candidates: [URL] = []
+        var longerTitles = Set<String>()
+        for file in files {
+            let name = file.lastPathComponent
+            guard name.hasPrefix(dotted) || name.hasPrefix(spaced), !file.hasDirectoryPath else { continue }
+            if allowed.contains(file.pathExtension.lowercased()) {
+                candidates.append(file)
+            } else if MediaFileTypes.accepts(file) {
+                let title = file.deletingPathExtension().lastPathComponent
+                if title != base { longerTitles.insert(title) }
             }
+        }
+        if !longerTitles.isEmpty {
+            candidates.removeAll { file in
+                let stem = file.deletingPathExtension().lastPathComponent
+                // "Film 2.es" belongs to "Film 2" if both films are present.
+                // Check whole title boundaries, never partial matches like 2 and 20.
+                if longerTitles.contains(stem) { return true }
+                for cut in stem.indices where stem[cut] == " " || stem[cut] == "." {
+                    if longerTitles.contains(String(stem[..<cut])) { return true }
+                }
+                return false
+            }
+        }
+        return
+            candidates
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-            .flatMap { (try? externalTracks(url: $0)) ?? [] }
-    }
-
-    private static func inferredLanguage(from name: String) -> String? {
-        let tokens = name.lowercased().split(whereSeparator: { $0 == "." || $0 == "_" || $0 == "-" })
-        let known = Set([
-            "es", "spa", "en", "eng", "fr", "fre", "fra", "de", "ger", "deu", "it", "ita", "pt", "por", "ca", "cat",
-        ])
-        return tokens.reversed().map(String.init).first(where: { known.contains($0) })
+            .flatMap { (try? externalTracks(url: $0, movieStem: base)) ?? [] }
     }
 
     private static func hevcCodecIdentifier(from stream: ProbeStream) -> String? {

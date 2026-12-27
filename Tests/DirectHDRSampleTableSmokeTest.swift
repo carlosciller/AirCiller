@@ -53,6 +53,7 @@ enum DirectHDRSampleTableSmokeTest {
             throw Failure(message: "Audio's SEI-shaped bytes were accepted as video metadata")
         } catch HDRConfigurationInjector.InjectionError.missingStaticMetadata {}
         try require(try Data(contentsOf: noMetadata) == noMetadataBytes, "Failure changed original bytes")
+        try checkHDR10Boxes(in: directory)
 
         for corruption in ["offset", "count", "size", "run", "description", "nal"] {
             let file = directory.appendingPathComponent("invalid-\(corruption).mp4")
@@ -90,6 +91,72 @@ enum DirectHDRSampleTableSmokeTest {
         )
     }
 
+    private static func checkHDR10Boxes(in directory: URL) throws {
+        let color = atom("colr", Data("nclx".utf8) + Data([0, 9, 0, 16, 0, 9, 0]))
+        let xy = Data([51, 194, 134, 196, 29, 76, 11, 184, 132, 208, 62, 128, 61, 19, 64, 66])
+        let display = atom("mdcv", xy + be32(10_000_000) + be32(50))
+        let light = atom("clli", Data([3, 232, 1, 144]))
+        let pair = display + light
+        let complete = color + pair
+        let file = directory.appendingPathComponent("boxed-hdr10.mp4")
+        for use64 in [false, true] {
+            let bytes = fixture(
+                use64: use64, constantSizes: use64, includeMetadata: false, hdrBoxes: complete)
+            try bytes.write(to: file)
+            let changed = try HDRConfigurationInjector.injectStaticMetadataIntoDirectFile(
+                file, allowHDR10Boxes: true)
+            let after = try Data(contentsOf: file)
+            try require(!changed && after == bytes, "Boxed HDR10 must not be rewritten")
+        }
+        let both = fixture(use64: false, constantSizes: false, hdrBoxes: complete)
+        try both.write(to: file)
+        try require(
+            try HDRConfigurationInjector.injectStaticMetadataIntoDirectFile(file, allowHDR10Boxes: true),
+            "Keep the existing SEI path when both representations exist")
+        for invalid in ["main", "depth", "unused"] {
+            var bytes = fixture(use64: false, constantSizes: false, includeMetadata: false, hdrBoxes: complete)
+            let boxes = descendants(bytes)
+            let config = boxes.first { $0.type == "hvcC" }!.content
+            switch invalid {
+            case "main": bytes[config + 1] = 1
+            case "depth": bytes[config + 17] = 0xF8
+            default:
+                // Both chunks now reference the other sample description.
+                let runs = boxes.first { $0.type == "stsc" }!.content
+                bytes[runs + 19] = 1
+                bytes[runs + 31] = 1
+            }
+            try bytes.write(to: file)
+            do {
+                _ = try HDRConfigurationInjector.injectStaticMetadataIntoDirectFile(file, allowHDR10Boxes: true)
+                throw Failure(message: "Accepted \(invalid) sample description")
+            } catch HDRConfigurationInjector.InjectionError.missingStaticMetadata {}
+            try require(try Data(contentsOf: file) == bytes, "Modified \(invalid) sample description")
+        }
+        let cases: [(String, Data)] = [
+            ("missing", Data()), ("wrong entry", color), ("display only", color + display),
+            ("light only", color + light), ("duplicate", complete + light),
+            ("short", color + display + atom("clli", Data([1]))),
+            ("no color", pair), ("non-PQ", atom("colr", Data("nclx".utf8) + Data([0, 9, 0, 1, 0, 9, 0])) + pair),
+            ("zero display", color + atom("mdcv", Data(repeating: 0, count: 24)) + light),
+            ("invalid light", color + display + atom("clli", Data([0, 2, 0, 4]))),
+            ("Dolby Vision", complete + atom("dvvC", Data([1, 0]))),
+            ("disabled", complete),
+        ]
+        for (name, boxes) in cases {
+            let bytes = fixture(
+                use64: false, constantSizes: false, includeMetadata: false, hdrBoxes: boxes,
+                otherBoxes: name == "wrong entry" ? pair : Data())
+            try bytes.write(to: file)
+            do {
+                _ = try HDRConfigurationInjector.injectStaticMetadataIntoDirectFile(
+                    file, allowHDR10Boxes: name != "disabled")
+                throw Failure(message: "Invalid HDR10 case accepted: \(name)")
+            } catch HDRConfigurationInjector.InjectionError.missingStaticMetadata {}
+            try require(try Data(contentsOf: file) == bytes, "Changed rejected HDR10 case: \(name)")
+        }
+    }
+
     private static let staticNAL = Data(
         [0x4E, 1, 137, 24] + Array(repeating: UInt8(1), count: 24)
             + [144, 4, 1, 2, 3, 4, 0x80])
@@ -97,7 +164,8 @@ enum DirectHDRSampleTableSmokeTest {
     private static let lightNAL = Data([0x4E, 1, 144, 4, 1, 2, 3, 4, 0x80])
 
     private static func fixture(
-        use64: Bool, constantSizes: Bool, includeMetadata: Bool = true, splitMetadata: Bool = false
+        use64: Bool, constantSizes: Bool, includeMetadata: Bool = true, splitMetadata: Bool = false,
+        hdrBoxes: Data = Data(), otherBoxes: Data = Data()
     ) -> Data {
         // Opaque audio begins with a sync word and contains a deliberately
         // oversized SEI-shaped sequence. It is never a sample of the HEVC track.
@@ -114,11 +182,18 @@ enum DirectHDRSampleTableSmokeTest {
         var config = Data(repeating: 0, count: 23)
         config[0] = 1
         config[21] = 3
+        if !hdrBoxes.isEmpty {
+            config[1] = 2
+            config[17] = 0xFA
+            config[18] = 0xFA
+            config[22] = 1
+            config.append(contentsOf: [0xA0, 0, 1, 0, 2, 0x40, 1])
+        }
         let descriptions = atom(
             "stsd",
             be32(0) + be32(2)
-                + atom("avc1", Data(repeating: 0, count: 78))
-                + atom("hvc1", Data(repeating: 0, count: 78) + atom("hvcC", config)))
+                + atom("avc1", Data(repeating: 0, count: 78) + otherBoxes)
+                + atom("hvc1", Data(repeating: 0, count: 78) + atom("hvcC", config) + hdrBoxes))
         let sizes = atom(
             "stsz",
             be32(0) + be32(constantSizes ? UInt32(plain.count) : 0) + be32(3)

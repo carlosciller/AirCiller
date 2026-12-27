@@ -53,11 +53,49 @@ Receiver selection is limited to configured devices and does not pair a new one.
 Synchronization uses the same bounds as the app: audio ±5 seconds, subtitles
 ±10 seconds. Language preferences explicitly state session or persistent scope.
 
+The relay accepts at most 65,536 bytes per HTTP request. The Mac measures the
+encoded reply including both identifiers, the session snapshot and JSON
+escaping. A complete result at the limit is valid. For a larger search it
+returns `search_too_broad` with no candidates. Ask for a more specific title
+or episode number and use a new search ID. This is different from finding
+nothing. Never play the first item from a truncated list. Oversized track or
+receiver lists return `result_too_large`.
+
+In a local check, 13 of 24 synthetic replies exceeded the HTTP limit. The
+agent handler rejected those requests and the MCP calls timed out. With the
+client change, 11 complete lists and 13 explicit refusals reached the same
+in-memory relay. All 24 narrower searches identified just one episode. The
+test used the production Swift encoder and Node handlers with synthetic IDs;
+it did not contact the home server or change the deployed plugin.
+
 Conversion approval belongs to a specific pending decision and selected track.
 The caller can approve one item or equivalent later playlist episodes. Compatible
 original audio stays preferred. Stop, including a receiver-reported Stop, ends
 playlist conversion consent. A later prompt after Stop is not permission to
 silently approve a new decision.
+
+During playback a track edit that needs conversion stays pending. `tracks`
+still reports the playing selection. Declining on the Mac or through the
+dispatcher keeps that selection, including subtitle and timing settings.
+Approving an edit uses the movie clock at approval. Stop or the end of the
+movie dismisses the pending choice.
+
+Cancelling the pending *operation* dismisses only its prompt. Use Stop to
+stop the movie. A later edit to the same movie replaces the earlier operation:
+its control ID cannot cancel the new edit. The app associates this identity
+locally; it does not change the command format or the deployed relay.
+
+An explicit Play has one local identity through analysis, discovery and
+preparation. Repeating Play for the same item does not take cancellation
+away from the original request. A new attempt after a failure has a new
+identity even when the file and control session are unchanged. Once the
+preparation ends, cancellation cannot stop the movie, including when paused
+or awaiting a fresh receiver report. Use **Stop** for that. A new Play on
+a paused movie asks to resume; it does not inherit a past conversion decision.
+
+Remote Play and Next reject unavailable files and paths that are now
+directories. There is no modal Locate File prompt for a remote request.
+Reconnect the drive, or use Locate File on the Mac to repair the entry.
 
 Acceptance is not receiver confirmation. Status distinguishes preparation,
 conversion decisions, fresh receiver state and errors. Receiver confirmation

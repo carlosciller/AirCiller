@@ -1,7 +1,8 @@
 import Foundation
 
-/// A local, per-attempt measurement. Its endpoint is a receiver HTTP request,
-/// not proof that the television displayed a frame or produced sound.
+/// The legacy receiverRequest stage waits for a successful GET from any client
+/// after the AirPlay start handshake. The local player may already have opened
+/// a file. Neither this stage nor an attributed request proves playback output.
 struct PlaybackStartupTrace: Sendable {
     enum Stage: String, Codable, CaseIterable, Sendable {
         case analysis, authorization, cacheLookup, cacheStore, packaging, subtitles, validation

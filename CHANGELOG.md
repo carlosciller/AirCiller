@@ -2,6 +2,23 @@
 
 Changes you can see or use. The [testing record](TESTING.md) keeps engineering and hardware-validation details.
 
+## 0.20.2 (27 December 2026)
+
+- **Play from Beginning** in Playlist and Recents keeps the soundtrack,
+  subtitles and timing you applied to the open file. Cancel a proposed
+  conversion during playback and the current tracks keep playing.
+- Press **Play** once while opening a file. Another press won’t restart
+  preparation. If you stop during a seek, AirCiller saves the last
+  confirmed position. Playlist, Recents and **Continue Season** agree
+  on where to resume.
+- An episode dropped alongside its season folder appears only once,
+  inside the season. An approved audio conversion can carry over to
+  equivalent episodes. **Stop** ends the approval.
+- External WebVTT files are selectable again. The direct MP4 stream
+  carries the language in names such as `Movie.es.vtt`.
+
+[Playback checks and limits](Docs/RELEASE_0.20.2.md)
+
 ## 0.20.1 (25 December 2026)
 
 - Collapse a season and you can still see which episode is playing or paused.

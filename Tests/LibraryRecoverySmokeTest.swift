@@ -50,14 +50,14 @@ struct LibraryRecoverySmokeTest {
             try recovery.archive.read(.queue, slot: .incident)?.resolvedAt == nil,
             "Interrupted restore reopens the incident")
         try require(defaults.data(forKey: HistoryStore.queueKey) == damaged, "Interrupted restore preserves original")
-        try recovery.restore(issues[0], useCheckpoint: true)
+        try recovery.restore(issues[0], resolution: .checkpoint)
         try require(HistoryStore.loadQueue(defaults: defaults) == [item], "Explicit restore keeps order and progress")
         try require(
             try recovery.archive.read(.queue, slot: .incident)?.payload == damaged,
             "Restore retains the failed bytes")
         // Restoring the same prompt again must not overwrite a now-valid list.
         do {
-            try recovery.restore(issues[0], useCheckpoint: true)
+            try recovery.restore(issues[0], resolution: .checkpoint)
             throw Failure(message: "Stale recovery accepted")
         } catch LibraryRecovery.Failure.changedSinceInspection {}
 
@@ -72,7 +72,7 @@ struct LibraryRecoverySmokeTest {
         try require(
             unresolved.first?.problem == .archive(.occupiedIncident), "Unresolved incident cannot be overwritten")
         do {
-            try recovery.restore(unresolved[0], useCheckpoint: false)
+            try recovery.restore(unresolved[0], resolution: .reset)
             throw Failure(message: "Unpreserved second failure replaced")
         } catch LibraryRecoveryArchive.Failure.occupiedIncident {}
         try require(
@@ -88,10 +88,10 @@ struct LibraryRecoverySmokeTest {
         let seasonsIssue = total.first { $0.collection == .seasons }!
         try require(
             seasonsIssue.problem == .unrecognizedFormat, "Newer or unknown format is not labeled malformed JSON")
-        try recovery.restore(seasonsIssue, useCheckpoint: true)
+        try recovery.restore(seasonsIssue, resolution: .checkpoint)
         try require(defaults.data(forKey: HistoryStore.seasonsKey) == validSeasons, "Season expansion restored")
         let recentIssue = total.first { $0.collection == .recent }!
-        try recovery.restore(recentIssue, useCheckpoint: false)
+        try recovery.restore(recentIssue, resolution: .reset)
         try require(
             defaults.data(forKey: HistoryStore.recentKey) == Data("[]".utf8),
             "Explicit empty recovery only affects selected collection")
@@ -103,7 +103,113 @@ struct LibraryRecoverySmokeTest {
         try require(bounded.inspect().contains { $0.problem == .archive(.tooLarge) }, "Archive limit is visible")
         try require(
             defaults.data(forKey: HistoryStore.queueKey) == validQueue, "Archive failure leaves valid data intact")
+        try checkDuplicateFiles(defaults: defaults, directory: root.appendingPathComponent("duplicates"), item: item)
         print(
             "Library recovery: startup, corruption, repeated failures, explicit restore, stale prompts and bounds: OK")
+    }
+
+    @MainActor
+    private static func checkDuplicateFiles(defaults: UserDefaults, directory: URL, item: QueueMediaItem) throws {
+        let recovery = LibraryRecovery(defaults: defaults, archive: .init(directory: directory))
+        let recent = RecentMediaItem(
+            path: item.path, title: item.title, lastOpened: Date(), lastPosition: 90, duration: 900)
+        HistoryStore.saveQueue([item], defaults: defaults)
+        HistoryStore.saveRecent([recent], defaults: defaults)
+        let savedQueue = defaults.data(forKey: HistoryStore.queueKey)
+        let savedRecent = defaults.data(forKey: HistoryStore.recentKey)
+        try require(recovery.inspect().isEmpty, "a file can appear in both playlists and recents")
+
+        var other = item
+        other.lastPosition = 732
+        other.seasonID = nil
+        var newer = recent
+        newer.lastPosition = 233
+        HistoryStore.saveQueue([item, other], defaults: defaults)
+        HistoryStore.saveRecent([newer, recent], defaults: defaults)
+        try require(
+            defaults.data(forKey: HistoryStore.queueKey) == savedQueue
+                && defaults.data(forKey: HistoryStore.recentKey) == savedRecent,
+            "an ambiguous write cannot replace a valid list")
+
+        let queueConflict = try JSONEncoder().encode([item, other])
+        let recentConflict = try JSONEncoder().encode([newer, recent])
+        defaults.set(queueConflict, forKey: HistoryStore.queueKey)
+        defaults.set(recentConflict, forKey: HistoryStore.recentKey)
+        let issues = recovery.inspect()
+        try require(
+            issues.count == 2 && issues.allSatisfy { $0.problem == .duplicateFiles && $0.checkpoint != nil }
+                && HistoryStore.loadQueue(defaults: defaults).isEmpty
+                && HistoryStore.loadRecent(defaults: defaults).isEmpty,
+            "conflicting identities do not reach the native lists")
+        HistoryStore.saveQueue([], defaults: defaults)
+        HistoryStore.saveRecent([], defaults: defaults)
+        try require(
+            defaults.data(forKey: HistoryStore.queueKey) == queueConflict
+                && defaults.data(forKey: HistoryStore.recentKey) == recentConflict,
+            "an empty fallback cannot overwrite either conflict")
+        for issue in issues { try recovery.restore(issue, resolution: .checkpoint) }
+        try require(
+            defaults.data(forKey: HistoryStore.queueKey) == savedQueue
+                && defaults.data(forKey: HistoryStore.recentKey) == savedRecent,
+            "recovery uses the previous exact checkpoints, not the conflicting lists")
+        try require(
+            try recovery.archive.read(.queue, slot: .incident)?.payload == queueConflict
+                && recovery.archive.read(.recent, slot: .incident)?.payload == recentConflict,
+            "explicit restore preserves the original conflicting entries")
+
+        let initial = LibraryRecovery(
+            defaults: defaults, archive: .init(directory: directory.appendingPathComponent("none")))
+        let second = QueueMediaItem(path: "/other/Episode.mkv", title: "Episode", lastPosition: 42, watched: false)
+        let film = QueueMediaItem(path: "/film.mkv", title: "Movie", lastPosition: 1.125)
+        let items = [item, second, film, other, second, other]
+        var raw = try JSONSerialization.jsonObject(with: JSONEncoder().encode(items)) as! [[String: Any]]
+        raw[3]["futureField"] = ["speed": 0.8]
+        let payload = try JSONSerialization.data(withJSONObject: raw)
+        defaults.set(payload, forKey: HistoryStore.queueKey)
+        defaults.set(recentConflict, forKey: HistoryStore.recentKey)
+        let withoutCopies = initial.inspect()
+        guard let queue = withoutCopies.first(where: { $0.collection == .queue }),
+            let history = withoutCopies.first(where: { $0.collection == .recent })
+        else { throw Failure(message: "missing collections for a first launch with duplicates") }
+        try require(
+            queue.checkpoint == nil && history.checkpoint == nil
+                && queue.duplicates.map(\.id) == [item.id, second.id]
+                && queue.duplicates.map { $0.entries.map(\.id) } == [[0, 3, 5], [1, 4]],
+            "distinct paths with the same filename have independent choices in saved order")
+        let invalid: [LibraryRecovery.Resolution] = [
+            .reset, .keepEntries([:]), .keepEntries([item.id: 0]),
+            .keepEntries([item.id: 1, second.id: 0]), .keepEntries([item.id: 3, second.id: 4, film.id: 2]),
+        ]
+        for resolution in invalid {
+            do {
+                try initial.restore(queue, resolution: resolution)
+                throw Failure(message: "an invalid choice replaced the originals")
+            } catch LibraryRecovery.Failure.invalidSelection {}
+        }
+        let choice = LibraryRecovery.Resolution.keepEntries([item.id: 3, second.id: 1])
+        try require(defaults.data(forKey: HistoryStore.queueKey) == payload, "invalid choices preserve exact data")
+        defaults.set(queueConflict, forKey: HistoryStore.queueKey)
+        do {
+            try initial.restore(queue, resolution: choice)
+            throw Failure(message: "a stale choice was accepted")
+        } catch LibraryRecovery.Failure.changedSinceInspection {}
+        defaults.set(payload, forKey: HistoryStore.queueKey)
+        try initial.restore(queue, resolution: choice)
+        let updated = defaults.data(forKey: HistoryStore.queueKey)!
+        let kept = try JSONSerialization.jsonObject(with: updated) as! [[String: Any]]
+        try require(
+            HistoryStore.loadQueue(defaults: defaults) == [second, film, other]
+                && kept.count == 3 && (kept[2]["futureField"] as? [String: Double])?["speed"] == 0.8
+                && defaults.data(forKey: HistoryStore.recentKey) == recentConflict,
+            "kept records retain their positions, flags, unknown metadata and order; Recents stays intact")
+        try initial.restore(history, resolution: .keepEntries([item.id: 0]))
+        try require(
+            initial.inspect().isEmpty && HistoryStore.loadRecent(defaults: defaults) == [newer]
+                && defaults.data(forKey: HistoryStore.queueKey) == updated,
+            "Recents can be resolved independently without a checkpoint")
+        try require(
+            try initial.archive.read(.queue, slot: .incident)?.payload == payload
+                && initial.archive.read(.recent, slot: .incident)?.payload == recentConflict,
+            "the original bytes remain recoverable after individual selection")
     }
 }

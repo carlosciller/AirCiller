@@ -6,6 +6,18 @@ enum HistoryStore {
     static let seasonsKey = "AirCiller.seasons.v1"
     static let maximumRecentItems = 30
 
+    enum Validation {
+        case valid, duplicateFiles, unreadable
+    }
+
+    // Both lists use path identity for selection, progress and Undo. A file
+    // can be in each list, but two entries in one list cannot share an ID.
+    private static func hasUniqueIDs<Item: Identifiable>(_ items: [Item]) -> Bool {
+        var seen = Set<Item.ID>()
+        seen.reserveCapacity(items.count)
+        return items.allSatisfy { seen.insert($0.id).inserted }
+    }
+
     static func isAvailable(_ url: URL) -> Bool {
         guard url.isFileURL,
             let attributes = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path),
@@ -18,16 +30,16 @@ enum HistoryStore {
         defaults: UserDefaults = .standard
     ) -> [RecentMediaItem] {
         guard let data = defaults.data(forKey: recentKey) else { return [] }
-        guard let items = try? JSONDecoder().decode([RecentMediaItem].self, from: data) else {
-            return []
-        }
+        guard let items = try? JSONDecoder().decode([RecentMediaItem].self, from: data),
+            hasUniqueIDs(items)
+        else { return [] }
         return Array(items.prefix(maximumRecentItems))
     }
 
     static func saveRecent(_ items: [RecentMediaItem], defaults: UserDefaults = .standard) {
         guard canWrite(recentKey, defaults: defaults) else { return }
         let trimmed = Array(items.prefix(maximumRecentItems))
-        guard let data = try? JSONEncoder().encode(trimmed) else { return }
+        guard hasUniqueIDs(trimmed), let data = try? JSONEncoder().encode(trimmed) else { return }
         defaults.set(data, forKey: recentKey)
     }
 
@@ -35,14 +47,14 @@ enum HistoryStore {
         defaults: UserDefaults = .standard
     ) -> [QueueMediaItem] {
         guard let data = defaults.data(forKey: queueKey) else { return [] }
-        guard let items = try? JSONDecoder().decode([QueueMediaItem].self, from: data) else {
-            return []
-        }
+        guard let items = try? JSONDecoder().decode([QueueMediaItem].self, from: data),
+            hasUniqueIDs(items)
+        else { return [] }
         return items
     }
 
     static func saveQueue(_ items: [QueueMediaItem], defaults: UserDefaults = .standard) {
-        guard canWrite(queueKey, defaults: defaults) else { return }
+        guard hasUniqueIDs(items), canWrite(queueKey, defaults: defaults) else { return }
         guard let data = try? JSONEncoder().encode(items) else { return }
         defaults.set(data, forKey: queueKey)
     }
@@ -70,11 +82,20 @@ enum HistoryStore {
     }
 
     static func validates(_ data: Data, key: String) -> Bool {
+        validation(data, key: key) == .valid
+    }
+
+    static func validation(_ data: Data, key: String) -> Validation {
         switch key {
-        case queueKey: return (try? JSONDecoder().decode([QueueMediaItem].self, from: data)) != nil
-        case recentKey: return (try? JSONDecoder().decode([RecentMediaItem].self, from: data)) != nil
-        case seasonsKey: return (try? JSONDecoder().decode([SeasonFolder].self, from: data)) != nil
-        default: return false
+        case queueKey:
+            guard let items = try? JSONDecoder().decode([QueueMediaItem].self, from: data) else { return .unreadable }
+            return hasUniqueIDs(items) ? .valid : .duplicateFiles
+        case recentKey:
+            guard let items = try? JSONDecoder().decode([RecentMediaItem].self, from: data) else { return .unreadable }
+            return hasUniqueIDs(items) ? .valid : .duplicateFiles
+        case seasonsKey:
+            return (try? JSONDecoder().decode([SeasonFolder].self, from: data)) == nil ? .unreadable : .valid
+        default: return .unreadable
         }
     }
 
@@ -84,7 +105,9 @@ enum HistoryStore {
         for item in queue {
             guard let path = item.seasonID, path.hasPrefix("/"), seen.insert(path).inserted else { continue }
             groups.append(
-                SeasonFolder(path: path, title: URL(fileURLWithPath: path).lastPathComponent, isExpanded: true))
+                SeasonFolder(
+                    path: path, title: URL(filePath: path, directoryHint: .isDirectory).lastPathComponent,
+                    isExpanded: true))
         }
         return groups
     }

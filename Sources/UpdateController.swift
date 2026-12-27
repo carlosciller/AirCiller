@@ -109,7 +109,7 @@ final class UpdateController {
         alert.alertStyle = .informational
         alert.messageText = L10n.text("Actualización aplazada")
         alert.informativeText = L10n.text(
-            "Detén la reproducción o la preparación de la película antes de buscar actualizaciones."
+            "Podrás buscar actualizaciones cuando termine la operación en curso."
         )
         alert.addButton(withTitle: L10n.text("Aceptar"))
         alert.runModal()
@@ -127,7 +127,7 @@ private final class UpdateControllerDelegate: NSObject, SPUUpdaterDelegate {
                 code: 1,
                 userInfo: [
                     NSLocalizedDescriptionKey: L10n.text(
-                        "AirCiller aplazará la actualización hasta que termine la reproducción."
+                        "Podrás buscar actualizaciones cuando termine la operación en curso."
                     )
                 ]
             )

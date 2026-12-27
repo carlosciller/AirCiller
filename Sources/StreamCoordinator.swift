@@ -22,6 +22,39 @@ extension LibraryImportIssue {
     }
 }
 
+enum LibraryTab: String, CaseIterable, Identifiable {
+    case playlist = "Playlist"
+    case recent = "Recientes"
+    var id: String { rawValue }
+}
+
+/// What the user is browsing, independent of the file in the player.
+enum LibraryPreview: Equatable {
+    case queued(QueueMediaItem)
+    case recent(RecentMediaItem)
+
+    var url: URL {
+        switch self {
+        case .queued(let item): return item.url
+        case .recent(let item): return item.url
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .queued(let item): return item.displayTitle
+        case .recent(let item): return item.title
+        }
+    }
+
+    var playAction: String {
+        switch self {
+        case .queued(let item): return item.seasonID == nil ? "Reproducir esta película" : "Reproducir este episodio"
+        case .recent: return "Reproducir selección"
+        }
+    }
+}
+
 @Observable
 @MainActor
 final class StreamCoordinator {
@@ -34,12 +67,16 @@ final class StreamCoordinator {
     private(set) var remoteReceiverObservation: AirPlayReceiverObservation?
     // Source time: requested session start until a trustworthy receiver sample arrives.
     @ObservationIgnored private var recoveryMoviePosition: Double?
+    @ObservationIgnored private var awaitingSeekPosition = false
     private(set) var preparedPlaybackInformation: PreparedPlaybackInformation?
     private(set) var selectedURL: URL?
     private(set) var probeInfo: MediaProbe?
+    private(set) var unsupportedVideoCodec: String?
+    @ObservationIgnored private var probedSource: PreparedMediaCache.SourceIdentity?
     var status = "Listo"
     var detail = "Elige una película y AirCiller comprobará todas sus pistas."
-    private(set) var isAnalyzing = false
+    private var activeAnalysis: (id: UUID, autoStart: Bool)?
+    var isAnalyzing: Bool { activeAnalysis != nil }
     private var automaticStartWait = AutomaticPlaybackStartWait()
     private(set) var discoveryStartTime: Double?
     private(set) var discoveryNeedsRetry = false
@@ -54,6 +91,12 @@ final class StreamCoordinator {
     @ObservationIgnored private var activeMovieTimeline: MoviePlaybackTimeline?
     private var moviePosition: Double {
         activeMovieTimeline?.sourcePosition(forPresentation: currentTime) ?? currentTime
+    }
+    // The local clock jumps immediately. Only an accepted receiver position
+    // can make that target a bookmark, not a command echo or an old status.
+    private var bookmarkPosition: Double {
+        if awaitingSeekPosition, let recoveryMoviePosition { return recoveryMoviePosition }
+        return moviePosition
     }
     private var movieDuration: Double { activeMovieTimeline?.sourceDuration ?? duration }
     private func presentationPosition(forMovie position: Double) -> Double {
@@ -70,9 +113,21 @@ final class StreamCoordinator {
     var chapters: [MediaChapter] = []
     var selectedAudioID: String?
     var selectedSubtitleID: String?
+    private(set) var movieFileIssue: String?
+    private(set) var trackChangeIssue: String?
     var audioDelay: Double = 0
     var subtitleDelay: Double = 0
-    var audioOutputMode: AudioOutputMode = .original
+    // The conversion dialog grants permission for this session only. It
+    // must not replace the explicit output selected in the inspector.
+    private var sessionAudioOutput: AudioOutputMode?
+    private var inspectorAudioOutput: AudioOutputMode = .original
+    var audioOutputMode: AudioOutputMode {
+        get { sessionAudioOutput ?? inspectorAudioOutput }
+        set {
+            sessionAudioOutput = nil
+            inspectorAudioOutput = newValue
+        }
+    }
     private(set) var preferredAudioLanguage: String =
         UserDefaults.standard.string(forKey: "preferredAudioLanguage") ?? ""
     private(set) var preferredSubtitleLanguage: String =
@@ -104,7 +159,8 @@ final class StreamCoordinator {
     private(set) var seasonFolders: [SeasonFolder] = HistoryStore.loadSeasons()
     private(set) var libraryRecoveryIssues: [LibraryRecovery.Issue] = []
     private(set) var libraryRecoveryMessage = ""
-    private(set) var libraryNeedsRecovery = false
+    private var unreadableLists: Set<LibraryRecovery.Collection> = []
+    var libraryNeedsRecovery: Bool { !unreadableLists.isEmpty }
     @ObservationIgnored private let libraryRecovery: LibraryRecovery?
     private(set) var isImportingLibrary = false
     private(set) var importedFileCount = 0
@@ -112,20 +168,96 @@ final class StreamCoordinator {
     private(set) var libraryImportIssues: [String] = []
     @ObservationIgnored private var libraryImportTask: Task<Void, Never>?
     @ObservationIgnored private var libraryImportID: UUID?
-    @ObservationIgnored private var pendingLibraryURLs: [URL] = []
-    private(set) var focusedQueueItemID: String?
-    private(set) var focusedQueueSeasonID: String?
+    private struct FolderImport {
+        let url: URL
+        let directAdditions: Set<String>
+        let queueEdit: Int
+    }
+    @ObservationIgnored private var pendingFolders: [FolderImport] = []
+    @ObservationIgnored private var queueEdit = 0
+    // A removal wins over scans already requested, never over a later drop.
+    @ObservationIgnored private var removalsDuringImport: [String: Int] = [:]
+    // The sidebar and the app-wide Move commands must agree immediately,
+    // including when Undo restores items while Recents is visible.
+    var libraryTab: LibraryTab = .playlist {
+        didSet {
+            if libraryTab == .recent { clearQueueFocus() }
+        }
+    }
+    private var focusedQueueRow: QueueOrdering.Row?
+    var focusedQueueItemID: String? {
+        guard case .item(let id) = focusedQueueRow else { return nil }
+        return id
+    }
+    var focusedQueueSeasonID: String? {
+        guard case .season(let id) = focusedQueueRow else { return nil }
+        return id
+    }
     var focusedRecentItemID: String?
+    var seasonPreview: (folder: SeasonFolder, target: SeasonContinuation?)? {
+        guard libraryTab == .playlist, let id = focusedQueueSeasonID,
+            let folder = seasonFolders.first(where: { $0.id == id })
+        else { return nil }
+        let target = continuation(forSeason: id)
+        // The player already shows the live position and the resume control.
+        if isStreaming, let target, selectedURL == target.item.url { return nil }
+        return (folder, target)
+    }
+
+    var libraryPreview: LibraryPreview? {
+        switch libraryTab {
+        case .playlist:
+            guard let id = focusedQueueItemID, let item = queueItems.first(where: { $0.id == id }),
+                item.url != selectedURL
+            else { return nil }
+            return .queued(item)
+        case .recent:
+            guard let id = focusedRecentItemID, let item = recentItems.first(where: { $0.id == id }),
+                item.url != selectedURL
+            else { return nil }
+            return .recent(item)
+        }
+    }
     @ObservationIgnored private weak var libraryUndoManager: UndoManager?
     private(set) var unavailableLibraryPaths: Set<String> = []
+    /// Only offer a repair for a known failed path, never probe a drive while browsing.
+    var unavailableSelection: URL? {
+        guard !unavailableLibraryPaths.isEmpty else { return nil }
+        let url: URL?
+        if libraryTab == .playlist, let id = focusedQueueSeasonID {
+            url = continuation(forSeason: id)?.item.url
+        } else {
+            url = libraryPreview?.url
+        }
+        guard let url, unavailableLibraryPaths.contains(url.path), url != unavailableSessionItem?.url,
+            !(url == selectedURL && (isPreparing || isStreaming))
+        else { return nil }
+        return url
+    }
+
+    // A movie can have several preparation attempts in the same control
+    // session. Only the command that started this one may cancel it.
+    struct PlaybackRequest {
+        let id = UUID()
+        var declined = false
+    }
+
+    @ObservationIgnored private(set) var playbackRequest: PlaybackRequest?
+    private var pendingTrackEdit: TrackSettings?
+    var audioForConversion: AudioTrack? {
+        guard let pendingTrackEdit else { return selectedAudio }
+        return audioTracks.first { $0.id == pendingTrackEdit.audioID }
+    }
+
     var showConversionAlert = false {
         didSet {
             if showConversionAlert && !oldValue {
                 remoteConversionDecisionID = UUID()
-                remoteConversionAudio = selectedAudio
+                remoteConversionAudio = audioForConversion
             } else if !showConversionAlert {
                 remoteConversionDecisionID = nil
                 remoteConversionAudio = nil
+                pendingTrackEdit = nil
             }
         }
     }
@@ -135,7 +267,7 @@ final class StreamCoordinator {
 
     let player = AVPlayer()
     let network = NetworkMonitor()
-    let airPlay = AirPlayController()
+    let airPlay: AirPlayController
     private let nowPlaying = SystemNowPlayingController()
     private let playbackPower = PlaybackPowerAssertion()
     private let transitionPower = PlaybackPowerAssertion()
@@ -143,14 +275,11 @@ final class StreamCoordinator {
     #if AIRCILLER_UI_CHECKS
         @ObservationIgnored var captureHLSRequestForChecks:
             ((Double, AudioTrack?, SubtitleTrack?, AudioOutputMode) -> Void)?
-        func setSyntheticMediaForChecks(
-            _ info: MediaProbe, url: URL = URL(fileURLWithPath: "/synthetic-library/remote-controls.mkv")
-        ) {
+        func setSyntheticMediaForChecks(_ info: MediaProbe, url: URL) {
             precondition(CommandLine.arguments.contains("--skip-device-scan"))
             selectedURL = url
-            probeInfo = info
-            audioTracks = info.audioTracks
-            subtitleTracks = info.subtitleTracks
+            probedSource = Self.movieSource(url)
+            _ = acceptProbe(info)
         }
         func beginSyntheticPlaybackSessionForChecks(preparedInformation: PreparedPlaybackInformation? = nil) {
             precondition(CommandLine.arguments.contains("--skip-device-scan"))
@@ -189,14 +318,17 @@ final class StreamCoordinator {
     @ObservationIgnored private var preparingHLSDirectory: URL?
 
     var startupDiagnostics: String {
-        guard let trace = startupTrace else { return "" }
+        let http = streamTelemetry.requests.diagnostics
+        guard let trace = startupTrace, activeSessionID == nil || trace.sessionID == activeSessionID
+        else { return http }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(trace.snapshot()),
             let json = String(data: data, encoding: .utf8)
-        else { return "" }
-        return "\n\nHLS startup timing (preparation to receiver request, not first visible frame)\n"
-            + "Base cache hit: \(startupUsedCache)\n" + json
+        else { return http }
+        let scope = activeSessionID == nil ? "Last" : "Current"
+        return "\n\n\(scope) HLS startup timing (AirPlay start and any client GET; not video output)\n"
+            + "Base cache hit: \(startupUsedCache)\n" + json + http
     }
 
     var activePreparedDirectory: URL? { temporaryDirectory }
@@ -232,17 +364,23 @@ final class StreamCoordinator {
     @ObservationIgnored private var authorizationRetryPolicy = AirPlayAuthorizationRetryPolicy()
     @ObservationIgnored private var authorizationRenewalSessionID: UUID?
     @ObservationIgnored private let mediaAnalysisTasks = MediaAnalysisTasks()
-    @ObservationIgnored private var activeAnalysisID: UUID?
     @ObservationIgnored private var terminationObserver: NSObjectProtocol?
     @ObservationIgnored private var itemEndObserver: NSObjectProtocol?
     @ObservationIgnored private var itemErrorObserver: NSObjectProtocol?
     @ObservationIgnored private var itemStatusObservation: NSKeyValueObservation?
     @ObservationIgnored private var pendingStartTime: Double = 0
-    @ObservationIgnored private var lastHistorySave = Date.distantPast
+    @ObservationIgnored private var lastHistorySave = -TimeInterval.infinity
+    @ObservationIgnored private var removedCurrentRecent = false
+    @ObservationIgnored private weak var removedPlayback: RemovedPlayback?
     @ObservationIgnored private var activeSessionID: UUID?
-    @ObservationIgnored private var lastRebufferEvent = Date.distantPast
+    var timelineSessionID: UUID? { isStreaming ? activeSessionID : nil }
+    @ObservationIgnored private var lastRebufferEvent = -TimeInterval.infinity
 
-    init(libraryRecovery: LibraryRecovery? = LibraryRecovery.production()) {
+    init(
+        libraryRecovery: LibraryRecovery? = LibraryRecovery.production(),
+        credentialStore: AirPlayCredentialStore = AirPlayCredentialStore()
+    ) {
+        airPlay = AirPlayController(credentialStore: credentialStore)
         self.libraryRecovery = libraryRecovery
         refreshLibraryRecovery()
         seasonFolders = HistoryStore.recoveringSeasons(queue: queueItems, stored: seasonFolders)
@@ -254,10 +392,21 @@ final class StreamCoordinator {
 
         airPlay.onDiscoverySettled = { [weak self] in self?.finishDiscoveryStart() }
         airPlay.onReceiverPlaybackUpdate = { [weak self] observation in
-            self?.remoteReceiverObservation = observation
+            guard let self else { return }
+            let previous = self.remoteReceiverObservation
+            self.remoteReceiverObservation = observation
             if let position = observation.position {
-                self?.recoveryMoviePosition =
-                    self?.activeMovieTimeline?.sourcePosition(forPresentation: position) ?? position
+                let pending = self.awaitingSeekPosition
+                self.awaitingSeekPosition = false
+                self.recoveryMoviePosition =
+                    self.activeMovieTimeline?.sourcePosition(forPresentation: position) ?? position
+                // The paused clock does not tick. Persist an accepted pause
+                // or seek now, never a command echo or an unchanged heartbeat.
+                if self.isStreaming, !observation.playing,
+                    pending || previous?.playing != false || previous?.position != position
+                {
+                    self.saveCurrentPosition(force: true)
+                }
             }
         }
         airPlay.onPlaybackUpdate = { [weak self] position, reportedDuration, playing in
@@ -298,12 +447,12 @@ final class StreamCoordinator {
                     self.detail = L10n.text("La reproducción está sincronizada con el receptor.")
                 }
             }
-            self.saveCurrentPosition(force: false)
+            if playing { self.saveCurrentPosition(force: false) }
         }
         airPlay.onPlaybackWaiting = { [weak self] isRebuffering in
             guard let self, isRebuffering else { return }
-            let now = Date()
-            if now.timeIntervalSince(self.lastRebufferEvent) >= 3 {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - self.lastRebufferEvent >= 3 {
                 self.rebufferEvents += 1
                 self.lastRebufferEvent = now
             }
@@ -318,15 +467,7 @@ final class StreamCoordinator {
         }
         airPlay.onPlaybackError = { [weak self] message in
             guard let self else { return }
-            // The UI clock moves immediately on seek; a command echo is not receiver progress.
-            if self.isStreaming, let position = self.recoveryMoviePosition {
-                self.currentTime = self.presentationPosition(forMovie: position)
-                self.saveCurrentPosition(force: true)
-            }
-            self.cleanupRuntime()
-            self.isPreparing = false
-            self.isStreaming = false
-            self.isPlaying = false
+            self.interruptPlayback()
             self.presentError(
                 title: L10n.format("No se pudo reproducir en %@", self.airPlay.destinationName),
                 detail: message)
@@ -334,9 +475,8 @@ final class StreamCoordinator {
 
         airPlay.onAuthorizationRequired = { [weak self] _ in
             guard let self else { return }
-            let retryTime = self.moviePosition
-            self.cleanupRuntime()
-            self.requestAuthorizationRenewal(retryAt: retryTime)
+            self.interruptPlayback()
+            self.requestAuthorizationRenewal(retryAt: self.moviePosition)
         }
         airPlay.onPairingSucceeded = { [weak self] shouldResumePlayback in
             guard let self, shouldResumePlayback, self.selectedURL != nil else { return }
@@ -391,7 +531,8 @@ final class StreamCoordinator {
                         self.isPreparing = true
                         self.status = "Prueba AirPlay directa…"
                         self.detail = L10n.format("Esperando la confirmación de %@.", self.airPlay.destinationName)
-                        try await self.airPlay.startPlayback(url: directTestURL, position: 0)
+                        try await self.airPlay.startPlayback(
+                            on: self.airPlay.selectedDeviceID, url: directTestURL, position: 0)
                         self.isPreparing = false
                         self.isStreaming = true
                         self.isPlaying = true
@@ -402,7 +543,7 @@ final class StreamCoordinator {
                         self.playbackPower.end()
                         self.isPreparing = false
                         self.presentError(title: "Falló la prueba AirPlay directa", detail: error.localizedDescription)
-                        self.playbackLogger.error("Prueba directa: \(error.localizedDescription, privacy: .public)")
+                        self.playbackLogger.error("Prueba directa: \(error.localizedDescription, privacy: .private)")
                     }
                 } else if let autostartURL = self.launchOptions.autostartFileURL {
                     self.loadVideo(autostartURL, autoStart: true)
@@ -449,6 +590,12 @@ final class StreamCoordinator {
         )
     }
 
+    /// Keep a single uninterrupted busy interval when preparation hands
+    /// control to a code prompt, a track decision or a paused stream.
+    var defersUpdateChecks: Bool {
+        commandAvailability.canStop || isImportingLibrary || airPlay.isResettingAuthorization
+    }
+
     var selectedSubtitle: SubtitleTrack? {
         subtitleTracks.first(where: { $0.id == selectedSubtitleID })
     }
@@ -461,12 +608,25 @@ final class StreamCoordinator {
             )
         }
         set {
+            if selectedAudioID != newValue.audioID || audioOutputMode != newValue.audioOutputMode {
+                playlistAudioConsent.reset()
+                audioOutputMode = newValue.audioOutputMode
+            }
             selectedAudioID = newValue.audioID
             selectedSubtitleID = newValue.subtitleID
             audioDelay = newValue.audioDelay
             subtitleDelay = newValue.subtitleDelay
-            audioOutputMode = newValue.audioOutputMode
         }
+    }
+
+    var sessionPresentation: SessionPresentation {
+        SessionPresentation(
+            hasFile: selectedURL != nil, hasProbe: probeInfo != nil,
+            hasError: hasError, isAnalyzing: isAnalyzing,
+            isWaiting: isWaitingToStart || airPlay.authorizationState == .checking
+                || airPlay.isPairingPresented || showConversionAlert,
+            isPreparing: isPreparing, isStreaming: isStreaming, isPlaying: isPlaying
+        )
     }
 
     var diagnosticPlaybackRoute: String {
@@ -561,7 +721,8 @@ final class StreamCoordinator {
     }
 
     var videoPlan: String {
-        L10n.text(probeInfo == nil ? "Vídeo sin analizar" : "Vídeo · copia exacta, sin recodificar")
+        if unsupportedVideoCodec != nil { return L10n.text("Formato de vídeo no compatible") }
+        return L10n.text(probeInfo == nil ? "Vídeo sin analizar" : "Vídeo · copia exacta, sin recodificar")
     }
 
     var audioPlan: String {
@@ -583,9 +744,9 @@ final class StreamCoordinator {
     }
 
     var canOfferLosslessAudioConversion: Bool {
-        var settings = trackSettings
+        var settings = pendingTrackEdit ?? trackSettings
         settings.audioOutputMode = .losslessFLAC
-        return settings.hasSupportedAudioOutput(audio: selectedAudio, isHDR: probeInfo?.isHDR)
+        return settings.hasSupportedAudioOutput(audio: audioForConversion, isHDR: probeInfo?.isHDR)
     }
 
     var subtitlePlan: String {
@@ -677,61 +838,104 @@ final class StreamCoordinator {
     }
 
     func refreshLibraryRecovery() {
-        guard let libraryRecovery else { return }
-        libraryRecoveryIssues = libraryRecovery.inspect()
-        libraryNeedsRecovery = libraryRecoveryIssues.contains {
-            !HistoryStore.canWrite(LibraryRecovery.key($0.collection), defaults: libraryRecovery.defaults)
+        guard canRestoreLibrary, let libraryRecovery else { return }
+        let issues = libraryRecovery.inspect()
+        let blocked = Set(
+            issues.map(\.collection).filter {
+                !HistoryStore.canWrite(LibraryRecovery.key($0), defaults: libraryRecovery.defaults)
+            })
+        let recovered = unreadableLists.subtracting(blocked)
+        // Retry may find a list repaired outside AirCiller. Replace its
+        // in-memory fallback before any edit can overwrite the good data.
+        // A missing archive alone never invalidates a readable list.
+        if recovered.contains(.queue) {
+            queueItems = HistoryStore.loadQueue(defaults: libraryRecovery.defaults)
+            clearQueueFocus()
         }
+        if recovered.contains(.recent) {
+            recentItems = HistoryStore.loadRecent(defaults: libraryRecovery.defaults)
+            focusedRecentItemID = nil
+        }
+        if recovered.contains(.queue) || recovered.contains(.seasons) {
+            let stored =
+                recovered.contains(.seasons)
+                ? HistoryStore.loadSeasons(defaults: libraryRecovery.defaults) : seasonFolders
+            seasonFolders = HistoryStore.recoveringSeasons(queue: queueItems, stored: stored)
+            focusedQueueRow = visibleQueueRow(focusedQueueRow)
+        }
+        if !recovered.isEmpty {
+            libraryUndoManager?.removeAllActions(withTarget: self)
+        }
+        libraryRecoveryMessage =
+            issues.isEmpty && !libraryRecoveryIssues.isEmpty
+            ? L10n.text("La biblioteca vuelve a estar disponible.") : ""
+        libraryRecoveryIssues = issues
+        unreadableLists = blocked
     }
 
     var canRestoreLibrary: Bool {
         !isAnalyzing && !isPreparing && !isStreaming && !isImportingLibrary && !isWaitingToStart
     }
 
-    func restoreLibrary(_ issue: LibraryRecovery.Issue, useCheckpoint: Bool) {
+    func restoreLibrary(_ issue: LibraryRecovery.Issue, resolution: LibraryRecovery.Resolution) {
         guard canRestoreLibrary, let libraryRecovery else { return }
         do {
-            try libraryRecovery.restore(issue, useCheckpoint: useCheckpoint)
-            // Restoration is scoped to one collection. Never reload unaffected
-            // lists over their current in-memory progress or selection.
-            switch issue.collection {
-            case .queue:
-                queueItems = HistoryStore.loadQueue(defaults: libraryRecovery.defaults)
-                focusedQueueItemID = nil
-                focusedQueueSeasonID = nil
-            case .recent:
-                recentItems = HistoryStore.loadRecent(defaults: libraryRecovery.defaults)
-                focusedRecentItemID = nil
-            case .seasons:
-                seasonFolders = HistoryStore.loadSeasons(defaults: libraryRecovery.defaults)
+            try libraryRecovery.restore(issue, resolution: resolution)
+            refreshLibraryRecovery()
+            if issue.collection == .seasons, case .reset = resolution {
+                libraryRecoveryMessage = L10n.text(
+                    "Se han reconstruido las temporadas a partir de la playlist. El progreso y los archivos originales no han cambiado."
+                )
+            } else {
+                libraryRecoveryMessage = L10n.format(
+                    "Se ha recuperado %@. Las demás listas y los archivos originales no han cambiado.",
+                    LibraryRecovery.collectionName(issue.collection))
             }
-            libraryUndoManager?.removeAllActions(withTarget: self)
-            libraryRecoveryMessage = L10n.format(
-                "Se ha recuperado %@. Las demás listas y los archivos originales no han cambiado.",
-                LibraryRecovery.collectionName(issue.collection))
         } catch {
+            refreshLibraryRecovery()
+            guard !libraryRecoveryIssues.isEmpty else { return }
             libraryRecoveryMessage = L10n.text(
                 "No se ha restaurado la lista. Los datos han cambiado o no se ha podido conservar la copia. Revisa la recuperación e inténtalo de nuevo."
             )
         }
-        refreshLibraryRecovery()
     }
 
-    func confirmLibraryRestore(_ issue: LibraryRecovery.Issue, useCheckpoint: Bool) {
+    func confirmLibraryRestore(_ issue: LibraryRecovery.Issue, resolution: LibraryRecovery.Resolution) {
         guard canRestoreLibrary else { return }
+        let alert = libraryRestoreAlert(issue, resolution: resolution)
+        if alert.runModal() == .alertFirstButtonReturn { restoreLibrary(issue, resolution: resolution) }
+    }
+
+    func libraryRestoreAlert(_ issue: LibraryRecovery.Issue, resolution: LibraryRecovery.Resolution) -> NSAlert {
         let alert = NSAlert()
         alert.messageText = L10n.format("¿Restaurar %@?", LibraryRecovery.collectionName(issue.collection))
-        alert.informativeText =
-            useCheckpoint
-            ? L10n.format(
+        switch resolution {
+        case .checkpoint:
+            alert.informativeText = L10n.format(
                 "Se sustituirá únicamente esta lista por la copia del %@. Los cambios posteriores a esa copia no se recuperarán. Se conservarán los datos dañados y no se tocarán tus películas.",
                 issue.checkpoint?.savedAt.formatted(date: .abbreviated, time: .shortened) ?? "")
-            : L10n.text(
+            alert.addButton(withTitle: L10n.text("Restaurar copia"))
+        case .reset where issue.collection == .seasons:
+            alert.messageText = L10n.text("¿Reconstruir las temporadas?")
+            alert.informativeText = L10n.text(
+                "AirCiller volverá a agrupar los episodios de la playlist y abrirá las carpetas. Se conservarán el progreso, los archivos originales y una copia de los datos dañados."
+            )
+            alert.addButton(withTitle: L10n.text("Reconstruir temporadas"))
+        case .reset:
+            alert.informativeText = L10n.text(
                 "Esta lista empezará vacía. Se conservarán los datos dañados para su revisión. Las demás listas y tus películas no se modificarán."
             )
-        alert.addButton(withTitle: L10n.text(useCheckpoint ? "Restaurar copia" : "Empezar vacía"))
+            alert.addButton(withTitle: L10n.text("Empezar vacía"))
+        case .keepEntries:
+            alert.messageText = L10n.format(
+                "¿Guardar la selección en %@?", LibraryRecovery.collectionName(issue.collection))
+            alert.informativeText = L10n.text(
+                "Se conservará la entrada que has elegido para cada archivo repetido. Las demás entradas de ese archivo quedarán en la copia de recuperación. Tus películas no se modificarán."
+            )
+            alert.addButton(withTitle: L10n.text("Guardar selección"))
+        }
         alert.addButton(withTitle: L10n.text("Cancelar"))
-        if alert.runModal() == .alertFirstButtonReturn { restoreLibrary(issue, useCheckpoint: useCheckpoint) }
+        return alert
     }
 
     func showLibraryRecoveryFiles() {
@@ -762,17 +966,21 @@ final class StreamCoordinator {
             importedFileCount = 0
         }
         var videos: [URL] = []
+        var folders: [URL] = []
         var firstReadable: URL?
+        var requested = Set<URL>()
         for raw in urls {
             guard raw.isFileURL else {
                 libraryImportIssues.append(LibraryImportIssue(url: raw, reason: .unsupported).message)
                 continue
             }
             let url = raw.standardizedFileURL
+            // Only deduplicate this delivery. A later drop may find new files.
+            guard requested.insert(url).inserted else { continue }
             do {
                 let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
                 if values.isDirectory == true {
-                    pendingLibraryURLs.append(url)
+                    folders.append(url)
                     continue
                 }
                 guard MediaFileTypes.accepts(url), values.isRegularFile == true || values.isSymbolicLink == true else {
@@ -804,42 +1012,61 @@ final class StreamCoordinator {
                     LibraryImportIssue.failure(error, at: url, directory: url.hasDirectoryPath).message)
             }
         }
-        enqueue(videos)
-        if !pendingLibraryURLs.isEmpty, !isImportingLibrary {
+        let direct = enqueue(videos)
+        if !folders.isEmpty {
+            let paths = Set(direct.map(\.path))
+            for url in folders {
+                pendingFolders.append(FolderImport(url: url, directAdditions: paths, queueEdit: queueEdit))
+            }
+        }
+        if !pendingFolders.isEmpty, !isImportingLibrary {
             importLibraryFolders()
         } else if !isImportingLibrary {
             finishImportReceipt()
         }
-        guard analyzeFirst, let firstReadable, pendingLibraryURLs.isEmpty,
+        guard analyzeFirst, let firstReadable, pendingFolders.isEmpty,
             !commandAvailability.canStop
         else { return }
         loadVideo(firstReadable, autoStart: false)
     }
 
-    private func finishImportReceipt() {
-        if importedFileCount == 0, libraryImportIssues.count == 1 {
+    private func finishImportReceipt(cancelled: Bool = false) {
+        if !cancelled, importedFileCount == 0, libraryImportIssues.count == 1 {
             libraryImportMessage = libraryImportIssues[0]
             return
         }
-        let count = L10n.format(
-            importedFileCount == 1 ? "%lld archivo añadido" : "%lld archivos añadidos", Int64(importedFileCount))
-        if libraryImportIssues.isEmpty {
-            libraryImportMessage = importedFileCount == 0 ? L10n.text("No hay archivos nuevos que añadir") : count
-        } else {
-            libraryImportMessage =
-                count + " · "
-                + L10n.format(
-                    libraryImportIssues.count == 1 ? "%lld aviso" : "%lld avisos", Int64(libraryImportIssues.count))
+        var parts: [String] = []
+        if cancelled { parts.append(L10n.text("Importación cancelada")) }
+        if importedFileCount > 0 || (!cancelled && !libraryImportIssues.isEmpty) {
+            parts.append(
+                L10n.format(
+                    importedFileCount == 1 ? "%lld archivo añadido" : "%lld archivos añadidos", Int64(importedFileCount)
+                ))
         }
+        if !libraryImportIssues.isEmpty {
+            parts.append(
+                L10n.format(
+                    libraryImportIssues.count == 1 ? "%lld aviso" : "%lld avisos", Int64(libraryImportIssues.count)))
+        }
+        libraryImportMessage =
+            parts.isEmpty ? L10n.text("No hay archivos nuevos que añadir") : parts.joined(separator: " · ")
+    }
+
+    func dismissImportReceipt() {
+        guard !isImportingLibrary else { return }
+        libraryImportMessage = ""
+        libraryImportIssues.removeAll()
     }
 
     func cancelLibraryImport() {
-        pendingLibraryURLs.removeAll()
+        guard isImportingLibrary else { return }
+        pendingFolders.removeAll()
+        removalsDuringImport.removeAll()
         libraryImportID = nil
         libraryImportTask?.cancel()
         libraryImportTask = nil
         isImportingLibrary = false
-        libraryImportMessage = L10n.text("Importación cancelada")
+        finishImportReceipt(cancelled: true)
     }
 
     private func importLibraryFolders() {
@@ -854,12 +1081,14 @@ final class StreamCoordinator {
                 if self.libraryImportID == importID {
                     self.libraryImportID = nil
                     self.libraryImportTask = nil
+                    self.removalsDuringImport.removeAll()
                     self.isImportingLibrary = false
                 }
             }
-            while !self.pendingLibraryURLs.isEmpty {
+            while !self.pendingFolders.isEmpty {
                 guard !Task.isCancelled, self.libraryImportID == importID else { return }
-                let url = self.pendingLibraryURLs.removeFirst()
+                let folder = self.pendingFolders.removeFirst()
+                let url = folder.url
                 let worker = Task.detached(priority: .userInitiated) {
                     try SeasonFolderImporter.scan(url) { [weak self] count in
                         Task { @MainActor [weak self] in
@@ -879,7 +1108,7 @@ final class StreamCoordinator {
                     if !self.unavailableLibraryPaths.isEmpty {
                         self.unavailableLibraryPaths.subtract(result.movies.lazy.map(\.path))
                     }
-                    self.enqueue(result.movies, seasonByMovie: result.seasonByMovie)
+                    self.enqueue(result.movies, seasonByMovie: result.seasonByMovie, from: folder)
                     self.libraryImportIssues.append(contentsOf: result.issues.map(\.message))
                 } catch is CancellationError {
                     return
@@ -888,50 +1117,59 @@ final class StreamCoordinator {
                         LibraryImportIssue.failure(error, at: url, directory: true).message)
                 }
             }
+            // Cancel can run before this task even begins, leaving the loop empty.
+            guard self.libraryImportID == importID else { return }
             self.finishImportReceipt()
         }
     }
 
     func setSeasonExpanded(_ id: String, expanded: Bool) {
         guard !libraryNeedsRecovery else { return }
-        guard let index = seasonFolders.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = seasonFolders.firstIndex(where: { $0.id == id }), seasonFolders[index].isExpanded != expanded
+        else { return }
         seasonFolders[index].isExpanded = expanded
+        if !expanded { focusedQueueRow = visibleQueueRow(focusedQueueRow) }
         HistoryStore.saveSeasons(seasonFolders)
     }
 
     func setWatched(_ item: QueueMediaItem, watched: Bool) {
-        guard !libraryNeedsRecovery else { return }
-        guard let index = queueItems.firstIndex(where: { $0.id == item.id }) else { return }
-        guard queueItems[index].watched != watched else { return }
-        registerWatchedUndo(
-            id: item.id, previous: queueItems[index].watched,
-            actionName: watched ? "Marcar como visto" : "Marcar como pendiente")
-        queueItems[index].watched = watched
-        HistoryStore.saveQueue(queueItems)
+        setWatched([item], watched: watched)
     }
 
-    private func registerWatchedUndo(id: String, previous: Bool?, actionName: String) {
-        libraryUndoManager?.registerUndo(withTarget: self) { coordinator in
-            MainActor.assumeIsolated {
-                guard let index = coordinator.queueItems.firstIndex(where: { $0.id == id }) else { return }
-                coordinator.registerWatchedUndo(
-                    id: id, previous: coordinator.queueItems[index].watched, actionName: actionName)
-                coordinator.queueItems[index].watched = previous
-                HistoryStore.saveQueue(coordinator.queueItems)
-            }
+    func setWatched(_ items: [QueueMediaItem], watched: Bool) {
+        let changes = Dictionary(items.map { ($0.id, Optional(watched)) }, uniquingKeysWith: { first, _ in first })
+        applyWatchStates(changes, actionName: watched ? "Marcar como visto" : "Marcar como pendiente")
+    }
+
+    // Undo only the edited flags. Playback can save newer positions before Undo.
+    private func applyWatchStates(_ changes: [String: Bool?], actionName: String) {
+        guard !libraryNeedsRecovery, !changes.isEmpty else { return }
+        var items = queueItems
+        var previous: [String: Bool?] = [:]
+        for index in items.indices {
+            let id = items[index].id
+            guard let value = changes[id], items[index].watched != value else { continue }
+            // An unset flag from an older library is distinct from an absent key.
+            previous.updateValue(items[index].watched, forKey: id)
+            items[index].watched = value
+        }
+        guard !previous.isEmpty else { return }
+        libraryUndoManager?.registerUndo(withTarget: self) { [previous] coordinator in
+            MainActor.assumeIsolated { coordinator.applyWatchStates(previous, actionName: actionName) }
         }
         libraryUndoManager?.setActionName(L10n.text(actionName))
+        queueItems = items
+        HistoryStore.saveQueue(items)
     }
 
     func removeSeason(_ id: String) {
         guard !libraryNeedsRecovery else { return }
         let previousItems = queueItems
-        let previousFocus = focusedQueueItemID
         queueItems.removeAll { $0.seasonID == id }
-        if !queueItems.contains(where: { $0.id == focusedQueueItemID }) { focusedQueueItemID = nil }
+        guard previousItems.count != queueItems.count else { return }
         HistoryStore.saveQueue(queueItems)
-        registerQueueUndo(before: previousItems, focus: previousFocus, actionName: "Quitar de la playlist")
-        if focusedQueueSeasonID == id { focusedQueueSeasonID = nil }
+        registerQueueUndo(before: previousItems, actionName: "Quitar de la playlist", removedSeason: id)
+        focusedQueueRow = visibleQueueRow(focusedQueueRow)
     }
 
     func ungroupSeason(_ id: String) {
@@ -958,14 +1196,13 @@ final class StreamCoordinator {
         if grouped {
             if let focus = focusedQueueItemID, members.contains(focus) { focusQueueSeason(id) }
         } else if focusedQueueSeasonID == id {
-            focusedQueueSeasonID = nil
-            focusedQueueItemID = queueItems.first { members.contains($0.id) }?.id
+            focusedQueueRow = queueItems.first { members.contains($0.id) }.map { .item($0.id) }
         }
         HistoryStore.saveQueue(queueItems)
     }
 
-    func chooseExternalSubtitle() -> SubtitleTrack? {
-        guard selectedURL != nil else { return nil }
+    func chooseExternalSubtitle(onIssue: (String) -> Void) -> SubtitleTrack? {
+        guard let movie = selectedURL else { return nil }
         let panel = NSOpenPanel()
         panel.title = L10n.text("Añadir subtítulos")
         panel.prompt = L10n.text("Añadir")
@@ -976,28 +1213,131 @@ final class StreamCoordinator {
             UTType(filenameExtension: extensionName)
         }
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
-        return registerExternalSubtitle(url)
+        return registerExternalSubtitle(url, for: movie, onIssue: onIssue)
     }
 
-    func registerExternalSubtitle(_ url: URL) -> SubtitleTrack? {
-        guard selectedURL != nil else { return nil }
+    func registerDownloadedSubtitle(_ url: URL, result: OpenSubtitlesSearchResult, for movie: URL) -> SubtitleTrack? {
+        guard movie == selectedURL, url.isFileURL, url.pathExtension.uppercased() == result.format else { return nil }
+        let track = SubtitleTrack(
+            streamIndex: nil, codec: MediaProbeService.externalCodec(for: url),
+            language: LanguageNames.canonical(result.language), title: nil,
+            isDefault: false, isForced: result.isForced, isHearingImpaired: result.isHearingImpaired,
+            externalPath: url.path, downloadName: result.trackName)
+        if let existing = subtitleTracks.first(where: { $0.id == track.id }) { return existing }
+        subtitleTracks.append(track)
+        return track
+    }
+
+    func registerExternalSubtitle(
+        _ url: URL, for movie: URL? = nil, onIssue: (String) -> Void = { _ in }
+    ) -> SubtitleTrack? {
+        guard let selectedURL, movie == nil || movie == selectedURL else { return nil }
+        guard url.isFileURL else {
+            onIssue(L10n.text("No se pudieron añadir los subtítulos"))
+            return nil
+        }
         do {
-            let tracks = try MediaProbeService.externalTracks(url: url)
-            for track in tracks where !subtitleTracks.contains(where: { $0.id == track.id }) {
-                subtitleTracks.append(track)
+            let tracks = try MediaProbeService.externalTracks(
+                url: url, movieStem: selectedURL.deletingPathExtension().lastPathComponent)
+            guard let choice = tracks.first(where: \.isDefault) ?? tracks.first else { return nil }
+            if let issue = choice.externalFileIssue() {
+                onIssue(issue)
+                return nil
             }
-            return tracks.first(where: \.isDefault) ?? tracks.first
+            if choice.bitmapCompanionPath != nil {
+                // Both halves refer to the same set of tracks. Refresh that
+                // set in place, never replace an applied selection by index.
+                let path = choice.externalPath
+                if let active = selectedSubtitle, active.externalPath == path,
+                    !tracks.contains(where: { $0.id == active.id })
+                {
+                    onIssue(L10n.text("El índice VobSub ha cambiado. Elige otra pista antes de volver a añadirlo."))
+                    return nil
+                }
+                let index = subtitleTracks.firstIndex(where: { $0.externalPath == path }) ?? subtitleTracks.endIndex
+                subtitleTracks.removeAll { $0.externalPath == path }
+                subtitleTracks.insert(contentsOf: tracks, at: index)
+            } else if let existing = subtitleTracks.first(where: { $0.id == choice.id }) {
+                return existing
+            } else {
+                subtitleTracks.append(choice)
+            }
+            return choice
         } catch {
-            hasError = true
-            status = "No se pudieron añadir los subtítulos"
-            detail = error.localizedDescription
+            onIssue(error.localizedDescription)
             return nil
         }
     }
 
     func playRecent(_ item: RecentMediaItem) {
-        guard libraryFileExists(item.url) else { return }
-        loadVideo(item.url, autoStart: true)
+        playLibraryItem(item.url)
+    }
+
+    // Resolve a movie symlink again on each request. The cache's own
+    // storage must still reject symlinks.
+    private static func movieSource(_ url: URL) -> PreparedMediaCache.SourceIdentity? {
+        if let source = try? PreparedMediaCache.SourceIdentity(url) { return source }
+        return try? PreparedMediaCache.SourceIdentity(url.resolvingSymlinksInPath())
+    }
+
+    private func clearAnalysis() {
+        probeInfo = nil
+        unsupportedVideoCodec = nil
+        probedSource = nil
+        audioTracks = []
+        subtitleTracks = []
+        chapters = []
+        selectedAudioID = nil
+        selectedSubtitleID = nil
+        audioDelay = 0
+        subtitleDelay = 0
+        audioOutputMode = .original
+        mediaDescription = nil
+        duration = 0
+        demandAnalysis = nil
+        resetStreamSessionMetrics()
+    }
+
+    // Install only probes which can feed one of the two copy-only routes.
+    // Unknown formats never need bitrate analysis, discovery or authorization.
+    private func acceptProbe(_ info: MediaProbe) -> Bool {
+        guard ["h264", "hevc"].contains(info.videoCodec.lowercased()) else {
+            clearAnalysis()
+            playlistAudioConsent.reset()
+            unsupportedVideoCodec = info.videoCodec
+            let name =
+                switch info.videoCodec.lowercased() {
+                case "mpeg2video": "MPEG-2"
+                case "mpeg4": "MPEG-4 Part 2"
+                case "unknown", "": L10n.text("un formato desconocido")
+                default: info.videoCodec.uppercased()
+                }
+            presentError(
+                title: "Formato de vídeo no compatible",
+                detail: L10n.format(
+                    "Este vídeo usa %@. Elige una copia en H.264 o HEVC. AirCiller no convierte el vídeo.", name)
+            )
+            return false
+        }
+        unsupportedVideoCodec = nil
+        probeInfo = info
+        audioTracks = info.audioTracks
+        subtitleTracks = info.subtitleTracks
+        return true
+    }
+
+    // A missing successor must not leave the completed movie's tracks and
+    // Play command attached to the new error. Do not mark the successor as opened.
+    private func selectUnpreparedMovie(_ url: URL, startingAt requestedStart: Double? = nil) {
+        removedPlayback = nil
+        selectedURL = url
+        removedCurrentRecent = false
+        clearAnalysis()
+        let queued = queueItems.first(where: { $0.path == url.path })
+        currentTime =
+            requestedStart
+            ?? LibraryProgress.resumePosition(
+                queued: queued, recent: recentItems.first(where: { $0.path == url.path }))
     }
 
     func loadVideo(
@@ -1012,49 +1352,30 @@ final class StreamCoordinator {
         mediaAnalysisTasks.cancelAll()
         if autoStart { transitionPower.begin() }
         stop(resetStatus: false, preservingPlaylist: continuingPlaylist, preservingTransition: autoStart)
-        selectedURL = url
-        probeInfo = nil
-        audioTracks = []
-        subtitleTracks = []
-        chapters = []
-        selectedAudioID = nil
-        selectedSubtitleID = nil
-        audioDelay = 0
-        subtitleDelay = 0
-        audioOutputMode = .original
-        mediaDescription = nil
-        duration = 0
-        demandAnalysis = nil
-        packagedDemandProfile = nil
-        streamTelemetry = .empty
-        rebufferEvents = 0
-        lastRebufferEvent = .distantPast
-        let queued = queueItems.first(where: { $0.path == url.path })
-        currentTime =
-            requestedStart
-            ?? SeasonContinuation.resumePosition(
-                queued: queued, recent: recentItems.first(where: { $0.path == url.path }))
+        selectUnpreparedMovie(url, startingAt: requestedStart)
         hasError = false
         status = "Analizando la película…"
         detail = "Comprobando duración, Dolby Vision, HDR, audio, subtítulos y capítulos."
         let analysisID = UUID()
-        activeAnalysisID = analysisID
-        isAnalyzing = true
+        if autoStart { playbackRequest = PlaybackRequest() }
+        activeAnalysis = (analysisID, autoStart)
         touchRecent(url: url, duration: 0, position: currentTime)
 
         mediaAnalysisTasks.replacePrimary(
             with: Task { [weak self] in
                 guard let self else { return }
                 do {
+                    let source = Self.movieSource(url)
                     let info = try await MediaProbeService.probe(url: url)
                     try Task.checkCancellation()
-                    guard self.activeAnalysisID == analysisID else { return }
-                    let automaticStartID = autoStart ? self.automaticStartWait.begin() : nil
-                    self.activeAnalysisID = nil
-                    self.isAnalyzing = false
-                    self.probeInfo = info
-                    self.audioTracks = info.audioTracks
-                    self.subtitleTracks = info.subtitleTracks
+                    guard let analysis = self.activeAnalysis, analysis.id == analysisID else { return }
+                    let automaticStartID = analysis.autoStart ? self.automaticStartWait.begin() : nil
+                    self.activeAnalysis = nil
+                    self.probedSource = source
+                    guard self.validateMovieSource(url), self.acceptProbe(info) else {
+                        if let automaticStartID { self.automaticStartWait.finish(automaticStartID) }
+                        return
+                    }
                     self.chapters = info.chapters
                     if !self.effectiveAudioLanguage.isEmpty,
                         let preferredAudio = AudioTrackSelection.preferredTrack(
@@ -1077,7 +1398,7 @@ final class StreamCoordinator {
                             self.automaticSubtitleTrack(in: info.subtitleTracks)?.id
                     }
                     self.duration = info.duration
-                    if self.currentTime >= max(0, info.duration - 30) {
+                    if LibraryProgress.restartsAtBeginning(self.currentTime, duration: info.duration) {
                         self.currentTime = 0
                     }
                     self.mediaDescription = info.displayDescription
@@ -1092,15 +1413,14 @@ final class StreamCoordinator {
                         await self.startAfterNetworkSettles(waitID: automaticStartID)
                     }
                 } catch is CancellationError {
-                    if self.activeAnalysisID == analysisID {
-                        self.activeAnalysisID = nil
-                        self.isAnalyzing = false
+                    if self.activeAnalysis?.id == analysisID {
+                        self.activeAnalysis = nil
+                        self.transitionPower.end()
                     }
                     return
                 } catch {
-                    guard !Task.isCancelled, self.activeAnalysisID == analysisID else { return }
-                    self.activeAnalysisID = nil
-                    self.isAnalyzing = false
+                    guard !Task.isCancelled, self.activeAnalysis?.id == analysisID else { return }
+                    self.activeAnalysis = nil
                     self.hasError = true
                     self.transitionPower.end()
                     self.status = "No se pudo analizar la película"
@@ -1109,12 +1429,24 @@ final class StreamCoordinator {
             })
     }
 
+    // A natural ending parks the clock at the duration. Even a manual seek
+    // into the credits must still start from the point the user chose.
+    var willReplayFromStart: Bool {
+        !isStreaming && duration > 0 && currentTime >= duration
+    }
+
     func start() {
+        if willReplayFromStart { currentTime = 0 }
         start(at: moviePosition)
     }
 
     func start(at requestedTime: Double) {
+        start(at: requestedTime, request: PlaybackRequest())
+    }
+
+    private func start(at requestedTime: Double, request: PlaybackRequest) {
         guard discoveryStartTime == nil else { return }
+        playbackRequest = request
         remoteReceiverObservation = nil
         cancelAuthorizationPreflight()
         authorizationRetryPolicy.reset()
@@ -1124,13 +1456,13 @@ final class StreamCoordinator {
     private func startAfterNetworkSettles(waitID: UUID) async {
         defer { automaticStartWait.finish(waitID) }
         guard !Task.isCancelled, automaticStartWait.id == waitID else { return }
-        let deadline = Date().addingTimeInterval(3)
-        while !network.isReady, Date() < deadline {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while !network.isReady, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled, automaticStartWait.id == waitID else { return }
         }
-        guard !Task.isCancelled, automaticStartWait.finish(waitID) else { return }
-        start()
+        guard !Task.isCancelled, automaticStartWait.finish(waitID), let playbackRequest else { return }
+        start(at: moviePosition, request: playbackRequest)
     }
 
     private func startDemandAnalysis(url: URL, probe: MediaProbe) {
@@ -1157,10 +1489,8 @@ final class StreamCoordinator {
 
     private func continueStart(at requestedTime: Double) {
         guard let selectedURL, let info = probeInfo else { return }
-        guard FileManager.default.fileExists(atPath: selectedURL.path) else {
-            presentError(title: "No se encuentra el archivo", detail: "Puede haberse movido o eliminado.")
-            return
-        }
+        guard validateMovieSource(selectedURL) else { return }
+        guard validateSubtitleSource(selectedSubtitleID) else { return }
         guard airPlay.selectedDevice != nil else {
             discoveryStartTime = requestedTime
             hasError = false
@@ -1182,30 +1512,12 @@ final class StreamCoordinator {
             )
             return
         }
-        if airPlay.isCheckingAuthorization {
-            pendingStartTime = requestedTime
-            isPreparing = true
+        if airPlay.needsAuthorizationLookup {
             status = "Comprobando autorización de AirPlay…"
             detail = "AirCiller continuará automáticamente cuando macOS confirme el acceso seguro."
-            authorizationPreflight.start {
-                try await self.airPlay.refreshAuthorization()
-            } onSuccess: { [weak self] in
-                guard let self, self.selectedURL == selectedURL else { return }
-                self.isPreparing = false
-                self.continueStart(at: requestedTime)
-            } onFailure: { [weak self] error in
-                self?.isPreparing = false
-                self?.presentError(title: "No se pudo comprobar la autorización", detail: error.localizedDescription)
+            checkPlaybackAccess(for: selectedURL, at: requestedTime) { controller in
+                try await controller.refreshAuthorization()
             }
-            return
-        }
-        guard ["hevc", "h264"].contains(info.videoCodec.lowercased()) else {
-            presentError(
-                title: "Vídeo no compatible sin conversión",
-                detail: L10n.format(
-                    "El archivo usa %@. AirCiller no recodificará el vídeo sin pedirlo.",
-                    info.videoCodec.uppercased())
-            )
             return
         }
         if let subtitle = selectedSubtitle, let reason = subtitle.unsupportedReason {
@@ -1216,13 +1528,9 @@ final class StreamCoordinator {
             let authorized = playlistAudioConsent.authorizedOutput(
                 for: audio, isDirectMP4: info.isHDR && selectedSubtitle != nil, audioDelay: audioDelay)
         {
-            audioOutputMode = authorized
+            sessionAudioOutput = authorized
         }
-        guard
-            audioOutputMode.isAvailable(
-                audio: selectedAudio, isDirectMP4: info.isHDR && selectedSubtitle != nil
-            ), audioOutputMode != .losslessFLAC || (audioDelay.isFinite && abs(audioDelay) < 0.001)
-        else {
+        guard trackSettings.hasSupportedAudioOutput(audio: selectedAudio, isHDR: info.isHDR) else {
             presentError(
                 title: "Conversión de audio no disponible",
                 detail:
@@ -1235,51 +1543,14 @@ final class StreamCoordinator {
             !audio.canPassThrough
         {
             pendingStartTime = requestedTime
-            conversionReason = L10n.format(
-                "Esta pista %@ no se puede enviar sin convertir. Puedes convertir solo el audio a E-AC-3. El vídeo no cambiará.",
-                audio.codec.uppercased())
-            if canOfferLosslessAudioConversion {
-                conversionReason = L10n.text(
-                    "Esta pista necesita conversión para reproducirse. FLAC conserva las muestras y todos los canales; E-AC-3 añade pérdida y admite hasta 5.1 canales. Los objetos Atmos no se conservan. El vídeo y el archivo original no cambiarán."
-                )
-            } else if audio.codec.lowercased().hasPrefix("pcm_") {
-                conversionReason = L10n.text(
-                    "El envío de PCM original no está validado en esta ruta de AirCiller. E-AC-3 añade pérdida. Para conservar las muestras, cancela y elige FLAC sin pérdida en las opciones de audio, si está disponible. El vídeo y el archivo original no cambiarán."
-                )
-            } else if audio.codec.lowercased() == "flac" {
-                conversionReason = L10n.format(
-                    "La distribución de canales FLAC (%@) no se conserva con el empaquetado actual. Elige otra pista o autoriza convertir solo el audio a E-AC-3. No se cambiará el vídeo ni el archivo original.",
-                    audio.channelLayout ?? L10n.text("Desconocido"))
-            }
-            transitionPower.begin()
-            status = "Esperando autorización de audio"
-            detail = "Autoriza la conversión en el Mac para continuar la playlist."
-            conversionReason +=
-                "\n\n"
-                + L10n.text(
-                    "La autorización se aplicará a los siguientes episodios de esta sesión que necesiten la misma conversión. Se borrará al detener o elegir otra reproducción."
-                )
-            showConversionAlert = true
+            requestAudioConversion(for: audio)
             return
         }
         if airPlay.needsAuthorizationValidation {
-            pendingStartTime = requestedTime
-            isPreparing = true
             status = L10n.format("Comprobando autorización con %@…", airPlay.destinationName)
             detail = "Se comprueba el acceso antes de preparar la película."
-            authorizationPreflight.start {
-                try await self.airPlay.validateAuthorization()
-            } onSuccess: { [weak self] in
-                guard let self, self.selectedURL == selectedURL else { return }
-                self.isPreparing = false
-                self.continueStart(at: requestedTime)
-            } onFailure: { [weak self] error in
-                guard let self else { return }
-                self.isPreparing = false
-                if self.requestAuthorizationRenewalIfNeeded(error, retryAt: requestedTime) {
-                    return
-                }
-                self.presentError(title: "No se pudo comprobar la autorización", detail: error.localizedDescription)
+            checkPlaybackAccess(for: selectedURL, at: requestedTime) { controller in
+                try await controller.validateAuthorization()
             }
             return
         }
@@ -1295,6 +1566,29 @@ final class StreamCoordinator {
             beginDirectHDRSubtitleStreaming(url: selectedURL, info: info, requestedTime: requestedTime)
         } else {
             beginStreaming(url: selectedURL, info: info, requestedTime: requestedTime)
+        }
+    }
+
+    private func checkPlaybackAccess(
+        for movie: URL, at requestedTime: Double,
+        operation: @escaping @MainActor (AirPlayController) async throws -> Void
+    ) {
+        let destinationID = airPlay.selectedDeviceID
+        pendingStartTime = requestedTime
+        isPreparing = true
+        authorizationPreflight.start { [airPlay] in
+            // Discovery can finish before this task even begins.
+            guard airPlay.selectedDeviceID == destinationID else { throw DirectAirPlayError.destinationChanged }
+            try await operation(airPlay)
+            guard airPlay.selectedDeviceID == destinationID else { throw DirectAirPlayError.destinationChanged }
+        } onSuccess: { [weak self] in
+            guard let self, self.selectedURL == movie else { return }
+            self.isPreparing = false
+            self.continueStart(at: requestedTime)
+        } onFailure: { [weak self] error in
+            guard let self, self.selectedURL == movie else { return }
+            self.isPreparing = false
+            self.handleStartFailure(error, title: "No se pudo comprobar la autorización", retryAt: requestedTime)
         }
     }
 
@@ -1329,30 +1623,99 @@ final class StreamCoordinator {
         }
     }
 
+    private func requestAudioConversion(for audio: AudioTrack, edit: TrackSettings? = nil) {
+        pendingTrackEdit = edit
+        conversionReason = L10n.format(
+            "La pista %@ necesita conversión. E-AC-3 tiene pérdida y admite hasta 5.1 canales. El vídeo y el archivo original no cambian.",
+            audio.codec.uppercased())
+        if canOfferLosslessAudioConversion {
+            conversionReason = L10n.text(
+                "Esta pista necesita conversión para reproducirse. FLAC conserva las muestras y todos los canales; E-AC-3 añade pérdida y admite hasta 5.1 canales. Los objetos Atmos no se conservan. El vídeo y el archivo original no cambiarán."
+            )
+        } else if audio.codec.lowercased().hasPrefix("pcm_") {
+            conversionReason = L10n.text(
+                "El envío de PCM original no está validado en esta ruta de AirCiller. E-AC-3 añade pérdida. Para conservar las muestras, cancela y elige FLAC sin pérdida en las opciones de audio, si está disponible. El vídeo y el archivo original no cambiarán."
+            )
+        } else if audio.codec.lowercased() == "flac" {
+            conversionReason = L10n.format(
+                "La distribución de canales FLAC (%@) no se conserva con el empaquetado actual. Elige otra pista o autoriza convertir solo el audio a E-AC-3. No se cambiará el vídeo ni el archivo original.",
+                audio.channelLayout ?? L10n.text("Desconocido"))
+        }
+        if edit == nil {
+            transitionPower.begin()
+            status = "Esperando autorización de audio"
+            detail = "Autoriza la conversión en el Mac para continuar la playlist."
+        }
+        showConversionAlert = true
+    }
+
+    private func acceptAudioChoice(_ apply: (AudioTrack) -> Void) {
+        guard showConversionAlert, let audio = remoteConversionAudio, audio == audioForConversion else { return }
+        let edit = pendingTrackEdit
+        showConversionAlert = false
+        guard let selectedURL, validateMovieSource(selectedURL) else {
+            playbackRequest?.declined = true
+            return
+        }
+        if let edit {
+            // The network, source or available space may have changed while
+            // the sheet was open. Do not grant consent for a rejected edit.
+            trackChangeIssue = trackEditIssue(edit)?.message
+            guard trackChangeIssue == nil else {
+                playbackRequest?.declined = true
+                return
+            }
+            trackSettings = edit
+        }
+        apply(audio)
+        if edit != nil {
+            // Use the movie clock at acceptance, not when the panel opened.
+            start(at: moviePosition, request: playbackRequest ?? PlaybackRequest())
+        } else {
+            continueStart(at: pendingStartTime)
+        }
+    }
+
     func confirmAudioConversion(to mode: AudioOutputMode = .compatible, rememberForPlaylist: Bool = true) {
         guard mode == .compatible || (mode == .losslessFLAC && canOfferLosslessAudioConversion)
         else { return }
-        showConversionAlert = false
-        if rememberForPlaylist, let audio = selectedAudio {
-            playlistAudioConsent.authorize(audio: audio, output: mode)
-        } else {
-            playlistAudioConsent.reset()
+        acceptAudioChoice { audio in
+            if rememberForPlaylist {
+                playlistAudioConsent.authorize(audio: audio, output: mode)
+            } else {
+                playlistAudioConsent.reset()
+            }
+            sessionAudioOutput = mode
         }
-        audioOutputMode = mode
-        continueStart(at: pendingStartTime)
+    }
+
+    var unchangedOriginalID: String? {
+        guard var edit = pendingTrackEdit, let selectedAudio, selectedAudio.canPassThrough else { return nil }
+        // Keep the action if this same soundtrack would also change a
+        // subtitle, a delay or an explicitly converted output.
+        edit.audioID = selectedAudio.id
+        return edit == trackSettings ? selectedAudio.id : nil
     }
 
     func useOriginalAlternative(_ track: AudioTrack) {
-        guard selectedAudio?.originalAlternatives(in: audioTracks).contains(track) == true else { return }
-        showConversionAlert = false
-        playlistAudioConsent.reset()
-        selectedAudioID = track.id
-        audioOutputMode = .original
-        continueStart(at: pendingStartTime)
+        guard audioForConversion?.originalAlternatives(in: audioTracks).contains(track) == true else { return }
+        if track.id == unchangedOriginalID {
+            cancelAudioConversion()
+            return
+        }
+        acceptAudioChoice { _ in
+            playlistAudioConsent.reset()
+            selectedAudioID = track.id
+            audioOutputMode = .original
+        }
     }
 
     func cancelAudioConversion() {
+        guard showConversionAlert else { return }
+        let editing = pendingTrackEdit != nil
         showConversionAlert = false
+        playbackRequest?.declined = true
+        if editing { return }
         playlistAudioConsent.reset()
         transitionPower.end()
         status = "Conversión cancelada"
@@ -1361,7 +1724,7 @@ final class StreamCoordinator {
 
     func resolveRemoteConversion(decisionID: UUID, approve: Bool, equivalentEpisodes: Bool) -> Bool {
         guard showConversionAlert, remoteConversionDecisionID == decisionID,
-            let expectedAudio = remoteConversionAudio, expectedAudio == selectedAudio
+            let expectedAudio = remoteConversionAudio, expectedAudio == audioForConversion
         else { return false }
         if approve {
             confirmAudioConversion(to: .compatible, rememberForPlaylist: equivalentEpisodes)
@@ -1371,10 +1734,114 @@ final class StreamCoordinator {
         return true
     }
 
-    func applyTrackSettings() {
-        if let subtitle = selectedSubtitle, let reason = subtitle.unsupportedReason {
-            presentError(title: "Subtítulo no disponible todavía", detail: reason)
-            return
+    // Track IDs are stream indices in one particular file. Do not send them
+    // (or a conversion decision) to a replacement at the same path.
+    private func validateMovieSource(_ url: URL) -> Bool {
+        let current = Self.movieSource(url)
+        if let current, current == probedSource {
+            movieFileIssue = nil
+            unavailableLibraryPaths.remove(url.path)
+            return true
+        }
+        let missing = current == nil
+        trackChangeIssue = nil
+        if isStreaming {
+            movieFileIssue = L10n.text(
+                missing
+                    ? "Falta el vídeo original. Vuelve a conectar el disco y aplica los cambios de nuevo."
+                    : "El vídeo original ha cambiado. Para cambiar de pista, detén la reproducción y vuelve a abrirlo.")
+        } else {
+            if missing { unavailableLibraryPaths.insert(url.path) }
+            mediaAnalysisTasks.cancelAll()
+            playlistAudioConsent.reset()
+            clearAnalysis()
+            presentError(
+                title: missing ? "No se encuentra el archivo" : "El archivo ha cambiado",
+                detail: missing
+                    ? "Puede haberse movido o eliminado." : "Vuelve a analizar el vídeo para comprobar sus pistas."
+            )
+        }
+        return false
+    }
+
+    private func subtitleSourceIssue(_ id: String?) -> String? {
+        guard let id else { return nil }
+        guard let track = subtitleTracks.first(where: { $0.id == id }) else {
+            return L10n.text("La pista de subtítulos ya no está disponible. Elige otra en Audio y subtítulos.")
+        }
+        return track.externalFileIssue()
+    }
+
+    private func validateSubtitleSource(_ id: String?) -> Bool {
+        trackChangeIssue = subtitleSourceIssue(id)
+        guard let trackChangeIssue else { return true }
+        if !isStreaming {
+            presentError(title: "No se pueden leer los subtítulos", detail: trackChangeIssue)
+        }
+        return false
+    }
+
+    enum TrackEditIssue {
+        case missingTrack(String)
+        case unavailable(String)
+
+        var message: String {
+            switch self {
+            case .missingTrack(let text), .unavailable(let text): text
+            }
+        }
+    }
+
+    private func trackEditIssue(_ settings: TrackSettings) -> TrackEditIssue? {
+        if let reason = subtitleSourceIssue(settings.subtitleID)
+            ?? subtitleTracks.first(where: { $0.id == settings.subtitleID })?.unsupportedReason
+        {
+            return .missingTrack(reason)
+        }
+        let audio = audioTracks.first { $0.id == settings.audioID }
+        if settings.audioID != nil, audio == nil {
+            return .missingTrack(
+                L10n.text("La pista de audio ya no está disponible. Elige otra en Audio y subtítulos."))
+        }
+        guard settings.hasSupportedAudioOutput(audio: audio, isHDR: probeInfo?.isHDR) else {
+            return .unavailable(
+                L10n.text("No se puede aplicar esta salida de audio. Elige otro formato o restablece la sincronía."))
+        }
+        guard isStreaming else { return nil }
+        guard network.isReady, airPlay.selectedDevice != nil else {
+            return .unavailable(L10n.text("Comprueba la conexión y vuelve a aplicar los cambios."))
+        }
+        if let info = probeInfo, info.isHDR, settings.subtitleID != nil,
+            let reason = Self.storagePreflightError(fileSize: info.fileSize, sizeMultiplier: 1.12)
+        {
+            return .unavailable(reason)
+        }
+        return nil
+    }
+
+    @discardableResult
+    func applyTrackSettings(
+        _ proposed: TrackSettings? = nil, onTrackIssue: (TrackEditIssue) -> Void = { _ in }
+    ) -> Bool {
+        if let proposed, !commandAvailability.canEditTracks || proposed == trackSettings { return false }
+        let settings = proposed ?? trackSettings
+        guard probeInfo != nil, let selectedURL, validateMovieSource(selectedURL) else { return false }
+        // A rejected draft is not a failed Play. Only the editor (or remote
+        // caller) needs to know; keep any existing session error intact.
+        if let reason = trackEditIssue(settings) {
+            onTrackIssue(reason)
+            return false
+        }
+        trackChangeIssue = nil
+        if let proposed {
+            if isStreaming, proposed.audioOutputMode == .original,
+                let audio = audioTracks.first(where: { $0.id == proposed.audioID }), !audio.canPassThrough
+            {
+                playbackRequest = PlaybackRequest()
+                requestAudioConversion(for: audio, edit: proposed)
+                return true
+            }
+            trackSettings = proposed
         }
         if isStreaming || isPreparing {
             let target = moviePosition
@@ -1386,6 +1853,7 @@ final class StreamCoordinator {
             status = "Pistas preparadas"
             detail = "Los cambios se aplicarán al iniciar la reproducción."
         }
+        return true
     }
 
     func togglePlayback() {
@@ -1414,6 +1882,7 @@ final class StreamCoordinator {
         if isStreaming {
             status = L10n.format("Saltando a %@…", TimeFormatting.duration(target))
             detail = "Cambiando de posición…"
+            awaitingSeekPosition = true
             airPlay.seek(to: target)
         }
     }
@@ -1450,33 +1919,25 @@ final class StreamCoordinator {
         remoteControlSessionID = UUID()
         remoteReceiverObservation = nil
         preparedPlaybackInformation = nil
+        sessionAudioOutput = nil
         if !preservingPlaylist {
             playlistAudioConsent.reset()
             remoteSessionAudioLanguage = nil
             remoteSessionSubtitleLanguage = nil
         }
         if !preservingTransition { transitionPower.end() }
-        saveCurrentPosition(force: true)
-        activeAnalysisID = nil
-        isAnalyzing = false
+        saveStoppedPosition()
+        activeAnalysis = nil
         automaticStartWait.cancel()
         discoveryStartTime = nil
         discoveryNeedsRetry = false
         mediaAnalysisTasks.cancelAll()
-        streamTask?.cancel()
-        streamTask = nil
         cancelAuthorizationPreflight()
         airPlay.cancelPairing()
         showConversionAlert = false
-        player.pause()
-        player.replaceCurrentItem(with: nil)
-        airPlay.stop(silently: true)
         cleanupRuntime()
-        isPreparing = false
-        isStreaming = false
-        isPlaying = false
-        preparationProgress = 0
         if resetStatus {
+            airPlay.cancelAuthorizationLookup()
             hasError = false
             status = selectedURL == nil ? "Listo" : "Detenido"
             detail =
@@ -1487,13 +1948,76 @@ final class StreamCoordinator {
     }
 
     func playQueueItem(_ item: QueueMediaItem) {
-        guard libraryFileExists(item.url) else { return }
-        loadVideo(item.url, autoStart: true)
+        playLibraryItem(item.url)
+    }
+
+    // Remote callers cannot use a modal Locate File alert on the Mac.
+    func requestRemotePlayback(_ item: QueueMediaItem, fromBeginning: Bool) -> Bool {
+        playLibraryItem(item.url, action: fromBeginning ? .restart : .play, offerToLocate: false)
+    }
+
+    var playbackStartPending: Bool {
+        activeAnalysis?.autoStart == true || isWaitingToStart || isPreparing || showConversionAlert
+            || airPlay.isPairingPresented
+    }
+
+    private enum LibraryPlay: Equatable {
+        case play
+        case continueSeason(at: Double)
+        case restart
+    }
+
+    @discardableResult
+    private func playLibraryItem(_ url: URL, action: LibraryPlay = .play, offerToLocate: Bool = true) -> Bool {
+        guard !libraryNeedsRecovery else { return false }
+        if selectedURL == url, action != .restart {
+            if isStreaming {
+                if !isPlaying { togglePlayback() }
+                return true
+            }
+            if isAnalyzing {
+                // A first Play during the initial probe promotes it to autoplay.
+                // Subsequent clicks must not restart that same probe.
+                if activeAnalysis?.autoStart == false {
+                    transitionPower.begin()
+                    playbackRequest = PlaybackRequest()
+                    activeAnalysis?.autoStart = true
+                }
+                return true
+            }
+            if playbackStartPending { return true }
+        }
+        guard libraryFileExists(url, offerToLocate: offerToLocate) else { return false }
+        let position: Double? =
+            switch action {
+            case .play: nil
+            case .continueSeason(let time): time
+            case .restart: 0
+            }
+        if selectedURL == url, probeInfo != nil, let probedSource, Self.movieSource(url) == probedSource {
+            // Restart ends session permission, not the inspector's choices for this file.
+            if action == .restart { stop() }
+            let watched = queueItems.first(where: { $0.path == url.path })?.watched == true
+            let resume = position ?? (watched ? 0 : moviePosition)
+            currentTime = LibraryProgress.restartsAtBeginning(resume, duration: movieDuration) ? 0 : resume
+            removedCurrentRecent = false
+            touchRecent(url: url, duration: movieDuration, position: currentTime)
+            start()
+            return true
+        }
+        loadVideo(url, autoStart: true, startingAt: position)
+        return true
+    }
+
+    var libraryAnalysis: LibraryProgress.Analysis? {
+        guard let selectedURL, let probeInfo else { return nil }
+        return .init(path: selectedURL.path, duration: probeInfo.duration)
     }
 
     func continuation(forSeason id: String) -> SeasonContinuation? {
         guard seasonFolders.contains(where: { $0.id == id }) else { return nil }
-        return SeasonContinuation.target(seasonID: id, items: queueItems, recent: recentItems)
+        return SeasonContinuation.target(
+            seasonID: id, items: queueItems, recent: recentItems, analysis: libraryAnalysis)
     }
 
     var canContinueSeason: Bool {
@@ -1502,51 +2026,29 @@ final class StreamCoordinator {
     }
 
     @discardableResult
-    func continueSeason(_ id: String) -> Bool {
-        guard canContinueSeason, let target = continuation(forSeason: id) else { return false }
-        if selectedURL == target.item.url, isStreaming {
-            if !isPlaying { togglePlayback() }
-            return true
-        }
-        guard libraryFileExists(target.item.url) else { return false }
-        loadVideo(target.item.url, autoStart: true, startingAt: target.position)
-        return true
+    func continueSeason(_ id: String, expecting itemID: String? = nil) -> Bool {
+        guard canContinueSeason, let target = continuation(forSeason: id),
+            itemID == nil || itemID == target.item.id
+        else { return false }
+        return playLibraryItem(target.item.url, action: .continueSeason(at: target.position))
     }
 
     func playQueueItemFromBeginning(_ item: QueueMediaItem) {
-        guard libraryFileExists(item.url) else { return }
-        loadVideo(item.url, autoStart: true, startingAt: 0)
+        playLibraryItem(item.url, action: .restart)
     }
 
     func playRecentFromBeginning(_ item: RecentMediaItem) {
-        guard libraryFileExists(item.url) else { return }
-        loadVideo(item.url, autoStart: true, startingAt: 0)
+        playLibraryItem(item.url, action: .restart)
     }
 
     func removeQueueItem(_ item: QueueMediaItem) {
-        guard !libraryNeedsRecovery else { return }
-        guard let removedIndex = queueItems.firstIndex(where: { $0.id == item.id }) else { return }
+        guard !libraryNeedsRecovery, queueItems.contains(where: { $0.id == item.id }) else { return }
         let previousItems = queueItems
-        let previousFocus = focusedQueueItemID
-        queueItems.removeAll(where: { $0.id == item.id })
+        let next = focusedQueueItemID == item.id ? focusedQueueOrder?.neighbourAfterRemoval : focusedQueueRow
+        queueItems.removeAll { $0.id == item.id }
         HistoryStore.saveQueue(queueItems)
-        registerQueueUndo(before: previousItems, focus: previousFocus, actionName: "Quitar de la playlist")
-        if focusedQueueItemID == item.id {
-            let replacementIndex = min(removedIndex, max(queueItems.count - 1, 0))
-            guard queueItems.indices.contains(replacementIndex) else {
-                clearQueueFocus()
-                return
-            }
-            let replacement = queueItems[replacementIndex]
-            if let season = replacement.seasonID, seasonFolders.contains(where: { $0.id == season && !$0.isExpanded }) {
-                focusQueueSeason(season)
-            } else {
-                focusQueueItem(replacement)
-            }
-        }
-        if let focusedQueueSeasonID, !queueItems.contains(where: { $0.seasonID == focusedQueueSeasonID }) {
-            self.focusedQueueSeasonID = nil
-        }
+        registerQueueUndo(before: previousItems, actionName: "Quitar de la playlist")
+        focusedQueueRow = visibleQueueRow(next)
     }
 
     func setLibraryUndoManager(_ manager: UndoManager?) {
@@ -1555,32 +2057,71 @@ final class StreamCoordinator {
         libraryUndoManager = manager
     }
 
-    private func registerQueueUndo(before items: [QueueMediaItem], focus: String?, actionName: String) {
+    // Only the Undo actions own this bookmark. Removing an entry does not
+    // stop playback, and the same opening can be removed from both lists.
+    @MainActor private final class RemovedPlayback {
+        let path: String
+        var position: Double = 0
+        var duration: Double = 0
+        var finished = false
+
+        init(path: String) { self.path = path }
+    }
+
+    private func playbackRemovedBy<Item>(_ edit: LibraryListUndo<Item>) -> RemovedPlayback? where Item.ID == String {
+        guard !edit.restoredItems.isEmpty, let path = selectedURL?.path,
+            edit.restoredItems.contains(where: { $0.id == path })
+        else { return nil }
+        if let removedPlayback { return removedPlayback }
+        let playback = RemovedPlayback(path: path)
+        removedPlayback = playback
+        return playback
+    }
+
+    private func rememberRemovedPlayback() {
+        guard let removedPlayback, movieDuration > 0 else { return }
+        removedPlayback.position = bookmarkPosition
+        removedPlayback.duration = movieDuration
+    }
+
+    private func registerQueueUndo(before items: [QueueMediaItem], actionName: String, removedSeason: String? = nil) {
         guard let edit = LibraryListUndo(before: items, after: queueItems) else { return }
-        registerQueueUndo(edit, focus: focus, seasonFocus: focusedQueueSeasonID, actionName: actionName)
+        registerQueueUndo(edit, focus: focusedQueueRow, actionName: actionName, removedSeason: removedSeason)
     }
 
     private func registerQueueUndo(
-        _ edit: LibraryListUndo<QueueMediaItem>, focus: String?, seasonFocus: String?, actionName: String
+        _ edit: LibraryListUndo<QueueMediaItem>, focus: QueueOrdering.Row?, actionName: String, removedSeason: String?
     ) {
-        libraryUndoManager?.registerUndo(withTarget: self) { coordinator in
+        // A manual move or removal (including Undo/Redo) wins over a pending scan.
+        queueEdit &+= 1
+        if isImportingLibrary {
+            for item in edit.restoredItems { removalsDuringImport[item.path] = queueEdit }
+            if let removedSeason {
+                // Removing a season also excludes episodes the scan has yet to discover.
+                removalsDuringImport[removedSeason] = edit.restoredItems.isEmpty ? nil : queueEdit
+            }
+        }
+        libraryUndoManager?.registerUndo(withTarget: self) { [playback = playbackRemovedBy(edit)] coordinator in
             MainActor.assumeIsolated {
-                coordinator.applyQueueUndo(edit, focus: focus, seasonFocus: seasonFocus, actionName: actionName)
+                coordinator.registerQueueUndo(
+                    edit.inverse(in: coordinator.queueItems), focus: coordinator.focusedQueueRow,
+                    actionName: actionName,
+                    removedSeason: removedSeason
+                )
+                coordinator.rememberRemovedPlayback()
+                coordinator.queueItems = edit.applying(to: coordinator.queueItems) { item in
+                    guard let playback, playback.path == item.id, playback.duration > 0 else { return item }
+                    var restored = item
+                    restored.lastPosition = playback.position
+                    restored.duration = playback.duration
+                    if playback.finished { restored.watched = true }
+                    return restored
+                }
+                coordinator.focusedQueueRow = coordinator.visibleQueueRow(focus)
+                HistoryStore.saveQueue(coordinator.queueItems)
             }
         }
         libraryUndoManager?.setActionName(L10n.text(actionName))
-    }
-
-    private func applyQueueUndo(
-        _ edit: LibraryListUndo<QueueMediaItem>, focus: String?, seasonFocus: String?, actionName: String
-    ) {
-        registerQueueUndo(
-            edit.inverse(in: queueItems), focus: focusedQueueItemID,
-            seasonFocus: focusedQueueSeasonID, actionName: actionName)
-        queueItems = edit.applying(to: queueItems)
-        focusedQueueItemID = focus.flatMap { id in queueItems.contains { $0.id == id } ? id : nil }
-        focusedQueueSeasonID = seasonFocus.flatMap { id in queueItems.contains { $0.seasonID == id } ? id : nil }
-        HistoryStore.saveQueue(queueItems)
     }
 
     private func registerRecentUndo(before items: [RecentMediaItem], focus: String?, actionName: String) {
@@ -1589,30 +2130,71 @@ final class StreamCoordinator {
     }
 
     private func registerRecentUndo(_ edit: LibraryListUndo<RecentMediaItem>, focus: String?, actionName: String) {
-        libraryUndoManager?.registerUndo(withTarget: self) { coordinator in
+        libraryUndoManager?.registerUndo(withTarget: self) { [playback = playbackRemovedBy(edit)] coordinator in
             MainActor.assumeIsolated {
-                coordinator.applyRecentUndo(edit, focus: focus, actionName: actionName)
+                coordinator.applyRecentUndo(edit, focus: focus, actionName: actionName, playback: playback)
             }
         }
         libraryUndoManager?.setActionName(L10n.text(actionName))
     }
 
-    private func applyRecentUndo(_ edit: LibraryListUndo<RecentMediaItem>, focus: String?, actionName: String) {
+    private func applyRecentUndo(
+        _ edit: LibraryListUndo<RecentMediaItem>, focus: String?, actionName: String, playback: RemovedPlayback?
+    ) {
         registerRecentUndo(edit.inverse(in: recentItems), focus: focusedRecentItemID, actionName: actionName)
-        recentItems = edit.applying(to: recentItems, maximumCount: HistoryStore.maximumRecentItems)
+        rememberRemovedPlayback()
+        recentItems = edit.applying(to: recentItems, maximumCount: HistoryStore.maximumRecentItems) { item in
+            guard let playback, playback.path == item.id, playback.duration > 0 else { return item }
+            var restored = item
+            restored.duration = playback.duration
+            restored.lastPosition =
+                LibraryProgress.restartsAtBeginning(playback.position, duration: playback.duration)
+                ? 0 : playback.position
+            return restored
+        }
         focusedRecentItemID = focus.flatMap { id in recentItems.contains { $0.id == id } ? id : nil }
+        saveEditedRecents()
+    }
+
+    // Removing the current entry lasts for this opening, including late
+    // analysis and Stop. Undo restores the latest position, not a stale one.
+    private func saveEditedRecents() {
+        if let selectedURL {
+            removedCurrentRecent = !recentItems.contains { $0.path == selectedURL.path }
+        }
         HistoryStore.saveRecent(recentItems)
     }
 
+    // Folding a season isn't an undoable edit. Restore focus to the visible
+    // parent if an episode was folded away since the edit.
+    private func visibleQueueRow(_ row: QueueOrdering.Row?) -> QueueOrdering.Row? {
+        guard libraryTab == .playlist else { return nil }
+        switch row {
+        case .item(let id):
+            guard let item = queueItems.first(where: { $0.id == id }) else { return nil }
+            if let seasonID = item.seasonID, seasonFolders.contains(where: { $0.id == seasonID && !$0.isExpanded }) {
+                return .season(seasonID)
+            }
+            return row
+        case .season(let id):
+            guard seasonFolders.contains(where: { $0.id == id }), queueItems.contains(where: { $0.seasonID == id })
+            else { return nil }
+            return row
+        case nil:
+            return nil
+        }
+    }
+
     func focusQueueItem(_ item: QueueMediaItem) {
-        guard queueItems.contains(where: { $0.id == item.id }) else { return }
-        focusedQueueItemID = item.id
-        focusedQueueSeasonID = nil
+        guard let row = visibleQueueRow(.item(item.id)) else { return }
+        focusedQueueRow = row
     }
 
     @discardableResult
     func setDisplayTitle(_ text: String?, for id: String) -> Bool {
-        guard !libraryNeedsRecovery, !isImportingLibrary,
+        // A pending scan preserves existing rows, including explicit additions
+        // from the same drop. Undo and an already open editor can finish safely.
+        guard !libraryNeedsRecovery,
             let index = queueItems.firstIndex(where: { $0.id == id })
         else { return false }
         let value = text.flatMap(EpisodePresentation.validCorrection)
@@ -1629,23 +2211,17 @@ final class StreamCoordinator {
     }
 
     func focusQueueSeason(_ id: String) {
-        guard seasonFolders.contains(where: { $0.id == id }), queueItems.contains(where: { $0.seasonID == id }) else {
-            return
-        }
-        focusedQueueItemID = nil
-        focusedQueueSeasonID = id
+        guard let row = visibleQueueRow(.season(id)) else { return }
+        focusedQueueRow = row
     }
 
     func clearQueueFocus() {
-        focusedQueueItemID = nil
-        focusedQueueSeasonID = nil
+        focusedQueueRow = nil
     }
 
     private var focusedQueueOrder: QueueOrdering? {
-        guard !libraryNeedsRecovery else { return nil }
-        if let focusedQueueSeasonID { return QueueOrdering(queueItems, row: .season(focusedQueueSeasonID)) }
-        guard let focusedQueueItemID else { return nil }
-        return QueueOrdering(queueItems, row: .item(focusedQueueItemID))
+        guard libraryTab == .playlist, !libraryNeedsRecovery, let focusedQueueRow else { return nil }
+        return QueueOrdering(queueItems, row: focusedQueueRow)
     }
 
     var canMoveFocusedQueueItemUp: Bool { focusedQueueOrder?.canMoveUp == true }
@@ -1658,7 +2234,7 @@ final class StreamCoordinator {
 
     @discardableResult
     func moveQueueRow(_ row: QueueOrdering.Row, before destinationID: String?) -> Bool {
-        guard !libraryNeedsRecovery else { return false }
+        guard libraryTab == .playlist, !libraryNeedsRecovery else { return false }
         return applyQueueOrder(QueueOrdering(queueItems, row: row)?.moving(before: destinationID))
     }
 
@@ -1667,20 +2243,18 @@ final class StreamCoordinator {
         let previousItems = queueItems
         queueItems = reordered
         HistoryStore.saveQueue(queueItems)
-        registerQueueUndo(before: previousItems, focus: focusedQueueItemID, actionName: "Ordenar la playlist")
+        registerQueueUndo(before: previousItems, actionName: "Ordenar la playlist")
         return true
     }
 
     func clearQueue() {
-        guard !libraryNeedsRecovery else { return }
+        guard !libraryNeedsRecovery, !isImportingLibrary else { return }
         playlistAudioConsent.reset()
         let previousItems = queueItems
-        let previousFocus = focusedQueueItemID
         queueItems.removeAll()
-        focusedQueueItemID = nil
         HistoryStore.saveQueue(queueItems)
-        registerQueueUndo(before: previousItems, focus: previousFocus, actionName: "Vaciar la playlist")
-        focusedQueueSeasonID = nil
+        registerQueueUndo(before: previousItems, actionName: "Vaciar la playlist")
+        clearQueueFocus()
     }
 
     func removeRecent(_ item: RecentMediaItem) {
@@ -1694,7 +2268,7 @@ final class StreamCoordinator {
             focusedRecentItemID =
                 recentItems.indices.contains(replacementIndex) ? recentItems[replacementIndex].id : nil
         }
-        HistoryStore.saveRecent(recentItems)
+        saveEditedRecents()
         registerRecentUndo(before: previousItems, focus: previousFocus, actionName: "Quitar de Recientes")
     }
 
@@ -1704,8 +2278,26 @@ final class StreamCoordinator {
         let previousFocus = focusedRecentItemID
         recentItems.removeAll()
         focusedRecentItemID = nil
-        HistoryStore.saveRecent(recentItems)
+        saveEditedRecents()
         registerRecentUndo(before: previousItems, focus: previousFocus, actionName: "Borrar historial")
+    }
+
+    var sessionEpisode: EpisodePresentation.SessionTitle? {
+        guard let url = selectedURL, unavailableSessionItem == nil else { return nil }
+        return EpisodePresentation.sessionTitle(for: url, in: queueItems)
+    }
+
+    var unavailableSessionItem: QueueMediaItem? {
+        guard let url = selectedURL, probeInfo == nil, !isAnalyzing, unavailableLibraryPaths.contains(url.path)
+        else { return nil }
+        return queueItems.first { $0.path == url.path }
+    }
+
+    func reanalyzeSelection(_ url: URL) {
+        guard url == selectedURL, !libraryNeedsRecovery, probeInfo == nil, !isAnalyzing,
+            !unavailableLibraryPaths.contains(url.path) || libraryFileExists(url)
+        else { return }
+        loadVideo(url, autoStart: false)
     }
 
     private func libraryFileExists(_ url: URL, offerToLocate: Bool = true) -> Bool {
@@ -1720,12 +2312,6 @@ final class StreamCoordinator {
                 alert.addButton(withTitle: L10n.text("Cancelar"))
                 alert.addButton(withTitle: L10n.text("Localizar archivo…"))
                 if alert.runModal() == .alertSecondButtonReturn { locateLibraryFile(url) }
-            } else {
-                presentError(
-                    title: "Archivo no disponible",
-                    detail:
-                        "La siguiente película no está disponible. Conecta el disco o localiza el archivo desde la biblioteca."
-                )
             }
             return false
         }
@@ -1769,7 +2355,7 @@ final class StreamCoordinator {
         if oldURL.path != newURL.path { libraryUndoManager?.removeAllActions(withTarget: self) }
         recentItems = relocated.recent
         queueItems = relocated.queue
-        if focusedQueueItemID == oldURL.path { focusedQueueItemID = newURL.path }
+        if focusedQueueItemID == oldURL.path { focusedQueueRow = .item(newURL.path) }
         if focusedRecentItemID == oldURL.path { focusedRecentItemID = newURL.path }
         unavailableLibraryPaths.remove(oldURL.path)
         unavailableLibraryPaths.remove(newURL.path)
@@ -1806,12 +2392,8 @@ final class StreamCoordinator {
         duration: Double,
         status preparationStatus: String,
         detail preparationDetail: String
-    ) -> (id: UUID, startTime: Double) {
-        streamTask?.cancel()
-        player.pause()
-        player.replaceCurrentItem(with: nil)
-        airPlay.stop(silently: true)
-        cleanupRuntime()
+    ) -> (id: UUID, startTime: Double, destinationID: String?) {
+        cleanupRuntime(preservingRequest: true)
         resetStreamSessionMetrics()
 
         let sessionID = UUID()
@@ -1828,7 +2410,9 @@ final class StreamCoordinator {
         preparationProgress = 0
         status = L10n.text(preparationStatus)
         detail = L10n.text(preparationDetail)
-        return (sessionID, startTime)
+        // A discovery result may change the picker while preparing the movie.
+        // That is not a request to send it to the newly discovered receiver.
+        return (sessionID, startTime, airPlay.selectedDeviceID)
     }
 
     private func beginDirectHDRSubtitleStreaming(url: URL, info: MediaProbe, requestedTime: Double) {
@@ -1950,7 +2534,8 @@ final class StreamCoordinator {
                         if info.colorTransfer?.lowercased() == "smpte2084"
                             && (!info.isDolbyVision || isHDR10CompatibleDolbyVision)
                         {
-                            try HDRConfigurationInjector.injectStaticMetadataIntoDirectFile(outputURL)
+                            try HDRConfigurationInjector.injectStaticMetadataIntoDirectFile(
+                                outputURL, allowHDR10Boxes: !info.isDolbyVision)
                         }
                     },
                     validate: {
@@ -2010,29 +2595,13 @@ final class StreamCoordinator {
                 try Task.checkCancellation()
                 guard self.activeSessionID == sessionID else { throw CancellationError() }
 
-                let item = AVPlayerItem(url: playbackURL)
-                item.preferredForwardBufferDuration = 12
-                let isPlayable = try await item.asset.load(.isPlayable)
-                try self.requireCurrentStreamSession(sessionID)
-                guard isPlayable else {
-                    throw AirCillerError.invalidVODPackage("AVPlayer no reconoce el MP4 HDR como reproducible.")
-                }
-                let playerDuration = try await item.asset.load(.duration).seconds
-                try self.requireCurrentStreamSession(sessionID)
-                guard playerDuration.isFinite,
-                    abs(playerDuration - prepared.duration) <= max(2.5, info.duration * 0.002)
-                else {
-                    throw AirCillerError.invalidVODPackage("AVPlayer no recibe la duración completa del MP4.")
-                }
-                if subtitle != nil {
-                    guard let group = try await item.asset.loadMediaSelectionGroup(for: .legible),
-                        let option = group.options.first
-                    else {
-                        throw AirCillerError.invalidVODPackage("AVPlayer no encuentra el subtítulo dentro del MP4.")
-                    }
+                let item = try await DirectPlayerPreflight.item(
+                    file: outputURL, servedAt: playbackURL, duration: prepared.duration,
+                    tolerance: max(2.5, info.duration * 0.002), hasSubtitle: subtitle != nil
+                ) {
                     try self.requireCurrentStreamSession(sessionID)
-                    item.select(option, in: group)
                 }
+                try self.requireCurrentStreamSession(sessionID)
                 // Admit only after the existing HTTP/AVPlayer duration and
                 // subtitle checks. Cache hits are immutable and never reinjected.
                 if !preparation.usedCache, let cache, let cacheKey {
@@ -2053,6 +2622,7 @@ final class StreamCoordinator {
                     "Conectando con %@…", self.airPlay.destinationName)
                 self.detail = "Enviando HDR y la pista de subtítulos integrada por AirPlay 2."
                 try await self.airPlay.startPlayback(
+                    on: session.destinationID,
                     url: playbackURL,
                     position: playableStartTime,
                     duration: prepared.duration,
@@ -2060,8 +2630,8 @@ final class StreamCoordinator {
                 )
                 try self.requireCurrentStreamSession(sessionID)
                 self.status = L10n.format("Conectando con %@…", self.airPlay.destinationName)
-                self.detail = "Esperando a que el receptor solicite el vídeo."
-                try await self.waitForReceiverMediaRequest(sessionID: sessionID)
+                self.detail = "Comprobando el acceso al vídeo."
+                try await self.waitForMediaAccess(sessionID: sessionID)
                 try self.requireCurrentStreamSession(sessionID)
                 self.authorizationRetryPolicy.reset()
 
@@ -2085,14 +2655,7 @@ final class StreamCoordinator {
                         process: sessionProcess, server: sessionServer, directory: sessionDirectory)
                     return
                 }
-                self.isPreparing = false
-                self.isStreaming = false
-                self.isPlaying = false
-                self.preparationProgress = 0
-                if self.requestAuthorizationRenewalIfNeeded(error, retryAt: startTime) {
-                    return
-                }
-                self.presentError(title: "No se pudo iniciar HDR con subtítulos", detail: error.localizedDescription)
+                self.handleStartFailure(error, title: "No se pudo iniciar HDR con subtítulos", retryAt: startTime)
             }
         }
     }
@@ -2117,8 +2680,6 @@ final class StreamCoordinator {
         // with remuxing by scanning every source packet at the same time.
         mediaAnalysisTasks.cancelDemand()
         startupTrace = PlaybackStartupTrace(sessionID: sessionID)
-        startupSpans.removeAll()
-        startupUsedCache = false
 
         let audio = selectedAudio
         let subtitle = selectedSubtitle
@@ -2241,6 +2802,7 @@ final class StreamCoordinator {
                     "Conectando con %@…", self.airPlay.destinationName)
                 self.detail = "Enviando la orden directamente por AirPlay y esperando confirmación real de duración."
                 try await self.airPlay.startPlayback(
+                    on: session.destinationID,
                     url: playbackURL,
                     position: playableStartTime,
                     duration: packagedDuration,
@@ -2251,8 +2813,8 @@ final class StreamCoordinator {
                 guard self.activeSessionID == sessionID else { throw CancellationError() }
                 self.beginStartupStage(.receiverRequest, sessionID: sessionID)
                 self.status = L10n.format("Conectando con %@…", self.airPlay.destinationName)
-                self.detail = "Esperando a que el receptor solicite el vídeo."
-                try await self.waitForReceiverMediaRequest(sessionID: sessionID)
+                self.detail = "Comprobando el acceso al vídeo."
+                try await self.waitForMediaAccess(sessionID: sessionID)
                 self.endStartupStage(.receiverRequest, sessionID: sessionID)
                 self.startupTrace?.finish(.receiverMediaRequest, sessionID: sessionID)
                 self.authorizationRetryPolicy.reset()
@@ -2302,14 +2864,7 @@ final class StreamCoordinator {
                     )
                     return
                 }
-                self.isPreparing = false
-                self.isStreaming = false
-                self.isPlaying = false
-                self.preparationProgress = 0
-                if self.requestAuthorizationRenewalIfNeeded(error, retryAt: startTime) {
-                    return
-                }
-                self.presentError(title: "No se pudo iniciar la reproducción", detail: error.localizedDescription)
+                self.handleStartFailure(error, title: "No se pudo iniciar la reproducción", retryAt: startTime)
             }
         }
     }
@@ -2450,7 +3005,9 @@ final class StreamCoordinator {
 
     private func playbackFinished() {
         guard activeSessionID != nil else { return }
+        awaitingSeekPosition = false
         currentTime = duration
+        removedPlayback?.finished = true
         saveCurrentPosition(force: true)
         if let selectedURL, let index = queueItems.firstIndex(where: { $0.path == selectedURL.path }) {
             queueItems[index].watched = true
@@ -2458,22 +3015,27 @@ final class StreamCoordinator {
         }
         transitionPower.begin()
         cleanupRuntime()
-        isStreaming = false
-        isPlaying = false
         if let selectedURL,
             let currentIndex = queueItems.firstIndex(where: { $0.path == selectedURL.path }),
             queueItems.indices.contains(currentIndex + 1)
         {
             let next = queueItems[currentIndex + 1]
             guard libraryFileExists(next.url, offerToLocate: false) else {
-                transitionPower.end()
-                playlistAudioConsent.reset()
+                stop(resetStatus: false)
+                selectUnpreparedMovie(next.url)
+                if focusedQueueItemID == queueItems[currentIndex].id { focusQueueItem(next) }
+                presentError(
+                    title: "Archivo no disponible",
+                    detail:
+                        "No se ha podido abrir el siguiente archivo. Conecta el disco y reinténtalo o elige su nueva ubicación."
+                )
                 return
             }
             loadVideo(next.url, autoStart: true, continuingPlaylist: true)
         } else {
             transitionPower.end()
             playlistAudioConsent.reset()
+            sessionAudioOutput = nil
             status = "Reproducción terminada"
             detail = "No hay otro título después en la playlist."
         }
@@ -2481,50 +3043,82 @@ final class StreamCoordinator {
 
     private func playbackStoppedByReceiver() {
         playlistAudioConsent.reset()
+        sessionAudioOutput = nil
         transitionPower.end()
-        saveCurrentPosition(force: true)
+        saveStoppedPosition()
         cleanupRuntime()
-        isPreparing = false
-        isStreaming = false
-        isPlaying = false
         status = L10n.format("Reproducción detenida desde %@", airPlay.destinationName)
-        detail = "AirCiller ha guardado el punto exacto para continuar después."
+        detail = "Puedes continuar desde la última posición guardada."
     }
 
-    private func enqueue(_ urls: [URL], seasonByMovie: [String: String] = [:]) {
-        guard !libraryNeedsRecovery, !urls.isEmpty else { return }
-        var knownPaths = Set(queueItems.map(\.path))
+    @discardableResult
+    private func enqueue(
+        _ urls: [URL], seasonByMovie: [String: String] = [:], from folder: FolderImport? = nil
+    ) -> [QueueMediaItem] {
+        guard !libraryNeedsRecovery, !urls.isEmpty else { return [] }
+        var existing = queueItems
+        var overlapping: [String: QueueMediaItem] = [:]
+        // A file dropped with its folder is already usable. Fold it into this
+        // scan's episode order without reclassifying anything from older drops.
+        if let folder, !folder.directAdditions.isEmpty, folder.queueEdit == queueEdit, !seasonByMovie.isEmpty {
+            existing.removeAll { item in
+                guard item.seasonID == nil, folder.directAdditions.contains(item.path), seasonByMovie[item.path] != nil
+                else { return false }
+                overlapping[item.path] = item
+                return true
+            }
+        }
+        var knownPaths = Set(existing.map(\.path))
         var knownSeasons = Set(seasonFolders.map(\.id))
         var additions: [QueueMediaItem] = []
         var newFolders: [SeasonFolder] = []
         for url in urls where knownPaths.insert(url.path).inserted {
             let season = seasonByMovie[url.path]
+            if let folder, !removalsDuringImport.isEmpty {
+                if let change = removalsDuringImport[url.path], change > folder.queueEdit { continue }
+                if let season, let change = removalsDuringImport[season], change > folder.queueEdit { continue }
+            }
             if let season, knownSeasons.insert(season).inserted {
                 newFolders.append(
                     SeasonFolder(
                         path: season, title: url.deletingLastPathComponent().lastPathComponent, isExpanded: true))
             }
-            additions.append(
-                QueueMediaItem(path: url.path, title: url.deletingPathExtension().lastPathComponent, seasonID: season))
+            var item =
+                overlapping[url.path]
+                ?? QueueMediaItem(path: url.path, title: url.deletingPathExtension().lastPathComponent)
+            item.seasonID = season
+            additions.append(item)
         }
-        guard !additions.isEmpty else { return }
+        guard !additions.isEmpty else { return [] }
         if !newFolders.isEmpty {
             seasonFolders.append(contentsOf: newFolders)
             HistoryStore.saveSeasons(seasonFolders)
         }
-        queueItems = QueueOrdering.appending(additions, to: queueItems)
+        queueItems = QueueOrdering.appending(additions, to: existing)
+        if !overlapping.isEmpty { focusedQueueRow = visibleQueueRow(focusedQueueRow) }
 
-        importedFileCount += additions.count
+        importedFileCount += additions.count - overlapping.count
         HistoryStore.saveQueue(queueItems)
+        return additions
     }
 
     private func touchRecent(url: URL, duration: Double, position: Double) {
+        guard !removedCurrentRecent else { return }
         if let index = recentItems.firstIndex(where: { $0.path == url.path }) {
             recentItems[index].title = url.deletingPathExtension().lastPathComponent
             recentItems[index].lastOpened = Date()
             recentItems[index].lastPosition = position
             if duration > 0 { recentItems[index].duration = duration }
         } else {
+            // Browsing order stays stable on reopen. Evict by last use, with
+            // the tail losing ties, before inserting even after a clock change.
+            if recentItems.count >= HistoryStore.maximumRecentItems,
+                let oldest = recentItems.indices.reversed().min(by: {
+                    recentItems[$0].lastOpened < recentItems[$1].lastOpened
+                })
+            {
+                recentItems.remove(at: oldest)
+            }
             recentItems.insert(
                 RecentMediaItem(
                     path: url.path,
@@ -2536,20 +3130,40 @@ final class StreamCoordinator {
                 at: 0
             )
         }
-        recentItems = Array(recentItems.prefix(HistoryStore.maximumRecentItems))
         if let focusedRecentItemID, !recentItems.contains(where: { $0.id == focusedRecentItemID }) {
             self.focusedRecentItemID = nil
         }
         HistoryStore.saveRecent(recentItems)
     }
 
+    private var recentPosition: Double {
+        LibraryProgress.restartsAtBeginning(moviePosition, duration: movieDuration) ? 0 : moviePosition
+    }
+
+    private func saveStoppedPosition() {
+        if awaitingSeekPosition { currentTime = presentationPosition(forMovie: bookmarkPosition) }
+        saveCurrentPosition(force: true)
+    }
+
+    private func interruptPlayback() {
+        // The slider can be ahead of the receiver. Save before cleanup drops
+        // the confirmed position and converts the clock back to movie time.
+        if isStreaming, let recoveryMoviePosition {
+            currentTime = presentationPosition(forMovie: recoveryMoviePosition)
+            saveCurrentPosition(force: true)
+        }
+        cleanupRuntime()
+    }
+
     private func saveCurrentPosition(force: Bool) {
         guard let selectedURL, duration > 0 else { return }
-        if !force, Date().timeIntervalSince(lastHistorySave) < 5 { return }
-        lastHistorySave = Date()
+        let now = ProcessInfo.processInfo.systemUptime
+        if !force, awaitingSeekPosition || now - lastHistorySave < 5 { return }
+        lastHistorySave = now
+        rememberRemovedPlayback()
         let position = moviePosition
         let originalDuration = movieDuration
-        let storedPosition = position >= originalDuration - 30 ? 0 : position
+        let storedPosition = recentPosition
         if let index = queueItems.firstIndex(where: { $0.path == selectedURL.path }) {
             queueItems[index].lastPosition = position
             queueItems[index].duration = originalDuration
@@ -2573,14 +3187,17 @@ final class StreamCoordinator {
         self.detail = detail
     }
 
-    private func requestAuthorizationRenewalIfNeeded(_ error: Error, retryAt: Double) -> Bool {
-        guard let directError = error as? DirectAirPlayError,
-            case .authorizationRequired = directError
-        else {
-            return false
+    private func handleStartFailure(_ error: Error, title: String, retryAt: Double) {
+        switch error {
+        case DirectAirPlayError.authorizationRequired:
+            requestAuthorizationRenewal(retryAt: retryAt)
+        case DirectAirPlayError.destinationChanged:
+            presentError(
+                title: error.localizedDescription,
+                detail: "Elige dónde quieres ver el vídeo y vuelve a pulsar Reproducir.")
+        default:
+            presentError(title: title, detail: error.localizedDescription)
         }
-        requestAuthorizationRenewal(retryAt: retryAt)
-        return true
     }
 
     private func requestAuthorizationRenewal(retryAt: Double) {
@@ -2609,10 +3226,24 @@ final class StreamCoordinator {
     }
 
     private func resetStreamSessionMetrics() {
+        startupTrace = nil
+        startupSpans.removeAll()
+        startupUsedCache = false
         packagedDemandProfile = nil
         streamTelemetry = .empty
         rebufferEvents = 0
-        lastRebufferEvent = .distantPast
+        lastRebufferEvent = -TimeInterval.infinity
+    }
+
+    func localReadFailed(_ reason: String, sessionID: UUID) {
+        guard activeSessionID == sessionID else { return }
+        playbackLogger.error("El servidor local dejó de leer la película: \(reason, privacy: .private)")
+        interruptPlayback()
+        presentError(
+            title: "La transmisión local se ha detenido",
+            detail:
+                "No se pudo leer el vídeo preparado. Pulsa Reproducir para reintentarlo desde la última posición confirmada."
+        )
     }
 
     private func makeLocalServer(rootDirectory: URL, sessionID: UUID) -> LocalHTTPServer {
@@ -2621,18 +3252,7 @@ final class StreamCoordinator {
             telemetryClientAddress: airPlay.selectedDevice?.address,
             deliveryFailureHandler: { [weak self] technicalReason in
                 Task { @MainActor [weak self] in
-                    guard let self, self.activeSessionID == sessionID else { return }
-                    self.playbackLogger.error(
-                        "El servidor local dejó de leer la película: \(technicalReason, privacy: .public)"
-                    )
-                    self.cleanupRuntime()
-                    self.isPreparing = false
-                    self.isStreaming = false
-                    self.isPlaying = false
-                    self.hasError = true
-                    self.status = "La transmisión local se ha detenido"
-                    self.detail =
-                        "AirCiller no pudo seguir leyendo la película preparada. Ha cerrado la sesión para evitar una espera infinita. Pulsa Reproducir para continuar desde este punto."
+                    self?.localReadFailed(technicalReason, sessionID: sessionID)
                 }
             },
             telemetryHandler: { [weak self] telemetry in
@@ -2644,7 +3264,7 @@ final class StreamCoordinator {
         )
     }
 
-    private func waitForReceiverMediaRequest(sessionID: UUID) async throws {
+    private func waitForMediaAccess(sessionID: UUID) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(20))
         while activeSessionID == sessionID {
@@ -2653,14 +3273,19 @@ final class StreamCoordinator {
             }
             if clock.now >= deadline {
                 airPlay.stop(silently: true)
-                throw AirCillerError.receiverDidNotRequestMedia
+                throw AirCillerError.noMediaRequest
             }
             try await Task.sleep(for: .milliseconds(200))
         }
         throw CancellationError()
     }
 
-    private func cleanupRuntime() {
+    private func cleanupRuntime(preservingRequest: Bool = false) {
+        movieFileIssue = nil
+        trackChangeIssue = nil
+        if !preservingRequest { playbackRequest = nil }
+        if pendingTrackEdit != nil { showConversionAlert = false }
+        awaitingSeekPosition = false
         recoveryMoviePosition = nil
         preparedPlaybackInformation = nil
         if let activeMovieTimeline {
@@ -2670,9 +3295,18 @@ final class StreamCoordinator {
         }
         if let activeSessionID { startupTrace?.finish(.cancelled, sessionID: activeSessionID) }
         activeSessionID = nil
+        streamTask?.cancel()
+        streamTask = nil
+        // A terminal receiver event can arrive before startup returns. Detach
+        // the paused player before shutting down its server and removing files.
+        clearItemObservers()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
         airPlay.stop(silently: true)
         playbackPower.end()
-        clearItemObservers()
+        isPreparing = false
+        isStreaming = false
+        isPlaying = false
         if let process = ffmpegProcess {
             CancellableProcess(process).terminate()
         }

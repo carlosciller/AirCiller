@@ -27,7 +27,7 @@ def campaign():
              "testsrc2=duration=20:size=1280x720:rate=24", "-f", "lavfi", "-i", "sine=frequency=880",
              "-t", "20", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-c:a", "aac", movie])
     names = ["Localization", "AirCillerError", "ProcessDataBuffer", "CancellableProcess", "BundledEngine",
-             "MediaModels", "MediaProbeService", "ExternalVobSub", "HLSAudioTimelineInfo", "PreparedMediaCache",
+             "MediaModels", "MediaFileTypes", "MediaProbeService", "ExternalVobSub", "HLSAudioTimelineInfo", "PreparedMediaCache",
              "DirectPreparationCache", "VODCommandBuilder"]
     tool = root / "benchmark"
     run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-strict-concurrency=complete",
