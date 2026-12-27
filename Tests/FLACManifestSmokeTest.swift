@@ -21,6 +21,34 @@ struct FLACManifestSmokeTest {
         let subtitle = SubtitleTrack(
             streamIndex: 2, codec: "webvtt", language: "eng", title: nil, isDefault: true,
             isForced: false, isHearingImpaired: false, externalPath: nil)
+        // A misleading title must not be enough to advertise an incompatible
+        // codec as Dolby Digital Plus JOC. Keep the original label in the menu.
+        let cases: [(String, String, String?, Int, Bool)] = [
+            ("aac", "Atmosphere", nil, 2, false), ("ac3", "Dolby Atmos", nil, 6, false),
+            ("flac", "From Dolby Atmos", nil, 8, false), ("eac3", "Atmosphere", nil, 6, false),
+            ("eac3", "English (non-Atmos)", nil, 6, false), ("eac3", "Sin Dolby Atmos", nil, 6, false),
+            ("eac3", "Mixed from Atmos", nil, 6, false), ("eac3", "English Atmos", nil, 6, true),
+            ("EAC3", "English.DDP5.1.DolbyAtmos", nil, 6, true),
+            ("eac3", "Original", "Dolby Digital Plus + Dolby Atmos", 6, true),
+        ]
+        for (codec, title, profile, channels, expected) in cases {
+            let audio = AudioTrack(
+                streamIndex: 1, codec: codec, profile: profile, channels: channels, channelLayout: nil,
+                language: "eng", title: title, isDefault: true)
+            guard audio.isAtmos == expected, audio.displayName.contains(title) else { throw Failure.invalidManifest }
+            for mode in [AudioOutputMode.original, .compatible, .stereo] {
+                try SubtitleService.writeMasterPlaylist(
+                    probe: probe, audio: audio, audioOutputMode: mode,
+                    subtitle: subtitle, outputDirectory: directory)
+                let master = try String(contentsOf: directory.appendingPathComponent("master.m3u8"), encoding: .utf8)
+                guard master.contains("/JOC") == (expected && mode == .original) else { throw Failure.invalidManifest }
+                if !expected && mode == .original {
+                    guard master.contains("CHANNELS=\"\(channels)\"") else { throw Failure.invalidManifest }
+                }
+            }
+        }
+        print("Atmos: source codec, profile and title hints, real channel counts and converted output: OK")
+
         for channels in [1, 2, 6, 8] {
             let audio = AudioTrack(
                 streamIndex: 1, codec: "FLAC", profile: nil, channels: channels, channelLayout: nil,

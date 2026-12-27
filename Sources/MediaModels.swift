@@ -46,9 +46,24 @@ struct AudioTrack: Identifiable, Hashable, Sendable {
         return tracks.filter { $0.id != id && $0.canPassThrough && LanguageNames.canonical($0.language) == code }
     }
 
+    /// This hint also feeds HLS channel signaling. A mix name such as
+    /// "Atmosphere" is not a codec, and a converted source is not Atmos.
     var isAtmos: Bool {
-        profile?.localizedCaseInsensitiveContains("Atmos") == true
-            || title?.localizedCaseInsensitiveContains("Atmos") == true
+        let type = codec.lowercased()
+        guard type == "eac3" || type == "truehd" else { return false }
+        return Self.hasAtmosLabel(profile) || Self.hasAtmosLabel(title)
+    }
+
+    private static func hasAtmosLabel(_ text: String?) -> Bool {
+        guard let text, text.localizedCaseInsensitiveContains("atmos") else { return false }
+        let words = text.lowercased().split { !$0.isLetter }
+        for index in words.indices where words[index] == "atmos" || words[index] == "dolbyatmos" {
+            let start = index > 0 && words[index - 1] == "dolby" ? index - 1 : index
+            if start > 0, ["non", "no", "not", "without", "sin", "from"].contains(words[start - 1]) { continue }
+            if index + 1 < words.count, ["off", "free", "disabled", "downmix"].contains(words[index + 1]) { continue }
+            return true
+        }
+        return false
     }
 
     var canPassThrough: Bool {
