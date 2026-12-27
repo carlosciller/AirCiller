@@ -106,6 +106,13 @@ Publication and installation require authorization in the conversation. Prepare 
 
 4. Select the applicable cases under [TESTING.md](TESTING.md), not the entire catalogue. Documentation, pure UI and packaging-only changes do not automatically require an Apple TV session. Shared session or server changes affect both paths; long-pause and extended track/cache tests need their own affected boundary. Record failures and required missing observations explicitly. Carry earlier results forward only with the documented source/runtime/configuration/media comparison. Reused evidence is not a new device run.
 5. Verify the required CI result for the reviewed PR and, after authorized merge/tag, the exact merged `main` and tag commits. Each run must complete successfully, but need not rebuild identical inputs: the workflow may explicitly report `reuse` with an originating successful full-check artifact, or `docs` for allowlisted prose. Record the mode, current SHA/run URL and originating evidence URL. Never infer tag acceptance merely from a green PR/main run. Different trees or toolchains, missing/expired evidence or API errors require a full run. Reconcile merge changes and repeat affected local gates. Manual preview runs remain diagnostic, never release evidence. Inspect failures and preserve failed attempts; required pending/failed CI blocks completion. This reuse concerns CI checks only, not signed release artifact identity.
+
+   Inspect the [validation mode](TESTING.md#deterministic-checks) of
+   `build-and-test` on each run. A successful planning job alone is insufficient.
+   For Linux `reuse`, follow the link to the original full macOS build.
+   A cancelled job that never acquired a Mac still blocks publication.
+   Retry the affected check without moving the tag. Keep compiler, signing,
+   package and updater evidence separate.
 6. Package the accepted app. One current ZIP can be pending in
    `.build/releases/`. Finish the previous update or investigate its failure
    before packaging again. Keep one verified earlier GitHub release ZIP in

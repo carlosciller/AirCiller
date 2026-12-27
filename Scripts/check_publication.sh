@@ -1,8 +1,7 @@
-#!/bin/zsh
+#!/bin/bash
 set -euo pipefail
 
-project_dir="${0:A:h:h}"
-cd "$project_dir"
+cd -- "$(dirname -- "$0")/.."
 
 scan_paths=(
   .github
@@ -114,7 +113,7 @@ if [[ ! -s Distribution/components-v1.json.sig ]]; then
   failed=1
 fi
 
-if [[ -d .git ]]; then
+if [[ -d .git || -f .git ]]; then
   for generated in .build VendorPython; do
     if ! git check-ignore -q "$generated/"; then
       echo "$generated is not protected by .gitignore." >&2
