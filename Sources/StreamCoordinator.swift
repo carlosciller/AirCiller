@@ -112,6 +112,7 @@ final class StreamCoordinator {
     var chapters: [MediaChapter] = []
     var selectedAudioID: String?
     var selectedSubtitleID: String?
+    private(set) var subtitleFileIssue: String?
     var audioDelay: Double = 0
     var subtitleDelay: Double = 0
     // The conversion dialog grants permission for this session only. It
@@ -1418,6 +1419,7 @@ final class StreamCoordinator {
             presentError(title: "No se encuentra el archivo", detail: "Puede haberse movido o eliminado.")
             return
         }
+        guard validateSubtitleSource(selectedSubtitleID) else { return }
         guard airPlay.selectedDevice != nil else {
             discoveryStartTime = requestedTime
             hasError = false
@@ -1593,7 +1595,13 @@ final class StreamCoordinator {
         guard showConversionAlert, let audio = remoteConversionAudio, audio == audioForConversion else { return }
         let edit = pendingTrackEdit
         showConversionAlert = false
-        if let edit { trackSettings = edit }
+        if let edit {
+            guard validateSubtitleSource(edit.subtitleID) else {
+                trackChange?.declined = true
+                return
+            }
+            trackSettings = edit
+        }
         apply(audio)
         if edit != nil {
             // Use the movie clock at acceptance, not when the panel opened.
@@ -1651,20 +1659,40 @@ final class StreamCoordinator {
         return true
     }
 
-    func applyTrackSettings(_ proposed: TrackSettings? = nil) {
+    private func validateSubtitleSource(_ id: String?) -> Bool {
+        guard let id else {
+            subtitleFileIssue = nil
+            return true
+        }
+        if let match = subtitleTracks.first(where: { $0.id == id }) {
+            subtitleFileIssue = match.externalFileIssue()
+        } else {
+            subtitleFileIssue = L10n.text(
+                "La pista de subtítulos ya no está disponible. Elige otra en Audio y subtítulos.")
+        }
+        guard let subtitleFileIssue else { return true }
+        if !isStreaming {
+            presentError(title: "No se pueden leer los subtítulos", detail: subtitleFileIssue)
+        }
+        return false
+    }
+
+    @discardableResult
+    func applyTrackSettings(_ proposed: TrackSettings? = nil) -> Bool {
         let settings = proposed ?? trackSettings
+        guard validateSubtitleSource(settings.subtitleID) else { return false }
         if let reason = subtitleTracks.first(where: { $0.id == settings.subtitleID })?.unsupportedReason {
             presentError(title: "Subtítulo no disponible todavía", detail: reason)
-            return
+            return false
         }
         if let proposed {
-            guard commandAvailability.canEditTracks, proposed != trackSettings else { return }
+            guard commandAvailability.canEditTracks, proposed != trackSettings else { return false }
             if isStreaming, proposed.audioOutputMode == .original,
                 let audio = audioTracks.first(where: { $0.id == proposed.audioID }), !audio.canPassThrough
             {
                 trackChange = TrackChange()
                 requestAudioConversion(for: audio, edit: proposed)
-                return
+                return true
             }
             trackSettings = proposed
         }
@@ -1678,6 +1706,7 @@ final class StreamCoordinator {
             status = "Pistas preparadas"
             detail = "Los cambios se aplicarán al iniciar la reproducción."
         }
+        return true
     }
 
     func togglePlayback() {
@@ -3086,6 +3115,7 @@ final class StreamCoordinator {
     }
 
     private func cleanupRuntime(preservingTrackChange: Bool = false) {
+        subtitleFileIssue = nil
         if !preservingTrackChange { trackChange = nil }
         if pendingTrackEdit != nil { showConversionAlert = false }
         awaitingSeekPosition = false

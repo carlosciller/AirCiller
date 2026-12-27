@@ -945,8 +945,7 @@ struct TrackSettingsView: View {
                 Button("Cancelar") { isPresented = false }
                     .keyboardShortcut(.cancelAction)
                 Button("Aplicar cambios") {
-                    guard canApply else { return }
-                    coordinator.applyTrackSettings(draft)
+                    guard canApply, coordinator.applyTrackSettings(draft) else { return }
                     draft = coordinator.trackSettings
                     original = draft
                     onApplied()

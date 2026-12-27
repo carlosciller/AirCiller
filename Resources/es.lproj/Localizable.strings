@@ -599,6 +599,11 @@
 "El par VobSub no tiene un índice, una paleta o datos de subtítulos válidos." = "El par VobSub no tiene un índice, una paleta o datos de subtítulos válidos.";
 "La pista VobSub seleccionada ya no está disponible." = "La pista VobSub seleccionada ya no está disponible.";
 "No se pudieron añadir los subtítulos" = "No se pudieron añadir los subtítulos";
+"No se pueden leer los subtítulos" = "No se pueden leer los subtítulos";
+"Vuelve a descargar los subtítulos o elige otra opción en Audio y subtítulos." = "Vuelve a descargar los subtítulos o elige otra opción en Audio y subtítulos.";
+"Comprueba que los archivos .idx y .sub sigan juntos o elige otra pista en Audio y subtítulos." = "Comprueba que los archivos .idx y .sub sigan juntos o elige otra pista en Audio y subtítulos.";
+"Comprueba el archivo de subtítulos o elige otra opción en Audio y subtítulos." = "Comprueba el archivo de subtítulos o elige otra opción en Audio y subtítulos.";
+"La pista de subtítulos ya no está disponible. Elige otra en Audio y subtítulos." = "La pista de subtítulos ya no está disponible. Elige otra en Audio y subtítulos.";
 "Archivo no disponible" = "Archivo no disponible";
 "No se puede abrir %@. Conecta el disco o localiza el archivo. Se conservan su lugar en la biblioteca y el progreso guardado." = "No se puede abrir %@. Conecta el disco o localiza el archivo. Se conservan su lugar en la biblioteca y el progreso guardado.";
 "Localizar archivo…" = "Localizar archivo…";

@@ -100,6 +100,7 @@ struct ExternalVobSub {
         }
         guard !ids.isEmpty, paletteFound, canvasFound else { throw Self.invalidIndex }
         let indexPath = indexURL.path
+        let bitmapPath = bitmapURL.path
         let roles = SubtitleRoles(SubtitleRoles.sidecarLabel(stem, movieStem: movieStem))
         tracks = metadata.enumerated().map { offset, info in
             SubtitleTrack(
@@ -108,7 +109,8 @@ struct ExternalVobSub {
                 streamIndex: offset, codec: "dvd_subtitle",
                 language: Locale.LanguageCode(info.language).identifier(.alpha3) ?? "und",
                 title: info.title, isDefault: offset == defaultIndex,
-                isForced: roles.forced, isHearingImpaired: roles.sdh, externalPath: indexPath)
+                isForced: roles.forced, isHearingImpaired: roles.sdh, externalPath: indexPath,
+                bitmapCompanionPath: bitmapPath)
         }
     }
 

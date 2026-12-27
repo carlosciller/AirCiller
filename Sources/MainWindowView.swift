@@ -375,12 +375,18 @@ struct ContentView: View {
                 playAction
             case .playing, .paused:
                 transport
-                if coordinator.hasError {
-                    Text(L10n.text(coordinator.detail))
+                if let message = coordinator.subtitleFileIssue
+                    ?? (coordinator.hasError ? L10n.text(coordinator.detail) : nil)
+                {
+                    Text(message)
                         .font(.subheadline).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center).frame(maxWidth: 360)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+            }
+            if coordinator.subtitleFileIssue != nil, !showingTracks {
+                Button("Mostrar audio y subtítulos", action: presentTracks)
+                    .buttonStyle(.link)
             }
             if streamNeedsAttention {
                 Button {

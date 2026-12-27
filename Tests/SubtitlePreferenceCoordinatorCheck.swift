@@ -115,6 +115,53 @@ enum SubtitlePreferenceCoordinatorCheck {
                     && coordinator.subtitleTracks.count == count + 1 && coordinator.selectedSubtitleID == track.id,
                 "a download is offered only once and stays pending until Apply")
         }
+        try checkUnavailableExternalTrack(results.first { $0.fileID == 1 }!, media: info)
         print("Subtitle preferences: selection, persistence, external files, downloads and remote scope: OK")
+    }
+
+    @MainActor private static func checkUnavailableExternalTrack(
+        _ result: OpenSubtitlesSearchResult, media: MediaProbe
+    ) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "Subtitle-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let movie = root.appendingPathComponent("Example.mkv")
+        try Data().write(to: movie)
+        let cache = root.appendingPathComponent("Cache", isDirectory: true)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: false)
+        let url = cache.appendingPathComponent("Download.srt")
+        let captions = Data("1\n00:00:01,000 --> 00:00:02,000\nHello\n".utf8)
+        try captions.write(to: url)
+        let model = StreamCoordinator(libraryRecovery: nil)
+        defer { model.stop() }
+        model.setSyntheticMediaForChecks(media, url: movie)
+        model.duration = media.duration
+        model.currentTime = 27
+        model.selectedSubtitleID = media.subtitleTracks[0].id
+        let live = model.trackSettings
+        guard let track = model.registerDownloadedSubtitle(url, result: result, for: movie)
+        else { preconditionFailure("Missing downloaded fixture") }
+        var edit = live
+        edit.subtitleID = track.id
+        precondition(model.applyTrackSettings(edit))
+        try AirCillerStorage.clearSubtitleCache(in: cache)
+        model.airPlay.simulateDiscovery(nil)
+        model.togglePlayback()
+        precondition(model.hasError && model.subtitleFileIssue != nil && model.discoveryStartTime == nil)
+        precondition(model.trackSettings == edit && model.currentTime == 27)
+        precondition(model.applyTrackSettings(live))
+        model.beginSyntheticPlaybackSessionForChecks()
+        let session = model.timelineSessionID
+        precondition(!model.applyTrackSettings(edit))
+        precondition(model.timelineSessionID == session && model.trackSettings == live && !model.hasError)
+        model.stop()
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: false)
+        try Data().write(to: url)
+        precondition(!model.applyTrackSettings(edit), "Reject empty files")
+        try captions.write(to: url)
+        precondition(model.applyTrackSettings(edit) && model.subtitleFileIssue == nil)
+        model.togglePlayback()
+        precondition(model.discoveryStartTime == 27 && model.selectedSubtitle == track)
     }
 }

@@ -599,6 +599,11 @@
 "El par VobSub no tiene un índice, una paleta o datos de subtítulos válidos." = "The VobSub pair has an invalid index, palette or subtitle data.";
 "La pista VobSub seleccionada ya no está disponible." = "The selected VobSub track is no longer available.";
 "No se pudieron añadir los subtítulos" = "Could not add subtitles";
+"No se pueden leer los subtítulos" = "Can’t Read Subtitles";
+"Vuelve a descargar los subtítulos o elige otra opción en Audio y subtítulos." = "Download the subtitles again or choose another option in Audio & Subtitles.";
+"Comprueba que los archivos .idx y .sub sigan juntos o elige otra pista en Audio y subtítulos." = "Make sure the .idx and .sub files are still together or choose another track in Audio & Subtitles.";
+"Comprueba el archivo de subtítulos o elige otra opción en Audio y subtítulos." = "Check the subtitle file or choose another option in Audio & Subtitles.";
+"La pista de subtítulos ya no está disponible. Elige otra en Audio y subtítulos." = "This subtitle track is no longer available. Choose another in Audio & Subtitles.";
 "Archivo no disponible" = "File unavailable";
 "No se puede abrir %@. Conecta el disco o localiza el archivo. Se conservan su lugar en la biblioteca y el progreso guardado." = "Cannot open %@. Connect the drive or locate the file. Its place in your library and saved progress are preserved.";
 "Localizar archivo…" = "Locate File…";

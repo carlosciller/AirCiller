@@ -206,6 +206,33 @@ struct SubtitleTrack: Identifiable, Hashable, Sendable {
     // Keep the selected download label separate from both the cache key
     // and title (which can supply missing tags for local files).
     var downloadName: String? = nil
+    var bitmapCompanionPath: String? = nil
+
+    // Only on explicit Play/Apply, never while rendering a track menu. The
+    // extractor still validates content; this protects an existing stream
+    // from being torn down for a missing or empty external input.
+    func externalFileIssue() -> String? {
+        guard let externalPath else { return nil }
+        func available(_ path: String) -> Bool {
+            let url = URL(filePath: path, directoryHint: .notDirectory).resolvingSymlinksInPath()
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isReadableKey, .fileSizeKey])
+            else { return false }
+            return values.isRegularFile == true && values.isReadable == true && (values.fileSize ?? 0) > 0
+        }
+
+        if let bitmapCompanionPath {
+            guard available(externalPath), available(bitmapCompanionPath) else {
+                return L10n.text(
+                    "Comprueba que los archivos .idx y .sub sigan juntos o elige otra pista en Audio y subtítulos."
+                )
+            }
+            return nil
+        }
+        guard !available(externalPath) else { return nil }
+        return downloadName == nil
+            ? L10n.text("Comprueba el archivo de subtítulos o elige otra opción en Audio y subtítulos.")
+            : L10n.text("Vuelve a descargar los subtítulos o elige otra opción en Audio y subtítulos.")
+    }
 
     var id: String {
         if let externalPath {
