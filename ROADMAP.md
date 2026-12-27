@@ -7,6 +7,10 @@ works today; [release notes](CHANGELOG.md) describe shipped changes.
 
 ## Releases
 
+- **0.20.3:** [Storage and bitmap subtitles](Docs/RELEASE_0.20.3.md)
+  adds an 8 GB prepared movie cache, checks saved bitmap captions before
+  reuse and speeds up DVD subtitle recognition on eligible Macs.
+
 - **0.20.2:** [Play from Beginning and episode handoff](Docs/RELEASE_0.20.2.md)
   keep applied tracks with the open movie, preserve confirmed positions
   across interrupted seeks and scope conversion approval to a session.
@@ -40,6 +44,21 @@ control are already available.
 
 ## Next
 
+### Formats
+
+| Priority | What matters at home | Next decision |
+| --- | --- | --- |
+| 1. DTS-HD MA | Keep a compatible original track when one exists. Let the viewer choose it. | [The damaged-packet experiment](Docs/RELEASE_0.20.3.md#dts-hd-ma) rules out a header-only check. Require per-frame evidence against core substitution and independently verified decoded samples before offering FLAC. |
+| 2. Blu-ray PGS and DVD VobSub | Make a selected bitmap track usable sooner and avoid replaying an incomplete cached track. | Local output matched the previous text, layout and timing. Both digital checks passed. Investigate further only with a specific slow or misread track. |
+| 3. Other audio | Resolve an actual incompatible track before expanding the matrix. | Start with full-length TrueHD 7.1 or 16-bit material and a reference. Check precision, layout, end and seek before any new claim. |
+| 4. Other subtitles | Cover a real missing track, including its position and timing. | TTML/IMSC1, DVB or XSUB need an example first. Check specialized WebVTT timestamps after seeking. |
+
+Keep compatible H.264 and HEVC video unchanged. AV1, VP9, MPEG-2 and DCP
+remain [conditional](#parked-or-blocked). A filename extension alone cannot
+establish what the receiver will play.
+
+### Checks outside the lab
+
 The [library review](Docs/LIBRARY_REVIEW_2026_12.md) and [track review](Docs/TRACK_REVIEW_2026_12.md)
 cover the local changes. The two [targeted receiver checks](Docs/RELEASE_0.20.2.md)
 passed on the digital capture. Two separate checks still need a different environment:
@@ -71,11 +90,9 @@ not; later normal discovery and playback passed without settings changes. Captur
 bounded discovery evidence before changing the network or engine. The explicit
 retry preserves the playback request; it does not fix multicast itself.
 
-DTS-HD MA is the demonstrated original-audio gap in the current library. Decoder
-qualification remains required; Aether's FFmpeg bridge does not supply the missing
-guarantee. Do not add speculative formats or another OCR scheduler: the measured
-bitmap track had only 1.98% reusable image groups. See the quality review for the
-real cold/warm preparation timings and their limits.
+Aether's FFmpeg bridge does not by itself establish lossless DTS-HD MA output.
+The previously measured bitmap track had only 1.98% reusable image groups.
+Keep the existing OCR queue unless a different workload justifies another one.
 
 Multidict 7 and setup-node 7 remain deferred for the concrete compatibility and
 benefit reasons in the [maintenance review](Docs/MAINTENANCE_2026_11.md).
@@ -110,8 +127,6 @@ still needs a separate privacy, provider and cache decision.
 | Dependency maintenance | A security fix, compatibility fix or useful upstream change | Review callers and lock together; keep engines pinned and bundled |
 | Paged remote search | A specific title still returns too many matches | Preserve all candidates across pages without indexing in the background |
 | Further startup work | A repeatable bottleneck and a specific alternative | Measure before changing code; preserve complete VOD and original media |
-| Audio coverage | A useful unsupported file with a trustworthy reference | Qualify PCM precision/rates/layouts; full-length TrueHD 7.1 and 16-bit coverage remain incomplete |
-| Subtitle coverage | A useful TTML/IMSC1, DVB or XSUB sample | Local, selectable output; specialized in-cue WebVTT timestamps still need seek coverage |
 
 Keep protobuf 6.33.6 until a major update has a concrete benefit and
 serialization/control evidence. Dependency work stays separate.

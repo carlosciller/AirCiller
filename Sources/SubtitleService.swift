@@ -804,6 +804,20 @@ enum SubtitleService {
         )
     }
 
+    /// OCR entries include the number of cues written. Use the same parser as
+    /// playback so an incomplete track is re-extracted instead of silently used.
+    static func hasCompleteBitmapCues(_ webVTT: String, expected: Int, duration: Double) -> Bool {
+        guard expected > 0 else { return false }
+        let cues = parseCues(webVTT, delay: 0)
+        return cues.count == expected
+            && cues.allSatisfy { cue in
+                cue.end <= duration + 0.001
+                    && cue.payload.contains { line in
+                        line.contains { !$0.isWhitespace }
+                    }
+            }
+    }
+
     private static func parseCues(_ source: String, delay: Double) -> [WebVTTCue] {
         let normalized = source.replacingOccurrences(of: "\r\n", with: "\n")
         let blocks = normalized.components(separatedBy: "\n\n")

@@ -1,9 +1,53 @@
-"""Test native XLL decoding and strict-error recovery with a bounded FATE sample."""
+"""Qualify the short FFmpeg FATE XLL vector only, never arbitrary media."""
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import subprocess
+import zlib
+
+SOURCE_SHA256 = "c0830af121ec78a8271d008999cc54b99843f17b9b33203bb9adbcbc3271d0a9"
+# FFmpeg n9.0.1 tests/ref/fate/dca-xll_51_24_48_768. The .dtshd demuxer
+# drops two 512-sample padding blocks before the four presentation blocks.
+REFERENCE = ("03de31ea", "fdbede52", "280a9c97", "2d8de2d5")
+BLOCK = 512 * 6 * 3
+CORE = bytes.fromhex("7ffe8001")
+EXSS = bytes.fromhex("64582025")
+XLL = bytes.fromhex("41a29547")
+
+
+def check_packet(packet):
+    """One big-endian core + narrow, single-asset extension, as in this fixture."""
+    if len(packet) < 8 or not packet.startswith(CORE):
+        return "core"
+    core_length = ((int.from_bytes(packet[5:8], "big") >> 4) & 0x3fff) + 1
+    ext = packet[(core_length + 3) & ~3:]
+    if len(ext) < 9 or not ext.startswith(EXSS):
+        return "extension"
+    if ext[5] & 0xe0:
+        return "unsupported"
+    # Eight header-size and sixteen frame-size bits follow bit 42.
+    header_size = ((int.from_bytes(ext[5:7], "big") >> 5) & 0xff) + 1
+    frame_size = ((int.from_bytes(ext[6:9], "big") >> 5) & 0xffff) + 1
+    if header_size < 9 or frame_size != len(ext) or header_size + len(XLL) > frame_size:
+        return "length"
+    return "framed" if ext.startswith(XLL, header_size) else "xll"
+
+
+def checksums(pcm):
+    return [f"{zlib.adler32(pcm[i:i+BLOCK], 0):08x}" for i in range(0, len(pcm), BLOCK)]
+
+
+def boundaries(source, engine, data):
+    raw = subprocess.check_output([
+        str(engine / "ffprobe"), "-v", "error", "-select_streams", "a:0", "-show_packets",
+        "-show_entries", "packet=pos,size", "-of", "json", str(source)
+    ], timeout=15)
+    packets = [(int(p["pos"]), int(p["size"])) for p in json.loads(raw)["packets"]]
+    if len(packets) != 6 or any(pos < 0 or size <= 0 or pos + size > len(data)
+                                or check_packet(data[pos:pos+size]) != "framed" for pos, size in packets):
+        raise ValueError("Unexpected packetization of the pinned FATE sample")
+    return packets
 
 
 def main():
@@ -14,38 +58,27 @@ def main():
     if not args.source.is_file() or args.source.stat().st_size > 1_048_576:
         raise ValueError("Use the short FATE XLL fixture")
     data = args.source.read_bytes()
-    positions = []
-    cursor = 0
-    while True:
-        cursor = data.find(bytes.fromhex("41a29547"), cursor)
-        if cursor < 0:
-            break
-        positions.append(cursor)
-        cursor += 4
-    if len(positions) != 7:
-        raise ValueError("Unexpected XLL framing")
-    args.output.mkdir(parents=True, exist_ok=False)
-    corrupted = bytearray(data)
-    corrupted[positions[3]] ^= 1
-    damaged = args.output / "damaged-xll-sync.dtshd"
-    damaged.write_bytes(corrupted)
-    extension_positions = []
-    cursor = 0
-    while True:
-        cursor = data.find(bytes.fromhex("64582025"), cursor)
-        if cursor < 0:
-            break
-        extension_positions.append(cursor)
-        cursor += 4
-    if len(extension_positions) != 7:
-        raise ValueError("Unexpected extension framing")
-    missing_data = bytearray(data)
-    missing_data[extension_positions[3]] ^= 1
-    missing = args.output / "missing-extension-sync.dtshd"
-    missing.write_bytes(missing_data)
+    if hashlib.sha256(data).hexdigest() != SOURCE_SHA256:
+        raise ValueError("Expected FFmpeg FATE xll_51_24_48_768.dtshd")
     engine = args.engine.resolve()
+    packets = boundaries(args.source, engine, data)
+    start, size = packets[3]
+    extension = data.index(EXSS, start, start + size)
+    xll = data.index(XLL, extension, start + size)
+    args.output.mkdir(parents=True, exist_ok=False)
     rows = []
-    for label, source in (("original", args.source), ("damaged", damaged), ("missingExtension", missing)):
+    for label, offset, name in (
+        ("original", None, None),
+        ("damaged", xll, "damaged-xll-sync"),
+        ("missingExtension", extension, "missing-extension-sync"),
+        ("payload", xll + 1536, "damaged-xll-payload"),
+    ):
+        source = args.source
+        sample = bytearray(data)
+        if offset is not None:
+            sample[offset] ^= 1
+            source = args.output / (name + ".dtshd")
+            source.write_bytes(sample)
         flac = args.output / (label + ".flac")
         command = [str(engine / "ffmpeg"), "-hide_banner", "-nostdin", "-n", "-v", "verbose", "-noauto_conversion_filters",
                    "-xerror", "-err_detect", "explode", "-core_only", "0", "-i", str(source.resolve()),
@@ -63,15 +96,21 @@ def main():
             pcm = subprocess.check_output([str(engine / "ffmpeg"), "-v", "error", "-i", str(flac),
                                            "-c:a", "pcm_s24le", "-f", "s24le", "pipe:1"], stderr=subprocess.PIPE, timeout=30)
             row.update(decodedBytes=len(pcm), decodedSHA256=hashlib.sha256(pcm).hexdigest())
+            row["presentationChecksums"] = checksums(pcm)
+        row["packetChecks"] = [check_packet(sample[pos:pos+n]) for pos, n in packets]
+        row["matchesReference"] = (row["exitCode"] == 0 and row["decodedBytes"] == BLOCK * len(REFERENCE)
+                                   and row["presentationChecksums"] == list(REFERENCE))
         rows.append(row)
     if args.source.read_bytes() != data:
         raise ValueError("Original input changed")
-    report = {"sourceSHA256": hashlib.sha256(data).hexdigest(), "sourceUnchanged": True,
-              "XLLFrames": len(positions), "receiverTested": False, "cases": rows}
+    report = {"sourceSHA256": SOURCE_SHA256, "sourceUnchanged": True, "audioPackets": len(packets),
+              "receiverTested": False, "cases": rows}
     with (args.output / "report.json").open("x") as output:
         json.dump(report, output, indent=2)
         output.write("\n")
     print(json.dumps(report, indent=2))
+    if not rows[0]["matchesReference"] or any(row["matchesReference"] for row in rows[1:]):
+        raise SystemExit("Unexpected reference result; review the saved measurements")
 
 
 if __name__ == "__main__":

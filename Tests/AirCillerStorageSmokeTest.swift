@@ -79,26 +79,29 @@ struct AirCillerStorageSmokeTest {
             throw NSError(domain: "AirCillerStorageSmokeTest.Preferences", code: 1)
         }
         defer { defaults.removePersistentDomain(forName: name) }
-        guard AirCillerStorage.preparedMediaCacheLimitGiB(in: defaults) == 16 else {
+        guard AirCillerStorage.preparedMediaCacheLimitGiB(in: defaults) == 8 else {
             throw NSError(domain: "AirCillerStorageSmokeTest.Default", code: 2)
         }
-        for limit in [0, 4, 16, 32, 64] {
+        defaults.set(16, forKey: "preparedHLSCacheLimitGiB")
+        precondition(AirCillerStorage.preparedMediaCacheLimitGiB(in: defaults) == 16)
+        precondition(AirCillerStorage.preparedMediaCacheLimitOptionsGiB == [0, 4, 8, 16, 32, 64])
+        for limit in [0, 4, 8, 16, 32, 64] {
             guard AirCillerStorage.savePreparedMediaCacheLimitGiB(limit, in: defaults) == limit,
                 AirCillerStorage.preparedMediaCacheLimitGiB(in: defaults) == limit
             else { throw NSError(domain: "AirCillerStorageSmokeTest.ValidLimit", code: 3) }
         }
         for limit in [-1, 1, 65, Int.max] {
-            guard AirCillerStorage.savePreparedMediaCacheLimitGiB(limit, in: defaults) == 16,
-                AirCillerStorage.preparedMediaCacheLimitGiB(in: defaults) == 16
+            guard AirCillerStorage.savePreparedMediaCacheLimitGiB(limit, in: defaults) == 8,
+                AirCillerStorage.preparedMediaCacheLimitGiB(in: defaults) == 8
             else { throw NSError(domain: "AirCillerStorageSmokeTest.InvalidLimit", code: 4) }
         }
         defaults.set("damaged", forKey: "preparedHLSCacheLimitGiB")
-        guard AirCillerStorage.preparedMediaCacheLimitGiB(in: defaults) == 16,
+        guard AirCillerStorage.preparedMediaCacheLimitGiB(in: defaults) == 8,
             defaults.object(forKey: "subtitleOCRCacheLimitMB") == nil,
             AirCillerStorage.preparedMediaCacheDirectory().lastPathComponent == "PreparedHLS",
             AirCillerStorage.preparedMediaCacheDirectory().deletingLastPathComponent().lastPathComponent
                 == "local.carlosciller.AirCiller"
         else { throw NSError(domain: "AirCillerStorageSmokeTest.Isolation", code: 5) }
-        print("HLS cache preferences: default 16 GiB, explicit Off, valid limits and isolated OCR setting: OK")
+        print("Movie cache: default 8 GiB, saved 16 GiB, explicit Off, valid limits and isolated OCR setting: OK")
     }
 }

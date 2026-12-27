@@ -70,7 +70,8 @@ enum PGSSubtitleConverter {
         if maximumRenderedFrames == nil,
             let cached = try? String(contentsOf: cacheURL, encoding: .utf8),
             cached.hasPrefix("WEBVTT\n"),
-            let metadata = cacheMetadata(in: cached)
+            let metadata = cacheMetadata(in: cached),
+            SubtitleService.hasCompleteBitmapCues(cached, expected: metadata.cueCount, duration: videoDuration)
         {
             AirCillerStorage.touchCachedSubtitle(cacheURL)
             progress?(1, 1)
@@ -122,7 +123,7 @@ enum PGSSubtitleConverter {
         let cues = try await recognize(
             groups: visibleGroups,
             recognitionLanguages: recognitionLanguages,
-            workerLimit: recognitionWorkerLimit(codec: codec),
+            workerLimit: recognitionWorkerLimit,
             progress: progress
         )
         try Task.checkCancellation()
@@ -539,11 +540,11 @@ enum PGSSubtitleConverter {
         return values
     }
 
-    private static func recognitionWorkerLimit(codec: String) -> Int {
+    private static var recognitionWorkerLimit: Int {
         let host = ProcessInfo.processInfo
-        // Eight concurrent requests were faster with modern Vision on full PGS
-        // tracks. Keep the existing bound for VobSub, legacy Vision and smaller Macs.
-        if #available(macOS 15.0, *), codec == "hdmv_pgs_subtitle",
+        // Full PGS and VobSub tracks benefit from eight requests with modern
+        // Vision. Keep the original bound for older systems and smaller Macs.
+        if #available(macOS 15.0, *),
             host.activeProcessorCount >= 8, host.physicalMemory >= 16 * 1024 * 1024 * 1024
         {
             return 8
@@ -725,9 +726,8 @@ enum PGSSubtitleConverter {
             "NOTE AirCiller PGS OCR v\(cacheVersion);",
         ]
         guard
-            let note = webVTT.components(separatedBy: .newlines).first(where: { line in
-                supportedPrefixes.contains(where: line.hasPrefix)
-            })
+            let note = webVTT.split(separator: "\n", maxSplits: 2).dropFirst().first,
+            supportedPrefixes.contains(where: note.hasPrefix)
         else { return nil }
         let fields = note.split(separator: ";").reduce(into: [String: String]()) { result, field in
             let pair = field.split(separator: "=", maxSplits: 1).map(String.init)
@@ -737,7 +737,7 @@ enum PGSSubtitleConverter {
         }
         guard let cueText = fields["cues"], let cueCount = Int(cueText),
             let confidenceText = fields["confidence"],
-            let averageConfidence = Float(confidenceText)
+            let averageConfidence = Float(confidenceText), (0...1).contains(averageConfidence)
         else { return nil }
         return CacheMetadata(cueCount: cueCount, averageConfidence: averageConfidence)
     }
