@@ -480,8 +480,8 @@
 "Convertir a E-AC-3 (hasta 5.1)" = "Convertir a E-AC-3 (hasta 5.1)";
 "Convertir a AAC (estéreo)" = "Convertir a AAC (estéreo)";
 "Opción preferida. AirCiller conserva el códec y todos los canales de la pista elegida. Si Apple TV no la admite, pedirá permiso antes de convertir." = "Opción preferida. AirCiller conserva el códec y todos los canales de la pista elegida. Si Apple TV no la admite, pedirá permiso antes de convertir.";
-"Convierte solo la pista elegida a E-AC-3, hasta 5.1 canales. El vídeo permanece intacto." = "Convierte solo la pista elegida a E-AC-3, hasta 5.1 canales. El vídeo permanece intacto.";
-"Convierte solo la pista elegida a AAC estéreo. El vídeo permanece intacto." = "Convierte solo la pista elegida a AAC estéreo. El vídeo permanece intacto.";
+"Convierte solo el audio a E-AC-3 con pérdida (hasta 5.1)." = "Convierte solo el audio a E-AC-3 con pérdida (hasta 5.1).";
+"Convierte solo el audio a AAC estéreo con pérdida." = "Convierte solo el audio a AAC estéreo con pérdida.";
 "Sin recodificar" = "Sin recodificar";
 "Convierte expresamente a E-AC-3" = "Convierte expresamente a E-AC-3";
 "Convierte expresamente a AAC estéreo" = "Convierte expresamente a AAC estéreo";

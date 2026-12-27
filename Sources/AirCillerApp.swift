@@ -817,6 +817,14 @@ struct TrackSettingsView: View {
                         title: "Audio", selection: selectedAudio,
                         options: InspectorTrackOption.audio(coordinator.audioTracks),
                         off: L10n.text("Sin audio"))
+                    if draft.audioID != nil && draft.audioOutputMode != .original && !showingAudioOptions {
+                        Text(
+                            coordinator.preparedPlaybackInformation?.convertedAudioLabel(
+                                for: draft.audioID, mode: draft.audioOutputMode) ?? draft.audioOutputMode.explanation
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     trackHeading("Subtítulos", detail: selectedSubtitle?.inspectorDetail)
@@ -824,21 +832,18 @@ struct TrackSettingsView: View {
                         title: "Subtítulos", selection: subtitleSelection,
                         options: InspectorTrackOption.subtitles(coordinator.subtitleTracks),
                         off: L10n.text("Desactivados"))
-                }
-                if draft.audioID != nil && draft.audioOutputMode != .original && !showingAudioOptions {
-                    Text(draft.audioOutputMode.explanation)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                if let reason = selectedSubtitle?.unsupportedReason {
-                    Label(L10n.text(reason), systemImage: "exclamationmark.triangle")
-                        .font(.callout)
-                        .foregroundStyle(.orange)
-                } else if let notice = selectedSubtitle?.selectionNotice {
-                    Text(notice)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if let reason = selectedSubtitle?.unsupportedReason {
+                        Label(L10n.text(reason), systemImage: "exclamationmark.triangle")
+                            .font(.callout)
+                            .foregroundStyle(.orange)
+                    } else if coordinator.preparedPlaybackInformation?.hasRecognized(selectedSubtitle) != true,
+                        let notice = selectedSubtitle?.selectionNotice
+                    {
+                        Text(notice)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             DisclosureGroup("Sincronización", isExpanded: $showingSynchronization) {

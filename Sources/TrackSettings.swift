@@ -13,7 +13,9 @@ struct TrackSettings: Equatable {
     mutating func selectAudio(_ id: String?, original: Self) {
         guard id != audioID else { return }
         audioID = id
-        audioOutputMode = .original
+        // Coming back to the applied track undoes the draft selection. Never
+        // carry its conversion over to a different stream.
+        audioOutputMode = id == original.audioID ? original.audioOutputMode : .original
         if id == nil { audioDelay = original.audioDelay }
     }
 

@@ -10,9 +10,24 @@ struct PreparedPlaybackInformation: Equatable {
     let route: Route
     let audio: String
     let subtitles: String
+    private let audioID: String?
+    private let outputMode: AudioOutputMode
+    private let bitmapID: String?
+
+    func convertedAudioLabel(for id: String?, mode: AudioOutputMode) -> String? {
+        guard id != nil, id == audioID, mode == outputMode, mode != .original else { return nil }
+        return audio
+    }
+
+    func hasRecognized(_ track: SubtitleTrack?) -> Bool {
+        bitmapID != nil && bitmapID == track?.id
+    }
 
     init(route: Route, audio: AudioTrack?, outputMode: AudioOutputMode, subtitle: SubtitleTrack?) {
         self.route = route
+        self.audioID = audio?.id
+        self.outputMode = outputMode
+        self.bitmapID = subtitle?.usesBitmapOCR == true ? subtitle?.id : nil
         if let audio {
             self.audio =
                 switch outputMode {

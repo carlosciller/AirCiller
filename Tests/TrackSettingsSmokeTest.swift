@@ -20,6 +20,21 @@ struct TrackSettingsSmokeTest {
         precondition(choices == disabled, "Turning both tracks back off must not dirty the inspector")
         precondition(!choices.canApply(replacing: disabled, current: disabled, sameMedia: true, controlsEnabled: true))
         let original = TrackSettings(audioID: "audio-1", subtitleID: "subtitle-1")
+        for mode in AudioOutputMode.allCases {
+            var applied = original
+            applied.audioOutputMode = mode
+            for other in ["audio-2", nil] {
+                var edit = applied
+                edit.selectAudio(other, original: applied)
+                precondition(edit.audioOutputMode == .original)
+                edit.selectAudio(applied.audioID, original: applied)
+                precondition(edit == applied, "Browsing other tracks must not create a format change")
+                edit.selectAudio(other, original: applied)
+                edit.selectSubtitle(nil, original: applied)
+                edit.selectAudio(applied.audioID, original: applied)
+                precondition(edit.subtitleID == nil && edit.audioOutputMode == mode)
+            }
+        }
         for start in [0.0, -0.15, 0.1, 0.123456, -0.321987] {
             for step in [0.05, 0.1, -0.05, -0.1] {
                 var edited = start

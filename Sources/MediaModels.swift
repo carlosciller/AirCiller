@@ -471,11 +471,11 @@ enum AudioOutputMode: String, CaseIterable, Identifiable {
             )
         case .compatible:
             return L10n.text(
-                "Convierte solo la pista elegida a E-AC-3, hasta 5.1 canales. El vídeo permanece intacto."
+                "Convierte solo el audio a E-AC-3 con pérdida (hasta 5.1)."
             )
         case .stereo:
             return L10n.text(
-                "Convierte solo la pista elegida a AAC estéreo. El vídeo permanece intacto."
+                "Convierte solo el audio a AAC estéreo con pérdida."
             )
         }
     }

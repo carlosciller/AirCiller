@@ -13,8 +13,8 @@ struct TrackMenuUICheck {
         guard #available(macOS 14.4, *) else { throw Failure.hostingUnavailable }
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
-        for audio in [true, false] {
-            let draft = Draft()
+        for (audio, mode) in [(true, AudioOutputMode.original), (false, .original), (true, .compatible)] {
+            let draft = Draft(mode)
             let binding = Binding<String?>(
                 get: { audio ? draft.settings.audioID : draft.settings.subtitleID },
                 set: { id in
@@ -54,8 +54,12 @@ struct TrackMenuUICheck {
     }
 
     private final class Draft {
-        let original = TrackSettings(audioID: "one", subtitleID: "one")
+        let original: TrackSettings
         lazy var settings = original
+
+        init(_ mode: AudioOutputMode) {
+            original = TrackSettings(audioID: "one", subtitleID: "one", audioOutputMode: mode)
+        }
     }
 
     private enum Failure: Error {
