@@ -36,13 +36,16 @@ control are already available.
 
 ## Next
 
-The [December review](Docs/LIBRARY_REVIEW_2026_12.md) records the local
+The [library review](Docs/LIBRARY_REVIEW_2026_12.md) and [track and
+interruption checks](Docs/TRACK_REVIEW_2026_12.md) record the local
 results. Three checks still need a different environment:
 
 1. **On the receiver:** check direct MP4 with HDR10 metadata in the file
    header, manual subtitles and a selected original soundtrack. Start
-   over from the list. On HLS use a short episode pair for rapid seeks,
-   Stop, resume and automatic advance with an approved conversion. The
+   over from the list. Dismiss a conversion offer and check that the
+   original mix continues. On HLS use a short episode pair with a warm
+   cache hit for rapid seeks, Stop, resume and automatic advance with
+   an approved conversion. The
    [December review](Docs/LIBRARY_REVIEW_2026_12.md#what-remains-unverified)
    separates these observations from the local results.
 2. **At the keyboard and trackpad:** verify inspector and popover focus

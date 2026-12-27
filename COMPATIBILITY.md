@@ -1,9 +1,17 @@
 # Playback compatibility
 
-This table describes AirCiller 0.18.3. Format support is unchanged from 0.18.1;
-the startup correction does not add codecs. AirCiller supports a subset of the
-formats its bundled FFmpeg can read. The Apple TV, television, audio equipment
-and local network also affect playback.
+AirCiller sends local video to an AirPlay receiver. If you have a choice of
+files, start with H.264 or HEVC video and an AAC, AC-3 or E-AC-3 soundtrack.
+A file extension alone can’t tell you whether it will play. The tracks inside
+the file, receiver, display, audio equipment and local network all matter.
+
+If AirCiller reports **Unsupported Video Format**, check the video track.
+An MKV can contain HEVC or AV1. AirCiller can send HEVC, but it can’t
+convert AV1. Changing the audio or the AirPlay destination won’t help.
+Choose **Open Another Video…** to pick a compatible copy.
+
+This page describes the source on this branch. Check the [release notes](CHANGELOG.md)
+for changes in a particular build.
 
 | Source | AirCiller behavior |
 | --- | --- |
@@ -15,11 +23,39 @@ and local network also affect playback.
 | Atmos carried by compatible E-AC-3 | Preserves the original stream; the playback chain determines Atmos output |
 | PCM/LPCM with a supported integer precision and channel layout | Explicit lossless conversion to FLAC on HLS, with manual audio timing at zero; not original-audio passthrough |
 | TrueHD with supported 24-bit precision, rate and channel layout | Explicit lossless conversion to FLAC on HLS, with manual audio timing at zero; Atmos objects are not retained |
-| DTS and other unsupported original audio | Requires an explicitly approved audio conversion; DTS-HD MA lossless conversion is unavailable |
+| DTS, including DTS-HD MA | Pick a compatible original track in the same language if offered. Playing the DTS track requires explicit conversion; lossless DTS-HD MA is unavailable |
 | SRT, WebVTT, ASS/SSA and embedded MP4 text | Selectable text with adjustable timing |
 | Embedded Blu-ray PGS and DVD VobSub, external `.sup` and `.idx`/`.sub` pairs | Local Apple Vision OCR produces selectable text; preparation takes longer and recognition can be imperfect |
 
 FLAC is supported as a movie soundtrack, not as a standalone music-file player. The current packager cannot retain some channel-mask overrides, such as a rear-channel `5.1` layout that becomes `5.1(side)` in fMP4. AirCiller explains the limitation and requires another track or explicit conversion approval. The [FLAC validation record](Docs/FLAC_AUDIO.md) lists tested cases and remaining limits.
+
+## Choosing the soundtrack
+
+**Use Without Converting** selects an existing track. A film can have more
+than one in the same language, including a commentary. Check the track
+number, title and channel layout before choosing. AirCiller does not pick
+an alternative for you. **In Use** means the current original already
+matches all the proposed settings. Use Cancel to keep playing it. If you also
+change subtitles or timing, you can still apply that edit with the same audio.
+
+**Convert to E-AC-3** changes the selected audio for playback. It is lossy,
+supports up to 5.1 channels and leaves the original file alone. Approval
+can carry over to equivalent episodes in the same session. Stop ends that
+permission. A track change during playback stays pending while you decide;
+Cancel keeps the current audio, subtitles and timing.
+
+## If a drive goes offline
+
+For an unavailable movie in Playlist, reconnect the drive and choose
+**Retry**, or use **Locate File…** to point to a moved copy. If the file
+has changed, choose **Analyze Again** to see its current tracks before
+playing. Playing the item from the list also runs a fresh analysis when
+needed.
+
+Changing tracks requires the source video. If AirCiller already has a
+prepared copy playing and it can’t find the source, it leaves that session
+alone. Reconnect the drive and apply the change again. If you replaced the
+video, stop playback and reopen it.
 
 ## Subtitle appearance
 
@@ -32,7 +68,12 @@ Missing bitmap-subtitle language labels can be identified locally from the recog
 Add an external subtitle in Audio & Subtitles, or put it next to the movie.
 For `Film.mkv`, try `Film.es.vtt`, `Film.en.sdh.srt` or `Film.ja.ass`. When
 `Film 2.mp4` is in the same folder, `Film 2.es.srt` belongs to the sequel.
-To choose a file with a different name, choose Subtitle Options > Add File…
+For a different name, use Subtitle Options > Add File…
+
+If the source disappears before Play or Apply, restore the subtitle or
+select another track. For a download removed from the cache, download it
+again. You can also choose Off. AirCiller won’t silently switch to a
+different language or remove the subtitles to get past a missing file.
 
 VobSub needs both files with the same base name in the same folder; choose either half to add all populated tracks. The supported index is VobSub v7 with a valid canvas and palette, up to 4 MiB for the index and 256 MiB for its bitmap companion. A text-format `.sub` file is not a VobSub bitmap. See the [external VobSub validation](Docs/EXTERNAL_VOBSUB.md).
 
