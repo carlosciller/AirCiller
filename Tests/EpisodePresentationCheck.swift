@@ -25,6 +25,12 @@ enum EpisodePresentationCheck {
         precondition(original.displayTitle == "S01E01 · Let You Down")
         let loaded = EpisodePresentation.sessionTitle(for: original.url, in: [original])
         precondition(loaded?.series == session?.series && loaded?.episode == session?.episode)
+        precondition(loaded?.subtitleQuery == "Example Show S01E01")
+        var localAlias = original
+        localAlias.displayTitleOverride = "Private playlist name"
+        precondition(
+            EpisodePresentation.sessionTitle(for: original.url, in: [localAlias])?.subtitleQuery
+                == "Example Show S01E01")
         let otherFile = URL(fileURLWithPath: "/other/" + filename)
         precondition(EpisodePresentation.sessionTitle(for: otherFile, in: [original]) == nil)
         precondition(EpisodePresentation.sessionTitle(for: original.url, in: []) == nil)

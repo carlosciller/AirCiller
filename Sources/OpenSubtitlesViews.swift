@@ -175,12 +175,13 @@ struct OpenSubtitlesSearchView: View {
 
     init(
         videoURL: URL,
+        episode: EpisodePresentation.SessionTitle?,
         preferredLanguage: String,
         onUse: @escaping (URL, OpenSubtitlesSearchResult) -> Void
     ) {
         self.videoURL = videoURL
         self.onUse = onUse
-        _query = AirCillerState(initialValue: Self.defaultQuery(for: videoURL))
+        _query = AirCillerState(initialValue: episode?.subtitleQuery ?? Self.defaultQuery(for: videoURL))
         _language = AirCillerState(
             initialValue: preferredLanguage.isEmpty
                 ? Self.defaultLanguage : LanguageNames.canonical(preferredLanguage) ?? ""
@@ -308,6 +309,14 @@ struct OpenSubtitlesSearchView: View {
             // An unrecognized stored preference needs a choice before any request.
             if page == nil, !language.isEmpty { beginSearch(exactFirst: true) }
         }
+        .onChange(of: filters) { _, current in
+            // Hiding stale results alone would still send the old title
+            // when its in-flight fingerprint lookup comes back empty.
+            guard page?.isObsoleteSearch(for: current) == true else { return }
+            operationTask?.cancel()
+            operationTask = nil
+            page = nil
+        }
         .onDisappear { operationTask?.cancel() }
     }
 
@@ -402,24 +411,33 @@ private struct OpenSubtitlesResultRow: View {
     let result: OpenSubtitlesSearchResult
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(verbatim: result.displayFileName)
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: result.trackName)
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
-                Spacer()
-                Text(result.format)
-                    .font(.caption2.monospaced().weight(.semibold))
+                    .truncationMode(.middle)
+                Text(verbatim: details)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
-
-            Text(details)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(result.format)
+                    .font(.callout.monospaced().weight(.medium))
+                Text(verbatim: downloads)
+                    .font(.caption.monospacedDigit())
+            }
+            .foregroundStyle(.secondary)
+            .fixedSize()
         }
         .padding(.vertical, 3)
         .help(result.displayFileName)
+    }
+
+    private var downloads: String {
+        L10n.format(result.downloadCount == 1 ? "%lld descarga" : "%lld descargas", Int64(result.downloadCount))
     }
 
     private var details: String {
@@ -430,9 +448,9 @@ private struct OpenSubtitlesResultRow: View {
         if result.isMachineTranslated || result.isAITranslated {
             values.append(L10n.text("Traducción automática"))
         }
-        if !result.release.isEmpty { values.append(result.release) }
-        values.append(
-            L10n.format(result.downloadCount == 1 ? "%lld descarga" : "%lld descargas", Int64(result.downloadCount)))
+        if !result.release.isEmpty, !result.trackName.localizedCaseInsensitiveContains(result.release) {
+            values.append(result.release)
+        }
         return values.joined(separator: " · ")
     }
 }

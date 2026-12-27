@@ -149,6 +149,11 @@ struct OpenSubtitlesSearchPage {
     let filters: Filters
     var content: Content
 
+    func isObsoleteSearch(for current: Filters) -> Bool {
+        guard case .loading = content else { return false }
+        return filters != current
+    }
+
     func visible(for current: Filters) -> Content {
         filters == current ? content : .idle
     }
@@ -317,21 +322,7 @@ actor OpenSubtitlesService {
         guard !cleanQuery.isEmpty else {
             return OpenSubtitlesSearchOutcome(results: [], usedExactFileMatch: false)
         }
-        var nameParameters = [
-            "order_by": "download_count",
-            "order_direction": "desc",
-            "query": cleanQuery,
-        ]
-        if !language.isEmpty { nameParameters["languages"] = language }
-        let nameResponse = try await search(
-            parameters: nameParameters,
-            credentials: credentials,
-            context: context
-        )
-        return OpenSubtitlesSearchOutcome(
-            results: Self.flatten(nameResponse, exactFileMatch: false),
-            usedExactFileMatch: false
-        )
+        return try await titleResults(cleanQuery, language: language, credentials: credentials, context: context)
     }
 
     func searchByName(
@@ -343,11 +334,17 @@ actor OpenSubtitlesService {
             return OpenSubtitlesSearchOutcome(results: [], usedExactFileMatch: false)
         }
         let (credentials, context) = try await savedSession()
-        let language = Self.apiLanguageCode(preferredLanguage)
+        return try await titleResults(
+            cleanQuery, language: Self.apiLanguageCode(preferredLanguage), credentials: credentials, context: context)
+    }
+
+    private func titleResults(
+        _ query: String, language: String, credentials: OpenSubtitlesCredentials, context: AuthorizationContext
+    ) async throws -> OpenSubtitlesSearchOutcome {
         var parameters = [
             "order_by": "download_count",
             "order_direction": "desc",
-            "query": cleanQuery,
+            "query": query,
         ]
         if !language.isEmpty { parameters["languages"] = language }
         let response = try await search(
@@ -429,7 +426,11 @@ actor OpenSubtitlesService {
             URLQueryItem(name: $0.key, value: $0.value)
         }
         if let percentEncodedQuery = components?.percentEncodedQuery {
-            components?.percentEncodedQuery = percentEncodedQuery.replacingOccurrences(of: "%20", with: "+")
+            // Form queries use "+" for spaces. Protect literal plus signs first.
+            components?.percentEncodedQuery =
+                percentEncodedQuery
+                .replacingOccurrences(of: "+", with: "%2B")
+                .replacingOccurrences(of: "%20", with: "+")
         }
         guard let url = components?.url else { throw OpenSubtitlesError.invalidResponse }
         var request = baseRequest(url: url, apiKey: apiKey, token: token)

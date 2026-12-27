@@ -63,6 +63,16 @@ struct OpenSubtitlesServiceSmokeTest {
             throw NSError(domain: "OpenSubtitlesServiceSmokeTest.SearchRequest", code: 2)
         }
 
+        for title in ["A+B", "A B", "2+2 = 4", "A&B + C", "Night Trains S02E03", "Café + té 50%?", "C++", "a%2Bb"] {
+            let request = try OpenSubtitlesService.searchRequest(apiKey: "test-key", parameters: ["query": title])
+            guard let url = request.url,
+                let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQuery,
+                raw.hasPrefix("query="), !raw.contains("&"),
+                String(raw.dropFirst("query=".count)).replacingOccurrences(of: "+", with: " ").removingPercentEncoding
+                    == title
+            else { throw NSError(domain: "OpenSubtitlesServiceSmokeTest.TitleEncoding", code: 10) }
+        }
+
         let download = try OpenSubtitlesService.downloadRequest(
             apiKey: "test-key",
             fileID: 123,
@@ -173,9 +183,12 @@ struct OpenSubtitlesServiceSmokeTest {
         let another = OpenSubtitlesSearchPage.Filters("Other", language: "eng")
         let translated = OpenSubtitlesSearchPage.Filters("Example", language: "spa")
         var page = OpenSubtitlesSearchPage(filters: filters, content: .loading(exactFirst: true))
+        precondition(page.isObsoleteSearch(for: another) && page.isObsoleteSearch(for: translated))
+        precondition(!page.isObsoleteSearch(for: .init(" Example ", language: "eng")))
         let second = unusual[1]
         precondition(page.selection(second.id, for: filters) == nil)
         page.content = .results(.init(results: unusual, usedExactFileMatch: false))
+        precondition(!page.isObsoleteSearch(for: another))
         precondition(page.selection(second.id, for: filters) == second)
         precondition(page.selection(nil, for: filters) == nil)
         precondition(page.selection("missing", for: filters) == nil)
@@ -186,11 +199,11 @@ struct OpenSubtitlesServiceSmokeTest {
         guard case .idle = page.visible(for: translated), case .failed = page.visible(for: filters) else {
             throw NSError(domain: "OpenSubtitlesServiceSmokeTest.StaleError", code: 7)
         }
-        try await checkConfiguration()
+        try await checkConfiguration(movie: movie)
         print("OpenSubtitles file hash, requests, results, scoped selection and verified settings: OK")
     }
 
-    private static func checkConfiguration() async throws {
+    private static func checkConfiguration(movie: URL) async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ConfigurationProtocol.self]
         let session = URLSession(configuration: configuration)
@@ -217,6 +230,14 @@ struct OpenSubtitlesServiceSmokeTest {
         let guest = OpenSubtitlesCredentials(apiKey: "guest", username: "", password: "")
         let guestAllowance = try await service.checkAndSave(guest)
         precondition(guestAllowance == nil && backend.credentials() == guest)
+        // A matched fingerprint must never send the local filename. Only
+        // the title fallback and an explicit Search receive the edited text.
+        let exact = try await service.search(videoURL: movie, query: "Private", preferredLanguage: "spa")
+        precondition(exact.usedExactFileMatch && exact.results.first?.fileID == 7)
+        let query = " Night Trains + S02E03 "
+        let fallback = try await service.search(videoURL: movie, query: query, preferredLanguage: "eng")
+        let manual = try await service.searchByName(query: query, preferredLanguage: "eng")
+        precondition(!fallback.usedExactFileMatch && fallback.results.first?.fileID == 7 && manual == fallback)
         try await service.removeCredentials()
         precondition(backend.credentials() == nil)
     }
@@ -258,7 +279,20 @@ private final class ConfigurationProtocol: URLProtocol, @unchecked Sendable {
         let denied = login ? (key == "valid" && !Self.successfulLogin.consume()) : key == "backend-error"
         let status = denied ? 401 : 200
         let body: String
-        if login {
+        if url.lastPathComponent == "subtitles" {
+            let query = url.query(percentEncoded: true) ?? ""
+            let fingerprint = query.contains("moviehash=0000000000024000")
+            let spanish = query.contains("languages=es")
+            precondition(key == "guest" && !query.contains("Private") && !query.contains("Movie"))
+            if fingerprint {
+                precondition(!query.contains("query=") && query.contains("moviebytesize=131072"))
+            } else {
+                precondition(!spanish && query.contains("query=Night+Trains+%2B+S02E03"))
+            }
+            if !spanish { precondition(query.contains("languages=en")) }
+            let hit = #"{"data":[{"id":"7","attributes":{"files":[{"file_id":7,"file_name":"Dialogues.srt"}]}}]}"#
+            body = fingerprint && !spanish ? #"{"data":[]}"# : hit
+        } else if login {
             body =
                 key == "missing-token"
                 ? #"{"token":"","user":{}}"# : #"{"token":"temporary","user":{"allowed_downloads":8}}"#

@@ -594,6 +594,14 @@ struct QueueMediaItem: Codable, Identifiable, Hashable, Sendable {
 
 /// Presentation only. Never derives identity, episode order or metadata from a name.
 enum EpisodePresentation {
+    struct SessionTitle {
+        let series: String
+        let episode: String
+        let code: String
+
+        var subtitleQuery: String { "\(series) \(code)" }
+    }
+
     private static let episodeToken = try? NSRegularExpression(
         pattern: #"S[0-9]{2}E[0-9]{2}"#, options: [.caseInsensitive])
     private static let sceneName = try? NSRegularExpression(
@@ -607,7 +615,7 @@ enum EpisodePresentation {
         parts(from: filename)?.episode
     }
 
-    static func sessionTitle(for url: URL, in queue: [QueueMediaItem]) -> (series: String, episode: String)? {
+    static func sessionTitle(for url: URL, in queue: [QueueMediaItem]) -> SessionTitle? {
         let name = url.deletingPathExtension().lastPathComponent
         guard let episode = sessionTitle(from: name) else { return nil }
         let path = url.path
@@ -615,14 +623,14 @@ enum EpisodePresentation {
         return episode
     }
 
-    static func sessionTitle(from filename: String) -> (series: String, episode: String)? {
+    static func sessionTitle(from filename: String) -> SessionTitle? {
         guard let parts = parts(from: filename) else { return nil }
         let series = readableName(parts.prefix).trimmingCharacters(in: CharacterSet(charactersIn: "- "))
         guard !series.isEmpty else { return nil }
-        return (series, parts.episode)
+        return SessionTitle(series: series, episode: parts.episode, code: parts.code)
     }
 
-    private static func parts(from filename: String) -> (prefix: Substring, episode: String)? {
+    private static func parts(from filename: String) -> (prefix: Substring, episode: String, code: String)? {
         // Recognize only the observed scene-style single-episode convention.
         // Compound episodes, numbered movies and unknown suffixes stay unchanged.
         let range = NSRange(filename.startIndex..., in: filename)
@@ -635,7 +643,8 @@ enum EpisodePresentation {
         let name = readableName(filename[titleRange])
         guard !name.isEmpty, additionalEpisode.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) == nil
         else { return nil }
-        return (filename[..<episodeRange.lowerBound], "\(filename[episodeRange].uppercased()) · \(name)")
+        let code = filename[episodeRange].uppercased()
+        return (filename[..<episodeRange.lowerBound], "\(code) · \(name)", code)
     }
 
     private static func readableName(_ text: Substring) -> String {
