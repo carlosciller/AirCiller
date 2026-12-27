@@ -275,7 +275,7 @@ final class AirPlayController {
     @ObservationIgnored private var timelinePosition = 0.0
     @ObservationIgnored private var timelineDuration = 0.0
     @ObservationIgnored private var timelineIsPlaying = false
-    @ObservationIgnored private var timelineReferenceDate = Date()
+    @ObservationIgnored private var timelineReferenceUptime = ProcessInfo.processInfo.systemUptime
     @ObservationIgnored private var seekReconciliation = AirPlaySeekReconciliation()
     @ObservationIgnored private lazy var seekCommands = AirPlaySeekCoalescer { [weak self] request in
         self?.send(["command": "seek", "position": request.position, "requestID": request.id]) ?? false
@@ -880,7 +880,7 @@ final class AirPlayController {
         seekReconciliation.begin(id: requestID, position: target, now: ProcessInfo.processInfo.systemUptime)
         seekCommands.enqueue(id: requestID, position: target)
         timelinePosition = target
-        timelineReferenceDate = Date()
+        timelineReferenceUptime = ProcessInfo.processInfo.systemUptime
         publishTimeline()
         return true
     }
@@ -1105,7 +1105,7 @@ final class AirPlayController {
                 )
             {
                 timelinePosition = min(max(0, position), timelineDuration > 0 ? timelineDuration : position)
-                timelineReferenceDate = Date()
+                timelineReferenceUptime = ProcessInfo.processInfo.systemUptime
                 publishTimeline()
                 logger.info("Salto aceptado por el Apple TV position=\(position, privacy: .public)")
             }
@@ -1241,7 +1241,7 @@ final class AirPlayController {
         timelinePosition = max(0, position)
         timelineDuration = max(0, duration)
         timelineIsPlaying = false
-        timelineReferenceDate = Date()
+        timelineReferenceUptime = ProcessInfo.processInfo.systemUptime
     }
 
     private func applyTimelineEvent(_ event: AirPlayHelperEvent, playing: Bool) {
@@ -1257,7 +1257,7 @@ final class AirPlayController {
             acceptedPosition = timelinePosition
         }
         timelineIsPlaying = playing
-        timelineReferenceDate = Date()
+        timelineReferenceUptime = ProcessInfo.processInfo.systemUptime
         if playing { startTimelineTaskIfNeeded() } else { stopTimelineClock() }
         publishTimeline()
         if event.source != "command" {
@@ -1270,12 +1270,12 @@ final class AirPlayController {
     }
 
     private func updateTimelineClock() {
-        let now = Date()
+        let now = ProcessInfo.processInfo.systemUptime
         if timelineIsPlaying {
-            timelinePosition += now.timeIntervalSince(timelineReferenceDate)
+            timelinePosition += max(0, now - timelineReferenceUptime)
             if timelineDuration > 0 { timelinePosition = min(timelinePosition, timelineDuration) }
         }
-        timelineReferenceDate = now
+        timelineReferenceUptime = now
     }
 
     private func publishTimeline() {

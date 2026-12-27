@@ -369,12 +369,12 @@ final class StreamCoordinator {
     @ObservationIgnored private var itemErrorObserver: NSObjectProtocol?
     @ObservationIgnored private var itemStatusObservation: NSKeyValueObservation?
     @ObservationIgnored private var pendingStartTime: Double = 0
-    @ObservationIgnored private var lastHistorySave = Date.distantPast
+    @ObservationIgnored private var lastHistorySave = -TimeInterval.infinity
     @ObservationIgnored private var removedCurrentRecent = false
     @ObservationIgnored private weak var removedPlayback: RemovedPlayback?
     @ObservationIgnored private var activeSessionID: UUID?
     var timelineSessionID: UUID? { isStreaming ? activeSessionID : nil }
-    @ObservationIgnored private var lastRebufferEvent = Date.distantPast
+    @ObservationIgnored private var lastRebufferEvent = -TimeInterval.infinity
 
     init(
         libraryRecovery: LibraryRecovery? = LibraryRecovery.production(),
@@ -451,8 +451,8 @@ final class StreamCoordinator {
         }
         airPlay.onPlaybackWaiting = { [weak self] isRebuffering in
             guard let self, isRebuffering else { return }
-            let now = Date()
-            if now.timeIntervalSince(self.lastRebufferEvent) >= 3 {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - self.lastRebufferEvent >= 3 {
                 self.rebufferEvents += 1
                 self.lastRebufferEvent = now
             }
@@ -1456,8 +1456,8 @@ final class StreamCoordinator {
     private func startAfterNetworkSettles(waitID: UUID) async {
         defer { automaticStartWait.finish(waitID) }
         guard !Task.isCancelled, automaticStartWait.id == waitID else { return }
-        let deadline = Date().addingTimeInterval(3)
-        while !network.isReady, Date() < deadline {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while !network.isReady, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled, automaticStartWait.id == waitID else { return }
         }
@@ -3122,8 +3122,9 @@ final class StreamCoordinator {
 
     private func saveCurrentPosition(force: Bool) {
         guard let selectedURL, duration > 0 else { return }
-        if !force, awaitingSeekPosition || Date().timeIntervalSince(lastHistorySave) < 5 { return }
-        lastHistorySave = Date()
+        let now = ProcessInfo.processInfo.systemUptime
+        if !force, awaitingSeekPosition || now - lastHistorySave < 5 { return }
+        lastHistorySave = now
         rememberRemovedPlayback()
         let position = moviePosition
         let originalDuration = movieDuration
@@ -3196,7 +3197,7 @@ final class StreamCoordinator {
         packagedDemandProfile = nil
         streamTelemetry = .empty
         rebufferEvents = 0
-        lastRebufferEvent = .distantPast
+        lastRebufferEvent = -TimeInterval.infinity
     }
 
     func localReadFailed(_ reason: String, sessionID: UUID) {
