@@ -96,17 +96,35 @@ and typechecks the optional playback tools without opening a capture source or
 starting an Apple TV session. The standalone tests it runs are listed in
 `Scripts/check.sh`.
 
-Push, pull-request and release-tag CI retain the required `build-and-test` job
-on `macos-26`. It always runs policy regressions and reports one validation mode:
+Every pull request, push to main and release tag keeps the required
+`build-and-test` check. A small Ubuntu job runs the selection tests and chooses
+the host first. A failed or cancelled plan cannot satisfy the required check.
+The check reports one validation mode:
 
-- `docs`: only allowlisted prose changed; check the diff and publication rules.
+- `docs`: only allowlisted prose changed; check the diff and publication rules on Ubuntu.
   Unknown paths, executable files and packaged release notes require the full gate.
-- `full`: prepare pinned dependencies and run `./Scripts/check.sh` once.
+- `full`: prepare pinned dependencies and run `./Scripts/check.sh` once on macOS.
 - `reuse`: an immutable GitHub artifact proves a successful full run with the
   identical entire Git tree, runner image, OS, Xcode, Swift, architecture and
-  selection-Python and Node versions. The summary links the originating run. Only completed,
-  successful runs of this workflow from the same repository are eligible; expired,
-  missing, failed, preview/manual or invalid evidence falls back to `full`.
+  selection-Python and Node versions. Verify the archive digest, its source
+  commit and the successful build, recording and upload steps on the originating
+  run's latest attempt. The summary links that run. Forks, manual runs, expired
+  artifacts and results that only reused evidence cannot qualify.
+
+For code changes, PRs go to a Mac. For main and version tags, Linux can first
+verify an existing full run against the stable `macos-26-arm64` image and OS
+published by [GitHub](https://github.com/actions/runner-images/releases),
+the [reviewed compiler profile](.github/macos-toolchain.json) and
+[Node version](.node-version). It checks the complete tree, including the
+workflow itself. It does not claim to have sampled a new Mac.
+
+During an image rollout, or without an exact match, a Mac measures the
+actual toolchain before deciding whether to reuse or build. A lookup error
+requests a full build. When Xcode, Swift or the runner's default Python
+changes, compare a successful full run's `validation.json` with its job log
+before refreshing the profile. A stale profile only costs a Mac allocation.
+If retrying a failed Linux promotion, rerun the plan too: a previous attempt
+cannot approve the new one.
 
 No path-filtered workflow or skipped required job substitutes for acceptance.
 Reused runs do not publish new full-check evidence. Artifacts expire after 30 days;
