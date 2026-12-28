@@ -10,6 +10,28 @@ import stage_test_app as staging
 
 
 class StagingTests(unittest.TestCase):
+    def test_interactive_copy_uses_the_user_applications_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            with patch.object(staging.Path, "home", return_value=home):
+                self.assertEqual(staging.installed_binary(),
+                                 home / "Applications/AirCiller Test.app/Contents/MacOS/AirCiller")
+                self.assertFalse((home / "Applications").exists())
+
+    def test_old_interactive_copy_requires_a_move_not_a_duplicate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            old = home / "Movies/AirCiller Tests/AirCiller Test.app"
+            old.mkdir(parents=True)
+            with patch.object(staging.Path, "home", return_value=home), patch.object(
+                staging, "_stage", return_value=None
+            ) as stage:
+                with self.assertRaisesRegex(ValueError, "Move"):
+                    staging.stage(home / "Source.app")
+                stage.assert_not_called()
+                self.assertFalse((home / "Applications").exists())
+                self.assertTrue(old.is_dir())
+
     def test_reuse_replacement_and_identity_rejection(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

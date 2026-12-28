@@ -11,7 +11,7 @@ IDENTIFIER = "local.carlosciller.AirCiller.PlaybackChecks"
 
 
 def installation_root():
-    return Path.home() / "Movies" / "AirCiller Tests"
+    return Path.home() / "Applications"
 
 
 def installed_binary():
@@ -39,11 +39,18 @@ def verified_identity(app):
 
 
 def stage(source, root=None):
+    if root is None:
+        legacy = Path.home() / "Movies" / "AirCiller Tests" / "AirCiller Test.app"
+        if legacy.is_symlink() or legacy.exists():
+            raise ValueError(
+                "Move the existing AirCiller Test.app from ~/Movies/AirCiller Tests "
+                "to ~/Applications before staging. If both copies exist, review them first."
+            )
     root = Path(root or installation_root())
     if root.is_symlink():
         raise ValueError("Test installation directory cannot be a symlink")
     root.mkdir(parents=True, exist_ok=True)
-    lock = root / ".staging.lock"
+    lock = root / ".airciller-test-staging.lock"
     if lock.is_symlink():
         raise ValueError("Test installation lock cannot be a symlink")
     with lock.open("a") as stream:

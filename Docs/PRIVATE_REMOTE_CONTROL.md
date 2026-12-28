@@ -113,8 +113,9 @@ The optional lifecycle LaunchAgent can open and normally close the installed
 AirCiller app independently of its playback connection. Its three tools are
 openApp, closeApp and appStatus. They use a separate bounded relay queue so the
 app and lifecycle agent cannot consume each other's commands. A fixed native
-helper uses NSWorkspace and NSRunningApplication; callers cannot supply a path,
-application identifier or executable. Normal termination uses the app's existing
+helper uses NSWorkspace and NSRunningApplication with the fixed target
+`/Applications/AirCiller.app`. Callers cannot supply a path, application
+identifier or executable. Normal termination uses the app's existing
 progress-saving and playback cleanup. The helper checks the private-control
 preference before acting; disabling private control also disables these tools.
 
@@ -136,6 +137,14 @@ Example requests:
 - “Cancela la preparación que acabas de iniciar.”
 
 ## Provisioning and removal
+
+The optional lifecycle helper targets the system Applications folder only.
+For an existing installation, close the daily app when idle and move the
+same bundle to `/Applications/AirCiller.app`. Rebuild the native helper and
+replace just the provisioned `lifecycle-helper`, retaining a recovery copy
+until status, open and close have been checked. The agent starts this helper
+on each request. No new pairing, token, server deployment or launch agent is
+needed for a path change. A different installation path is not a fallback.
 
 For lifecycle control, compile PrivateRemote/Lifecycle.swift using Swift 6
 strict concurrency and warnings-as-errors, then run install-lifecycle.mjs with
