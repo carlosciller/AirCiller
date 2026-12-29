@@ -23,6 +23,7 @@ struct CapturedProcessSmokeTest {
             try await group.waitForAll()
         }
         try await verifyBoundedOutput()
+        try await verifyInteractiveOutput()
         try verifyPipeFinalization()
         try verifyReadFailure()
 
@@ -62,6 +63,45 @@ struct CapturedProcessSmokeTest {
         }
 
         print("Captured process: 512 rapid exits, bounded streams, finalization, failures and cancellation: OK")
+    }
+
+    @MainActor private static func verifyInteractiveOutput() async throws {
+        let process = Process()
+        let input = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = [
+            "-f", "-c",
+            """
+            printf 'ready\\n'
+            read -t 5 answer || exit 1
+            [[ "$answer" == continue ]] || exit 2
+            /bin/dd if=/dev/zero bs=65536 count=20 >&2 2>/dev/null || exit 3
+            printf 'diagnostics' >&2
+            /bin/dd if=/dev/zero bs=16384 count=3 2>/dev/null || exit 4
+            printf 'ended\\n'
+            exit 7
+            """,
+        ]
+        process.standardInput = input
+        let ready = Data("ready\n".utf8)
+        var received = Data()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            do {
+                try CapturedProcess.startInteractive(process) { chunk in
+                    received.append(chunk)
+                    if received == ready {
+                        try? input.fileHandleForWriting.write(contentsOf: Data("continue\n".utf8))
+                    }
+                } onExit: { status, stderr in
+                    precondition(status == 7, "Helper did not receive its interactive command")
+                    precondition(received == ready + Data(count: 49_152) + Data("ended\n".utf8))
+                    precondition(stderr.count == 1_048_576 && stderr.suffix(11) == Data("diagnostics".utf8))
+                    continuation.resume()
+                }
+            } catch {
+                continuation.resume(throwing: error)
+            }
+        }
     }
 
     private static func verifyBoundedOutput() async throws {

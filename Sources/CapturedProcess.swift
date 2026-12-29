@@ -9,6 +9,43 @@ struct CapturedProcessResult: Sendable {
 
 /// Runs a short-lived child process with bounded output and structured cancellation.
 enum CapturedProcess {
+    /// Keep streaming commands and diagnostics separate. The final stdout
+    /// callback must precede the exit callback, even on an immediate exit.
+    @MainActor static func startInteractive(
+        _ process: Process,
+        onOutput: @escaping @MainActor @Sendable (Data) -> Void,
+        onExit: @escaping @MainActor @Sendable (Int32, Data) -> Void
+    ) throws {
+        let output = Pipe()
+        let errors = Pipe()
+        process.standardOutput = output
+        process.standardError = errors
+        let events = try CapturedProcessPipe(output.fileHandleForReading, maximumBytes: 0, onChunk: onOutput)
+        let diagnostics = try CapturedProcessPipe(errors.fileHandleForReading, maximumBytes: 1_048_576)
+        process.terminationHandler = { process in
+            // Both enqueue operations use the same FIFO. finish() serializes
+            // with any pending read and does not wait on inherited pipe ends.
+            _ = try? events.finish()
+            let stderr = (try? diagnostics.finish()) ?? Data()
+            let status = process.terminationStatus
+            DispatchQueue.main.async { onExit(status, stderr) }
+        }
+        events.start()
+        diagnostics.start()
+        defer {
+            try? output.fileHandleForWriting.close()
+            try? errors.fileHandleForWriting.close()
+        }
+        do {
+            try process.run()
+        } catch {
+            process.terminationHandler = nil
+            events.close()
+            diagnostics.close()
+            throw error
+        }
+    }
+
     static func run(
         executable: URL,
         arguments: [String],
@@ -63,12 +100,14 @@ final class CapturedProcessPipe: @unchecked Sendable {
     private let handle: FileHandle
     private let descriptor: Int32
     private let buffer: ProcessDataBuffer
+    private let onChunk: (@MainActor @Sendable (Data) -> Void)?
     private let lock = NSLock()
     private var closed = false
     private var readError: Error?
 
-    init(_ handle: FileHandle, maximumBytes: Int) throws {
+    init(_ handle: FileHandle, maximumBytes: Int, onChunk: (@MainActor @Sendable (Data) -> Void)? = nil) throws {
         self.handle = handle
+        self.onChunk = onChunk
         descriptor = handle.fileDescriptor
         buffer = ProcessDataBuffer(maximumBytes: maximumBytes)
         let flags = fcntl(descriptor, F_GETFL)
@@ -123,7 +162,12 @@ final class CapturedProcessPipe: @unchecked Sendable {
         while true {
             let count = bytes.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
             if count > 0 {
-                buffer.append(Data(bytes.prefix(count)))
+                let chunk = Data(bytes.prefix(count))
+                if let onChunk {
+                    DispatchQueue.main.async { onChunk(chunk) }
+                } else {
+                    buffer.append(chunk)
+                }
                 return count
             }
             if count == 0 { return 0 }

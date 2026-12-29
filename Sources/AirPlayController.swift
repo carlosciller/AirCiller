@@ -264,8 +264,6 @@ final class AirPlayController {
     @ObservationIgnored private var playbackDeviceID: String?
     @ObservationIgnored private var playbackDeviceName: String?
     @ObservationIgnored private var inputPipe: Pipe?
-    @ObservationIgnored private var outputPipe: Pipe?
-    @ObservationIgnored private var errorPipe: Pipe?
     @ObservationIgnored private var outputBuffer = Data()
     @ObservationIgnored private var pendingStart: CheckedContinuation<Void, Error>?
     @ObservationIgnored private var startTimeoutTask: Task<Void, Never>?
@@ -288,8 +286,6 @@ final class AirPlayController {
     @ObservationIgnored private var pairingDeviceName: String?
     @ObservationIgnored private var pairingIntent = AirPlayPairingIntent()
     @ObservationIgnored private var pairingInputPipe: Pipe?
-    @ObservationIgnored private var pairingOutputPipe: Pipe?
-    @ObservationIgnored private var pairingErrorPipe: Pipe?
     @ObservationIgnored private var pairingOutputBuffer = Data()
     @ObservationIgnored private var pairingWasCancelled = false
     @ObservationIgnored private var successfulPairingSessionID: UUID?
@@ -608,15 +604,6 @@ final class AirPlayController {
         let locations = try Self.helperLocations()
         let process = Process()
         let input = Pipe()
-        let output = Pipe()
-        let errors = Pipe()
-        let errorCollector = ProcessDataBuffer(maximumBytes: 1_048_576)
-        let errorDrain = DispatchGroup()
-        errorDrain.enter()
-        DispatchQueue.global(qos: .utility).async {
-            errorCollector.append(errors.fileHandleForReading.readDataToEndOfFile())
-            errorDrain.leave()
-        }
         process.executableURL = locations.python
         let displayTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let arguments = [
@@ -636,14 +623,10 @@ final class AirPlayController {
         process.arguments = arguments
         process.environment = Self.helperEnvironment(vendor: locations.vendor)
         process.standardInput = input
-        process.standardOutput = output
-        process.standardError = errors
 
         playbackProcess = process
         playbackSessionID = sessionID
         inputPipe = input
-        outputPipe = output
-        errorPipe = errors
         outputBuffer.removeAll(keepingCapacity: true)
         stopping = false
         receivedTerminalEvent = false
@@ -651,37 +634,15 @@ final class AirPlayController {
         isConnected = false
         status = L10n.format("Conectando con %@…", selectedDevice.name)
 
-        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else {
-                handle.readabilityHandler = nil
-                return
-            }
-            Task { @MainActor [weak self] in
-                self?.consumeOutput(data, sessionID: sessionID)
-            }
-        }
-        process.terminationHandler = { [weak self] process in
-            errorDrain.wait()
-            let stderr = errorCollector.snapshot
-            Task { @MainActor [weak self] in
-                self?.processTerminated(
-                    sessionID: sessionID,
-                    status: process.terminationStatus,
-                    stderr: stderr
-                )
-            }
-        }
-
         do {
-            try process.run()
+            try CapturedProcess.startInteractive(process) { [weak self] data in
+                self?.consumeOutput(data, sessionID: sessionID)
+            } onExit: { [weak self] status, stderr in
+                self?.processTerminated(sessionID: sessionID, status: status, stderr: stderr)
+            }
             try? input.fileHandleForReading.close()
-            try? output.fileHandleForWriting.close()
-            try? errors.fileHandleForWriting.close()
             send(["credentials": credential ?? ""])
         } catch {
-            try? output.fileHandleForWriting.close()
-            try? errors.fileHandleForWriting.close()
             clearProcess(sessionID: sessionID)
             throw DirectAirPlayError.helperFailed(
                 L10n.format("No se pudo abrir el motor AirPlay: %@", error.localizedDescription))
@@ -755,15 +716,6 @@ final class AirPlayController {
                 let locations = try Self.helperLocations()
                 let process = Process()
                 let input = Pipe()
-                let output = Pipe()
-                let errors = Pipe()
-                let errorCollector = ProcessDataBuffer(maximumBytes: 1_048_576)
-                let errorDrain = DispatchGroup()
-                errorDrain.enter()
-                DispatchQueue.global(qos: .utility).async {
-                    errorCollector.append(errors.fileHandleForReading.readDataToEndOfFile())
-                    errorDrain.leave()
-                }
                 process.executableURL = locations.python
                 process.arguments = [
                     locations.script.path,
@@ -773,43 +725,18 @@ final class AirPlayController {
                 ]
                 process.environment = Self.helperEnvironment(vendor: locations.vendor)
                 process.standardInput = input
-                process.standardOutput = output
-                process.standardError = errors
                 pairingProcess = process
                 pairingSessionID = sessionID
                 pairingInputPipe = input
-                pairingOutputPipe = output
-                pairingErrorPipe = errors
 
-                output.fileHandleForReading.readabilityHandler = { [weak self] handle in
-                    let data = handle.availableData
-                    guard !data.isEmpty else {
-                        handle.readabilityHandler = nil
-                        return
-                    }
-                    Task { @MainActor [weak self] in
-                        self?.consumePairingOutput(data, sessionID: sessionID)
-                    }
+                try CapturedProcess.startInteractive(process) { [weak self] data in
+                    self?.consumePairingOutput(data, sessionID: sessionID)
+                } onExit: { [weak self] status, stderr in
+                    self?.pairingTerminated(sessionID: sessionID, status: status, stderr: stderr)
                 }
-                process.terminationHandler = { [weak self] process in
-                    errorDrain.wait()
-                    let stderr = errorCollector.snapshot
-                    Task { @MainActor [weak self] in
-                        self?.pairingTerminated(
-                            sessionID: sessionID,
-                            status: process.terminationStatus,
-                            stderr: stderr
-                        )
-                    }
-                }
-                try process.run()
                 try? input.fileHandleForReading.close()
-                try? output.fileHandleForWriting.close()
-                try? errors.fileHandleForWriting.close()
                 status = L10n.format("Iniciando emparejamiento con %@…", selectedDevice.name)
             } catch {
-                try? pairingOutputPipe?.fileHandleForWriting.close()
-                try? pairingErrorPipe?.fileHandleForWriting.close()
                 if let sessionID = pairingSessionID {
                     clearPairingProcess(sessionID: sessionID)
                 }
@@ -1226,15 +1153,11 @@ final class AirPlayController {
 
     private func clearProcess(sessionID: UUID) {
         guard playbackSessionID == sessionID else { return }
-        outputPipe?.fileHandleForReading.readabilityHandler = nil
-        errorPipe?.fileHandleForReading.readabilityHandler = nil
         playbackProcess = nil
         playbackSessionID = nil
         playbackDeviceID = nil
         playbackDeviceName = nil
         inputPipe = nil
-        outputPipe = nil
-        errorPipe = nil
         isConnected = false
         stopping = false
     }
@@ -1314,13 +1237,9 @@ final class AirPlayController {
 
     private func clearPairingProcess(sessionID: UUID) {
         guard pairingSessionID == sessionID else { return }
-        pairingOutputPipe?.fileHandleForReading.readabilityHandler = nil
-        pairingErrorPipe?.fileHandleForReading.readabilityHandler = nil
         pairingProcess = nil
         pairingSessionID = nil
         pairingInputPipe = nil
-        pairingOutputPipe = nil
-        pairingErrorPipe = nil
     }
 
     private nonisolated static func helperLocations() throws -> (
