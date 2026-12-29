@@ -493,7 +493,7 @@ struct StorageSettingsView: View {
                     bytes: snapshot?.subtitleCacheBytes, pending: snapshot == nil,
                     failed: subtitleCacheError != nil, action: clearSubtitleCache)
 
-                Picker("Límite", selection: Binding(get: { cacheLimitMB }, set: changeSubtitleLimit)) {
+                Picker("Límite", selection: Binding(get: { cacheLimitMB }, set: { changeSubtitleLimit($0) })) {
                     ForEach(AirCillerStorage.subtitleCacheLimitOptionsMB, id: \.self) { megabytes in
                         Text(byteCount(Int64(megabytes) * 1_024 * 1_024)).tag(megabytes)
                     }
