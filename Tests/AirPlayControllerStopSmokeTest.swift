@@ -3,6 +3,7 @@ import Foundation
 @main
 struct AirPlayControllerStopSmokeTest {
     @MainActor static func main() async throws {
+        pairingGuidance()
         try await firstTerminalEventWins()
         for silently in [false, true] {
             try await localStop(silently: silently)
@@ -15,6 +16,17 @@ struct AirPlayControllerStopSmokeTest {
         try await supersededReplacementCannotContinue()
         try await retiredCancellationCannotCancelReplacement()
         print("AirPlay Stop: timeline ownership, helper exit ordering and cancelled replacements: OK")
+    }
+
+    @MainActor private static func pairingGuidance() {
+        let controller = AirPlayController()
+        let message = controller.failureGuidance(for: "private details", reason: "pairingUnconfirmed")
+        precondition(
+            message
+                == L10n.format(
+                    "%@ aceptó el código, pero no confirmó el acceso. No se guardó la nueva autorización.",
+                    controller.destinationName))
+        precondition(controller.authorizationState == .unknown && !controller.isPairingPresented)
     }
 
     @MainActor private static func firstTerminalEventWins() async throws {

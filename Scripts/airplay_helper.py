@@ -61,6 +61,17 @@ class AirPlaySessionRejectedError(exceptions.PlaybackError):
     """The HAP credential worked, but tvOS rejected a later video-session step."""
 
 
+class PairingVerificationError(exceptions.AuthenticationError):
+    """The receiver accepted the PIN but the new credential was not verified."""
+
+
+PAIRING_UNCONFIRMED = "El Apple TV aceptó el código, pero rechazó la credencial nueva al verificarla."
+MISSING_EVENTS = "El Apple TV no devolvió el canal de eventos de AirPlay 2."
+PIN_EXPIRED = "El código de autorización ha caducado. Vuelve a intentarlo para mostrar uno nuevo."
+PIN_INVALID = "El código debe tener cuatro cifras."
+PAIRING_INCOMPLETE = "El Apple TV no confirmó el emparejamiento."
+NO_VIDEO = "Este receptor no anuncia vídeo AirPlay 2; AirCiller no utilizará un protocolo antiguo."
+
 def sender_device_id() -> str:
     value = getnode()
     return ":".join(f"{(value >> shift) & 0xFF:02X}" for shift in range(40, -1, -8))
@@ -275,9 +286,7 @@ class AirCillerAirPlayV2(AirPlayV2):
         response = decode_bplist_from_body(setup_resp)
         event_port = int(response.get("eventPort", 0))
         if event_port <= 0:
-            raise exceptions.NotSupportedError(
-                "El Apple TV no devolvió el canal de eventos de AirPlay 2."
-            )
+            raise exceptions.NotSupportedError(MISSING_EVENTS)
 
         retries = 5
         transport = None
@@ -720,24 +729,30 @@ def emit(event: str, **payload: Any) -> None:
 
 
 def plain_error(error: BaseException) -> str:
-    text = str(error).strip()
-    if isinstance(error, exceptions.AuthenticationError) or (
-        isinstance(error, exceptions.HttpError) and getattr(error, "status_code", None) == 470
-    ):
-        return (
-            "El Apple TV exige autenticación o emparejamiento para este Mac. "
-            f"Detalle técnico: {text or error.__class__.__name__}."
-        )
+    # Exception arguments can include signed URLs or device details.
+    if isinstance(error, PairingVerificationError):
+        return PAIRING_UNCONFIRMED
+    if error_reason(error) == "authorizationRequired":
+        return "El receptor exige autenticación para este Mac."
     if isinstance(error, (TimeoutError, asyncio.TimeoutError)):
         return "El Apple TV no respondió a tiempo. Comprueba que siga encendido y en la misma red."
     if isinstance(error, exceptions.ConnectionFailedError):
         return "No se pudo abrir la conexión AirPlay con el Apple TV."
     if is_connection_lost_error(error):
         return "Se perdió el canal de control con el Apple TV."
-    return text or error.__class__.__name__
+    text = str(error)
+    if text in (PIN_EXPIRED, PIN_INVALID, PAIRING_INCOMPLETE, MISSING_EVENTS, NO_VIDEO):
+        return text
+    if isinstance(error, exceptions.PairingError):
+        return PAIRING_INCOMPLETE
+    return "No se pudo completar la operación de AirPlay. Vuelve a intentarlo."
 
 
 def error_reason(error: BaseException) -> str:
+    if isinstance(error, PairingVerificationError):
+        return "pairingUnconfirmed"
+    if isinstance(error, exceptions.PairingError) and str(error) not in (PIN_EXPIRED, PIN_INVALID):
+        return "pairingIncomplete"
     if isinstance(error, exceptions.AuthenticationError) or (
         isinstance(error, exceptions.HttpError)
         and getattr(error, "status_code", None) == 470
@@ -815,11 +830,15 @@ async def connect_stdin() -> asyncio.StreamReader:
     return reader
 
 
-async def pair_command(args) -> int:
+async def discover_receiver(args):
     devices = await discover(args.timeout, args.address)
     if not devices:
-        raise RuntimeError(f"No se encontró ningún servicio AirPlay en {args.address}.")
-    config = devices[0]
+        raise exceptions.ConnectionFailedError("No se encontró el destino AirPlay.")
+    return devices[0]
+
+
+async def pair_command(args) -> int:
+    config = await discover_receiver(args)
     emit("pairingStarted", device=describe_device(config))
     pairing = await pyatv.pair(
         config,
@@ -835,16 +854,14 @@ async def pair_command(args) -> int:
         try:
             request = await asyncio.wait_for(read_stdin_line(reader), timeout=180)
         except asyncio.TimeoutError as error:
-            raise exceptions.PairingError(
-                "El código de autorización ha caducado. Vuelve a intentarlo para mostrar uno nuevo."
-            ) from error
+            raise exceptions.PairingError(PIN_EXPIRED) from error
         pin = str((request or {}).get("pin", ""))
         if not pin.isdigit() or len(pin) != 4:
-            raise exceptions.PairingError("El código debe tener cuatro cifras.")
+            raise exceptions.PairingError(PIN_INVALID)
         pairing.pin(int(pin))
         await pairing.finish()
         if not pairing.has_paired or not pairing.service.credentials:
-            raise exceptions.PairingError("El Apple TV no confirmó el emparejamiento.")
+            raise exceptions.PairingError(PAIRING_INCOMPLETE)
         credentials = pairing.service.credentials
     finally:
         await pairing.close()
@@ -863,15 +880,12 @@ async def pair_command(args) -> int:
             await verify_connection(extract_credentials(service), connection)
             emit("paired", credentials=credentials)
             return 0
-        except BaseException as error:
+        except Exception as error:
             verification_error = error
         finally:
             connection.close()
 
-    raise exceptions.AuthenticationError(
-        "El Apple TV aceptó el código, pero rechazó la credencial nueva al verificarla"
-        + (f": {verification_error}" if verification_error else ".")
-    )
+    raise PairingVerificationError(PAIRING_UNCONFIRMED) from verification_error
 
 
 @asynccontextmanager
@@ -1000,12 +1014,7 @@ async def playback_loop(
 
 
 async def play_command(args) -> int:
-    devices = await discover(args.timeout, args.address)
-    if not devices:
-        raise RuntimeError(
-            f"No se encontró ningún servicio AirPlay en {args.address}."
-        )
-    config = devices[0]
+    config = await discover_receiver(args)
     service = config.get_service(Protocol.AirPlay)
     emit("connecting", device=describe_device(config))
 
@@ -1023,9 +1032,7 @@ async def play_command(args) -> int:
 
     version = get_protocol_version(service, AirPlayVersion.Auto)
     if version != AirPlayMajorVersion.AirPlayV2:
-        raise exceptions.NotSupportedError(
-            "Este receptor no anuncia vídeo AirPlay 2; AirCiller no utilizará un protocolo antiguo."
-        )
+        raise exceptions.NotSupportedError(NO_VIDEO)
     is_v2 = True
     stream_protocol = AirCillerAirPlayV2(context, rtsp)
 
@@ -1056,12 +1063,7 @@ async def play_command(args) -> int:
 
 async def authorize_command(args) -> int:
     """Verify the saved AirPlay credential without preparing or loading media."""
-    devices = await discover(args.timeout, args.address)
-    if not devices:
-        raise RuntimeError(
-            f"No se encontró ningún servicio AirPlay en {args.address}."
-        )
-    config = devices[0]
+    config = await discover_receiver(args)
     service = config.get_service(Protocol.AirPlay)
     emit("connecting", device=describe_device(config))
 
@@ -1133,11 +1135,11 @@ def main() -> int:
         return asyncio.run(async_main(args))
     except KeyboardInterrupt:
         return 130
-    except BaseException as error:  # Emit one understandable terminal event.
+    except Exception as error:  # Emit one understandable terminal event.
         emit(
             "error",
             message=plain_error(error),
-            technical=repr(error),
+            technical=type(error).__name__,
             reason=error_reason(error),
         )
         return 2

@@ -571,7 +571,7 @@ async def test_pairing_is_verified_before_credentials_are_emitted():
     assert events[-1] == {"event": "paired", "credentials": "new-secret"}
 
 
-async def test_pairing_verification_failure_is_bounded():
+async def test_pairing_verification_failure_is_bounded(cancel=False):
     service = type("Service", (), {"port": 7000, "credentials": None})()
     config = type(
         "Config",
@@ -612,6 +612,8 @@ async def test_pairing_verification_failure_is_bounded():
         return connection
 
     async def reject(*_args, **_kwargs):
+        if cancel:
+            raise asyncio.CancelledError
         raise HELPER.exceptions.AuthenticationError("not authenticated")
 
     async def no_delay(_seconds):
@@ -631,12 +633,17 @@ async def test_pairing_verification_failure_is_bounded():
     ):
         try:
             await HELPER.pair_command(args)
+        except asyncio.CancelledError:
+            assert cancel
         except HELPER.exceptions.AuthenticationError as error:
+            assert not cancel, "a cancelled verification must not turn into a pairing failure"
             assert "credencial nueva" in str(error)
+            assert HELPER.plain_error(error).startswith("El Apple TV aceptó el código")
+            assert HELPER.error_reason(error) == "pairingUnconfirmed"
         else:
             raise AssertionError("an unverified pairing was accepted")
 
-    assert len(connections) == 3
+    assert len(connections) == (1 if cancel else 3)
     assert all(connection.closed for connection in connections)
     assert '"event": "paired"' not in output.getvalue()
 
@@ -836,6 +843,21 @@ async def test_airplay2_control_stream_setup():
     assert ("GET", "/playback-info") not in protocol.rtsp.connection.requests
 
 
+def test_error_payload_excludes_private_arguments():
+    private = "private-preview.invalid/item/TEST-CREDENTIAL"
+    for kind in (RuntimeError, HELPER.exceptions.AuthenticationError, HELPER.exceptions.PairingError):
+        async def fail(_args):
+            raise kind(private)
+
+        with (
+            patch.object(HELPER, "make_parser"),
+            patch.object(HELPER, "async_main", fail),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            assert HELPER.main() == 2
+        assert private not in output.getvalue(), "raw error escaped the helper"
+
+
 def test_error_classification():
     authentication = HELPER.exceptions.AuthenticationError("HTTP 470")
     playback = HELPER.exceptions.PlaybackError("HTTP 500")
@@ -879,6 +901,7 @@ async def main():
     await test_pairing_pin_has_timeout()
     await test_pairing_is_verified_before_credentials_are_emitted()
     await test_pairing_verification_failure_is_bounded()
+    await test_pairing_verification_failure_is_bounded(cancel=True)
     await test_authorization_preflight_uses_stdin_credential()
     await test_authorization_preflight_allows_transient_hap()
     await test_airplay2_queue_commands()
@@ -888,4 +911,5 @@ async def main():
 
 
 if __name__ == "__main__":
+    test_error_payload_excludes_private_arguments()
     asyncio.run(main())

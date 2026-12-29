@@ -219,8 +219,6 @@
 "Orden aceptada · %@" = "Orden aceptada · %@";
 "En pausa en %@" = "En pausa en %@";
 "AirPlay detenido" = "AirPlay detenido";
-"El motor AirPlay se cerró antes de reproducir: %@" = "El motor AirPlay se cerró antes de reproducir: %@";
-"El emparejamiento se cerró: %@" = "El emparejamiento se cerró: %@";
 "El emparejamiento se cerró antes de ser confirmado (código %lld)." = "El emparejamiento se cerró antes de ser confirmado (código %lld).";
 "Verificando credencial HAP" = "Verificando credencial HAP";
 "Credencial HAP aceptada" = "Credencial HAP aceptada";
@@ -248,15 +246,8 @@
 "No se pudo publicar la carátula en Ahora suena; la película seguirá reproduciéndose." = "No se pudo publicar la carátula en Ahora suena; la película seguirá reproduciéndose.";
 "El código de autorización ha caducado. Vuelve a intentarlo para mostrar uno nuevo." = "El código de autorización ha caducado. Vuelve a intentarlo para mostrar uno nuevo.";
 "Este receptor no anuncia vídeo AirPlay 2; AirCiller no utilizará un protocolo antiguo." = "Este receptor no anuncia vídeo AirPlay 2; AirCiller no utilizará un protocolo antiguo.";
-"El Apple TV exige autenticación o emparejamiento para este Mac. Detalle técnico: %@." = "El Apple TV exige autenticación o emparejamiento para este Mac. Detalle técnico: %@.";
-"El Apple TV rechazó el stream de control AirPlay 2 (HTTP %@)." = "El Apple TV rechazó el stream de control AirPlay 2 (HTTP %@).";
-"No se encontró ningún servicio AirPlay en %@." = "No se encontró ningún servicio AirPlay en %@.";
-"Apple TV rechazó el cambio de reproducción (HTTP %@)" = "Apple TV rechazó el cambio de reproducción (HTTP %@)";
-"Apple TV rechazó el salto (HTTP %@)" = "Apple TV rechazó el salto (HTTP %@)";
-"Apple TV devolvió HTTP %@" = "Apple TV devolvió HTTP %@";
-"Apple TV rechazó la orden AirPlay 2 (HTTP %@)" = "Apple TV rechazó la orden AirPlay 2 (HTTP %@)";
-"El Apple TV aceptó el código, pero rechazó la credencial nueva al verificarla: %@" = "El Apple TV aceptó el código, pero rechazó la credencial nueva al verificarla: %@";
-"El Apple TV aceptó el código, pero rechazó la credencial nueva al verificarla." = "El Apple TV aceptó el código, pero rechazó la credencial nueva al verificarla.";
+"El receptor exige autenticación para este Mac." = "El receptor exige autenticación para este Mac.";
+"No se pudo completar la operación de AirPlay. Vuelve a intentarlo." = "No se pudo completar la operación de AirPlay. Vuelve a intentarlo.";
 "El motor AirPlay terminó con el código %lld." = "El motor AirPlay terminó con el código %lld.";
 "Comprobando red…" = "Comprobando red…";
 "Wi‑Fi preparado" = "Wi‑Fi preparado";

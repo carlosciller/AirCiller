@@ -102,10 +102,8 @@ enum DirectAirPlayError: LocalizedError {
             return L10n.text("Elige un destino AirPlay antes de reproducir.")
         case .destinationChanged:
             return L10n.text("Ha cambiado el destino AirPlay")
-        case .helperFailed(let message):
-            return L10n.helperText(message)
-        case .authorizationRequired(let message):
-            return L10n.helperText(message)
+        case .helperFailed(let message), .authorizationRequired(let message):
+            return L10n.text(message)
         case .connectionTimedOut:
             return L10n.text("El receptor no confirmó el inicio a tiempo. Comprueba la conexión y vuelve a intentarlo.")
         }
@@ -199,24 +197,20 @@ final class AirPlayController {
         case "connectionFailed":
             if duringPlayback { return controlLossMessage }
             return L10n.format("No se pudo conectar con %@. Comprueba que está en la misma red.", destinationName)
+        case "pairingUnconfirmed":
+            return L10n.format(
+                "%@ aceptó el código, pero no confirmó el acceso. No se guardó la nueva autorización.",
+                destinationName)
+        case "pairingIncomplete":
+            return L10n.format(
+                "%@ no confirmó el emparejamiento. Inténtalo de nuevo o elige otro destino.", destinationName)
         default:
-            if message.hasPrefix("El Apple TV aceptó el código, pero rechazó la credencial") {
-                return L10n.format(
-                    "%@ aceptó el código, pero no confirmó el acceso. No se guardó la nueva autorización.",
-                    destinationName)
-            }
-            if message == "El Apple TV no confirmó el emparejamiento." {
-                return L10n.format(
-                    "%@ no confirmó el emparejamiento. Inténtalo de nuevo o elige otro destino.", destinationName)
-            }
-            if reason == "authorizationRequired" || message.localizedCaseInsensitiveContains("not authenticated")
-                || message.hasPrefix("El Apple TV exige autenticación")
-            {
+            if reason == "authorizationRequired" || message.localizedCaseInsensitiveContains("not authenticated") {
                 return L10n.format(
                     "No se pudo completar la autorización con %@. Comprueba que permite recibir AirPlay. Vuelve a intentarlo o cancela para elegir otro destino.",
                     destinationName)
             }
-            return L10n.helperText(message)
+            return L10n.text(message)
         }
     }
 
@@ -550,7 +544,7 @@ final class AirPlayController {
         let message = event?.message ?? Self.readableFailure(from: result)
         if event?.reason == "authorizationRequired" {
             markAuthorizationRequired(for: deviceID)
-            throw DirectAirPlayError.authorizationRequired(message)
+            throw DirectAirPlayError.authorizationRequired(failureGuidance(for: message, reason: event?.reason))
         }
         authorizationState = .authorized
         throw DirectAirPlayError.helperFailed(failureGuidance(for: message, reason: event?.reason))
@@ -1097,11 +1091,8 @@ final class AirPlayController {
         clearProcess(sessionID: sessionID)
 
         if pendingStart != nil {
-            let raw = String(data: stderr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let message =
-                raw?.isEmpty == false
-                ? L10n.format("El motor AirPlay se cerró antes de reproducir: %@", raw!)
-                : L10n.format("AirPlay se cerró antes de que %@ confirmase la reproducción.", destinationName)
+            logger.error("AirPlay startup exit: \(terminationStatus), diagnostic bytes: \(stderr.count)")
+            let message = L10n.format("AirPlay se cerró antes de que %@ confirmase la reproducción.", destinationName)
             failPendingStart(DirectAirPlayError.helperFailed(message))
         } else if !wasStopping, !hadTerminalEvent, hadConfirmedPlayback {
             logger.error("AirPlay exited during playback: \(terminationStatus, privacy: .public)")
@@ -1124,14 +1115,10 @@ final class AirPlayController {
         case .success, .failed:
             return
         default:
-            let raw = String(data: stderr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            logger.error("AirPlay pairing exit: \(terminationStatus), diagnostic bytes: \(stderr.count)")
             pairingState = .failed(
-                raw?.isEmpty == false
-                    ? failureGuidance(for: L10n.format("El emparejamiento se cerró: %@", raw!), reason: nil)
-                    : L10n.format(
-                        "El emparejamiento se cerró antes de ser confirmado (código %lld).",
-                        Int64(terminationStatus))
-            )
+                L10n.format(
+                    "El emparejamiento se cerró antes de ser confirmado (código %lld).", Int64(terminationStatus)))
         }
     }
 
@@ -1297,13 +1284,9 @@ final class AirPlayController {
 
     private nonisolated static func readableFailure(from result: CapturedProcessResult) -> String {
         if let event = decodeLastEvent(result.output), let message = event.message {
-            return L10n.helperText(message)
+            return L10n.text(message)
         }
-        let stderr = String(data: result.errorOutput, encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return stderr?.isEmpty == false
-            ? stderr!
-            : L10n.format("El motor AirPlay terminó con el código %lld.", Int64(result.status))
+        return L10n.format("El motor AirPlay terminó con el código %lld.", Int64(result.status))
     }
 
     private func markAuthorizationRequired(for deviceID: String) {
