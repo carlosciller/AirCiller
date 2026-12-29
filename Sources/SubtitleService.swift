@@ -771,11 +771,16 @@ enum SubtitleService {
         }
 
         let fileName = String(format: "subtitles-%08d.vtt", segment.index)
-        try (blocks.joined(separator: "\n\n") + "\n").write(
-            to: outputDirectory.appendingPathComponent(fileName),
-            atomically: true,
-            encoding: .utf8
-        )
+        let url = outputDirectory.appendingPathComponent(fileName)
+        let data = Data((blocks.joined(separator: "\n\n") + "\n").utf8)
+        // Fresh segments are private until the complete VOD passes validation.
+        // Avoid a temporary file and rename for each one. On a retry, replace
+        // existing output atomically rather than modifying its inode in place.
+        do {
+            try data.write(to: url, options: .withoutOverwriting)
+        } catch CocoaError.fileWriteFileExists {
+            try data.write(to: url, options: .atomic)
+        }
     }
 
     private static func writeSubtitlePlaylist(segments: [HLSSegment], outputDirectory: URL) throws {

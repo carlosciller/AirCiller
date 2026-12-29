@@ -65,6 +65,10 @@ struct HLSSubtitlePreparationSmokeTest {
             guard starts == starts.sorted() else { throw Failure.seekRefresh }
         }
 
+        // A retry must replace the file rather than truncate any existing links.
+        let previous = root.appendingPathComponent("previous-subtitles.vtt")
+        try FileManager.default.linkItem(
+            at: directory.appendingPathComponent("subtitles-00000000.vtt"), to: previous)
         // In-cue timestamps have their own presentation semantics; leave them intact.
         let timed = HLSSubtitleContent(
             track: content.track,
@@ -73,6 +77,7 @@ struct HLSSubtitlePreparationSmokeTest {
         try SubtitleService.finalizeHLSContent(
             timed, delay: 0, videoPlaylistURL: playlist, outputDirectory: directory)
         guard
+            try String(contentsOf: previous, encoding: .utf8) == first,
             try read(directory, "subtitles-00000000.vtt").contains(
                 "00:00:01.000 --> 00:00:11.000\nBefore <00:00:04.000>after")
         else { throw Failure.seekRefresh }
