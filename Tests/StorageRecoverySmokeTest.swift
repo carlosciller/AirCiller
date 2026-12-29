@@ -53,8 +53,63 @@ struct StorageRecoverySmokeTest {
         print("Partial cleanup, retry, active-session/alias exclusion, unrelated files and failed enumeration: OK")
 
         try verifySubtitleCache(in: root)
+        try verifyCleanupBoundaries(in: root)
+        try verifyLiveSession(in: root)
         verifyPreparedCacheState()
         verifyCleanupAvailability()
+    }
+
+    private static func verifyLiveSession(in root: URL) throws {
+        let manager = FileManager.default
+        let directory = root.appendingPathComponent("SharedRoot")
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false)
+        let live: URL
+        do {
+            let session = try AirCillerStorage.SessionDirectory(in: directory)
+            live = session.url
+            let file = live.appendingPathComponent("clip.m4s")
+            try Data([1, 2, 3]).write(to: file)
+            let stale = try fixtureDirectory(in: directory, name: "AirCiller-\(UUID())")
+            try withExtendedLifetime(session) {
+                let expected = try Data(contentsOf: stale.appendingPathComponent("clip.m4s")).count
+                let snapshot = AirCillerStorage.snapshot(subtitles: nil, temporaryRoot: directory)
+                precondition(snapshot.preparedMediaBytes == Int64(expected))
+                try AirCillerStorage.clearPreparedMedia(in: directory)
+                precondition(!manager.fileExists(atPath: stale.path))
+                precondition(manager.fileExists(atPath: file.path))
+            }
+        }
+        let snapshot = AirCillerStorage.snapshot(subtitles: nil, temporaryRoot: directory)
+        precondition(snapshot.preparedMediaBytes == 3)
+        try AirCillerStorage.clearPreparedMedia(in: directory)
+        precondition(!manager.fileExists(atPath: live.path))
+        print("Cleanup leaves a live session alone and reclaims it after its owner exits: OK")
+    }
+
+    private static func verifyCleanupBoundaries(in root: URL) throws {
+        let manager = FileManager.default
+        let outside = try fixtureDirectory(in: root, name: "Unrelated")
+        let movie = outside.appendingPathComponent("clip.m4s")
+        let original = try Data(contentsOf: movie)
+        let stale = try fixtureDirectory(in: outside, name: "AirCiller-\(UUID())")
+        let link = root.appendingPathComponent("Link", isDirectory: true)
+        try manager.createSymbolicLink(at: link, withDestinationURL: outside)
+        let file = root.appendingPathComponent("FileInsteadOfCache")
+        try original.write(to: file)
+        let nested = try fixtureDirectory(in: outside, name: "SubtitleOCR")
+        let nestedLink = link.appendingPathComponent("SubtitleOCR", isDirectory: true)
+        for unsafe in [link, nestedLink, file] {
+            let snapshot = AirCillerStorage.snapshot(subtitles: unsafe, temporaryRoot: link)
+            precondition(snapshot.subtitleCacheBytes == nil && snapshot.preparedMediaBytes == nil)
+            try expectFailure { _ = try AirCillerStorage.pruneFiles(in: unsafe, limitBytes: 0) }
+            try expectFailure { try AirCillerStorage.clearSubtitleCache(in: unsafe) }
+        }
+        try expectFailure { try AirCillerStorage.clearPreparedMedia(in: link) }
+        for url in [file, movie, nested.appendingPathComponent("clip.m4s"), stale.appendingPathComponent("clip.m4s")] {
+            precondition((try? Data(contentsOf: url)) == original)
+        }
+        precondition(manager.fileExists(atPath: link.path))
+        print("Cleanup refuses linked roots and regular files in place of caches: OK")
     }
 
     private static func verifySubtitleCache(in root: URL) throws {

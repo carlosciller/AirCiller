@@ -540,8 +540,15 @@ actor PreparedMediaCache {
     }
 
     private func ensureRoot(create: Bool) throws {
+        let parent = rootDirectory.deletingLastPathComponent()
+        if create && !Self.itemExists(parent) {
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        }
+        // Check the app-owned directory before creating PreparedHLS beneath it.
+        // Checking the leaf alone can admit media through a linked parent.
+        try Self.requireDirectory(parent)
         if create && !Self.itemExists(rootDirectory) {
-            try FileManager.default.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: rootDirectory, withIntermediateDirectories: false)
         }
         try Self.requireDirectory(rootDirectory)
     }
@@ -553,7 +560,7 @@ actor PreparedMediaCache {
     private func removeEntry(_ entry: URL) throws {
         // Standardize both paths now: before a cache exists, Foundation can keep
         // /private/var; once created, the same URL can standardize to /var.
-        try Self.requireDirectory(rootDirectory)
+        try ensureRoot(create: false)
         guard entry.deletingLastPathComponent().standardizedFileURL.path == rootDirectory.standardizedFileURL.path,
             Self.isEntryName(entry.lastPathComponent)
         else { throw CacheError.invalidDirectory }

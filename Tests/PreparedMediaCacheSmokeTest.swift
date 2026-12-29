@@ -108,6 +108,19 @@ struct PreparedMediaCacheSmokeTest {
             throw failure("Symlink cache root must be rejected")
         } catch is TestFailure { throw failure("Symlink cache root was followed") } catch {}
         try require(FileManager.default.fileExists(atPath: marker.path), "Cache clearing cannot traverse symlink roots")
+        let nested = try makeDirectory(external.appendingPathComponent("PreparedHLS"))
+        let outside = try makeDirectory(nested.appendingPathComponent(String(repeating: "a", count: 64)))
+        let unsafeParent = PreparedMediaCache(
+            rootDirectory: linkedRoot.appendingPathComponent("PreparedHLS"), limitBytes: 1_000_000)
+        let freshParent = PreparedMediaCache(
+            rootDirectory: linkedRoot.appendingPathComponent("NewCache"), limitBytes: 1_000_000)
+        _ = try await freshParent.store(key: makeKey(source, engine: engine), from: base)
+        let wroteOutside = FileManager.default.fileExists(atPath: external.appendingPathComponent("NewCache").path)
+        let refused = (try? await unsafeParent.clear()) == nil
+        try require(!wroteOutside, "The cache cannot create a directory through a symlinked parent")
+        try require(
+            refused && FileManager.default.fileExists(atPath: outside.path),
+            "The cache cannot remove another directory's entries through a symlinked parent")
         print(
             "Prepared HLS cache: immutable media, isolated playlists, invalidation, corruption, bounds, eviction and cancellation OK"
         )

@@ -309,7 +309,7 @@ final class StreamCoordinator {
     @ObservationIgnored private var server: LocalHTTPServer?
     @ObservationIgnored private var ffmpegProcess: Process?
     @ObservationIgnored private var ffmpegLog: ProcessLogBuffer?
-    @ObservationIgnored private var temporaryDirectory: URL?
+    @ObservationIgnored private var temporaryDirectory: AirCillerStorage.SessionDirectory?
     @ObservationIgnored private var startupTrace: PlaybackStartupTrace?
     @ObservationIgnored private var startupSpans: [PlaybackStartupTrace.Stage: PlaybackStartupTrace.SpanToken] = [:]
     @ObservationIgnored private var startupUsedCache = false
@@ -331,7 +331,7 @@ final class StreamCoordinator {
             + "Base cache hit: \(startupUsedCache)\n" + json + http
     }
 
-    var activePreparedDirectory: URL? { temporaryDirectory }
+    var activePreparedDirectory: URL? { temporaryDirectory?.url }
     #if AIRCILLER_PLAYBACK_CHECKS
         func playbackCheckPrepareBitmap() throws {
             guard airPlay.playbackCheckLocalOnly, let url = selectedURL, let info = probeInfo,
@@ -2436,19 +2436,14 @@ final class StreamCoordinator {
 
         streamTask = Task { [weak self] in
             guard let self else { return }
-            var sessionDirectory: URL?
+            var sessionDirectory: AirCillerStorage.SessionDirectory?
             var sessionServer: LocalHTTPServer?
             var sessionProcess: Process?
             do {
                 await cancelledDemand?.value
-                try Task.checkCancellation()
-                guard self.activeSessionID == sessionID else { throw CancellationError() }
-                let directory = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("AirCiller-\(UUID().uuidString)", isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                sessionDirectory = directory
-                guard self.activeSessionID == sessionID else { throw CancellationError() }
-                self.temporaryDirectory = directory
+                let folder = try self.createSessionDirectory(for: sessionID)
+                sessionDirectory = folder
+                let directory = folder.url
 
                 var preparedSubtitle = subtitle
                 if let subtitle, subtitle.usesBitmapOCR {
@@ -2667,6 +2662,13 @@ final class StreamCoordinator {
         guard activeSessionID == sessionID else { throw CancellationError() }
     }
 
+    private func createSessionDirectory(for sessionID: UUID) throws -> AirCillerStorage.SessionDirectory {
+        try requireCurrentStreamSession(sessionID)
+        let directory = try AirCillerStorage.SessionDirectory()
+        temporaryDirectory = directory
+        return directory
+    }
+
     private func beginStreaming(url: URL, info: MediaProbe, requestedTime: Double) {
         let session = prepareStreamSession(
             requestedTime: requestedTime,
@@ -2696,15 +2698,12 @@ final class StreamCoordinator {
 
         streamTask = Task { [weak self] in
             guard let self else { return }
-            var sessionDirectory: URL?
+            var sessionDirectory: AirCillerStorage.SessionDirectory?
             var sessionServer: LocalHTTPServer?
             do {
-                let directory = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("AirCiller-\(UUID().uuidString)", isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                sessionDirectory = directory
-                guard self.activeSessionID == sessionID else { throw CancellationError() }
-                self.temporaryDirectory = directory
+                let folder = try self.createSessionDirectory(for: sessionID)
+                sessionDirectory = folder
+                let directory = folder.url
 
                 self.preparingHLSDirectory = directory
                 guard let ffmpegURL = Executables.find("ffmpeg") else { throw AirCillerError.ffmpegMissing }
@@ -2844,7 +2843,7 @@ final class StreamCoordinator {
                             TimeFormatting.duration(packagedDuration))
             } catch is CancellationError {
                 self.startupTrace?.finish(.cancelled, sessionID: sessionID)
-                if self.preparingHLSDirectory == sessionDirectory { self.preparingHLSDirectory = nil }
+                if self.preparingHLSDirectory == sessionDirectory?.url { self.preparingHLSDirectory = nil }
                 Self.cleanupLocalResources(
                     process: nil,
                     server: sessionServer,
@@ -2853,7 +2852,7 @@ final class StreamCoordinator {
                 return
             } catch {
                 self.startupTrace?.finish(.failed, sessionID: sessionID)
-                if self.preparingHLSDirectory == sessionDirectory { self.preparingHLSDirectory = nil }
+                if self.preparingHLSDirectory == sessionDirectory?.url { self.preparingHLSDirectory = nil }
                 if self.activeSessionID == sessionID {
                     self.cleanupRuntime()
                 } else {
@@ -3314,8 +3313,8 @@ final class StreamCoordinator {
         ffmpegLog = nil
         server?.stop()
         server = nil
-        if let temporaryDirectory, temporaryDirectory != preparingHLSDirectory {
-            try? FileManager.default.removeItem(at: temporaryDirectory)
+        if let directory = temporaryDirectory?.url, directory != preparingHLSDirectory {
+            try? FileManager.default.removeItem(at: directory)
         }
         preparingHLSDirectory = nil
         temporaryDirectory = nil
@@ -3335,11 +3334,11 @@ final class StreamCoordinator {
     nonisolated private static func cleanupLocalResources(
         process: Process?,
         server: LocalHTTPServer?,
-        directory: URL?
+        directory: AirCillerStorage.SessionDirectory?
     ) {
         if let process { CancellableProcess(process).terminate() }
         server?.stop()
-        if let directory { try? FileManager.default.removeItem(at: directory) }
+        if let directory { try? FileManager.default.removeItem(at: directory.url) }
     }
 
     private func waitForVODCompletion(

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct AirCillerStorageSnapshot: Equatable, Sendable {
@@ -78,10 +79,12 @@ enum AirCillerStorage {
                 "macOS no proporcionó una carpeta de caché para el OCR."
             )
         }
-        return
+        let directory =
             base
             .appendingPathComponent("local.carlosciller.AirCiller", isDirectory: true)
             .appendingPathComponent("SubtitleOCR", isDirectory: true)
+        _ = try subtitleDirectoryExists(directory)
+        return directory
     }
 
     static func snapshot(excluding activeDirectory: URL? = nil) -> AirCillerStorageSnapshot {
@@ -95,7 +98,9 @@ enum AirCillerStorage {
         subtitles: URL?, temporaryRoot: URL, excluding activeDirectory: URL? = nil
     ) -> AirCillerStorageSnapshot {
         AirCillerStorageSnapshot(
-            subtitleCacheBytes: subtitles.flatMap { root in measuredBytes(in: root) { [root] } },
+            subtitleCacheBytes: subtitles.flatMap { root in
+                measuredBytes(in: root) { try subtitleDirectoryExists(root) ? [root] : [] }
+            },
             preparedMediaBytes: measuredBytes(in: temporaryRoot) {
                 try readPreparedMediaDirectories(in: temporaryRoot, excluding: activeDirectory)
             })
@@ -119,36 +124,41 @@ enum AirCillerStorage {
     }
 
     static func clearSubtitleCache(in directory: URL) throws {
-        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        guard try subtitleDirectoryExists(directory) else { return }
         try FileManager.default.removeItem(at: directory)
+    }
+
+    // Both directories below the system cache location belong to AirCiller.
+    // fileExists follows links and conflates missing paths with access errors.
+    private static func subtitleDirectoryExists(_ directory: URL) throws -> Bool {
+        do {
+            for url in [directory.deletingLastPathComponent(), directory] {
+                let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+                guard attributes[.type] as? FileAttributeType == .typeDirectory else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+            }
+            return true
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return false
+        }
     }
 
     static func clearPreparedMedia(
         in root: URL = FileManager.default.temporaryDirectory,
         excluding activeDirectory: URL? = nil
     ) throws {
-        let directories = try readPreparedMediaDirectories(
-            in: root,
-            excluding: activeDirectory
-        )
-        var firstError: (any Error)?
-        for directory in directories {
-            do {
-                try FileManager.default.removeItem(at: directory)
-            } catch {
-                if firstError == nil { firstError = error }
-            }
+        try forEachInactiveDirectory(in: root, excluding: activeDirectory) { directory in
+            try FileManager.default.removeItem(at: directory)
         }
-        if let firstError { throw firstError }
     }
 
     @discardableResult
     static func pruneFiles(in directory: URL, limitBytes: Int64) throws -> Int64 {
-        guard limitBytes >= 0,
-            FileManager.default.fileExists(atPath: directory.path)
-        else { return 0 }
+        guard limitBytes >= 0, try subtitleDirectoryExists(directory) else { return 0 }
         let keys: Set<URLResourceKey> = [
             .isRegularFileKey,
+            .isSymbolicLinkKey,
             .fileSizeKey,
             .contentModificationDateKey,
         ]
@@ -158,7 +168,7 @@ enum AirCillerStorage {
             options: [.skipsHiddenFiles]
         ).compactMap { url -> CachedFile? in
             guard let values = try? url.resourceValues(forKeys: keys),
-                values.isRegularFile == true
+                values.isRegularFile == true, values.isSymbolicLink == false
             else { return nil }
             return CachedFile(
                 url: url,
@@ -167,6 +177,7 @@ enum AirCillerStorage {
             )
         }
         var total = files.reduce(Int64.zero) { $0 + $1.bytes }
+        guard total > limitBytes else { return total }
         files.sort {
             if $0.modifiedAt == $1.modifiedAt { return $0.url.path < $1.url.path }
             return $0.modifiedAt < $1.modifiedAt
@@ -189,24 +200,81 @@ enum AirCillerStorage {
         in root: URL,
         excluding activeDirectory: URL?
     ) throws -> [URL] {
+        var directories: [URL] = []
+        try forEachInactiveDirectory(in: root, excluding: activeDirectory) { directories.append($0) }
+        return directories
+    }
+
+    private static func forEachInactiveDirectory(
+        in root: URL, excluding activeDirectory: URL?, perform: (URL) throws -> Void
+    ) throws {
+        let attributes = try FileManager.default.attributesOfItem(atPath: root.path)
+        guard attributes[.type] as? FileAttributeType == .typeDirectory else { throw CocoaError(.fileReadUnknown) }
         let excludedPath = activeDirectory?.resolvingSymlinksInPath().standardizedFileURL.path
         let values = try FileManager.default.contentsOfDirectory(
             at: root,
-            includingPropertiesForKeys: [.isDirectoryKey],
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles]
         )
-        return try values.filter { url in
-            guard isPreparedMediaDirectoryName(url.lastPathComponent),
-                url.resolvingSymlinksInPath().standardizedFileURL.path != excludedPath
-            else { return false }
-            return try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+        var firstError: (any Error)?
+        for url in values where isPreparedMediaDirectoryName(url.lastPathComponent) {
+            do {
+                let kind = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                guard kind.isDirectory == true, kind.isSymbolicLink == false,
+                    url.resolvingSymlinksInPath().standardizedFileURL.path != excludedPath,
+                    let lease = try leaseDirectory(url)
+                else { continue }
+                try withExtendedLifetime(lease) { try perform(url) }
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+        }
+        if let firstError { throw firstError }
+    }
+
+    // The test app and the regular app share macOS's per-user temporary
+    // directory. The kernel drops this lock even when a session crashes.
+    private static func leaseDirectory(_ url: URL) throws -> FileHandle? {
+        let descriptor = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            if errno == ENOENT { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        if flock(descriptor, LOCK_EX | LOCK_NB) == 0 { return handle }
+        if errno == EWOULDBLOCK { return nil }
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+
+    struct SessionDirectory: Sendable {
+        let url: URL
+        private let lease: FileHandle
+
+        init(in root: URL = FileManager.default.temporaryDirectory) throws {
+            // Older versions sweep AirCiller-<UUID> without checking ownership.
+            // Publish this directory only once it is locked.
+            let name = "AirCiller-Session-\(UUID())"
+            let staging = root.appendingPathComponent("." + name, isDirectory: true)
+            url = root.appendingPathComponent(name, isDirectory: true)
+            let manager = FileManager.default
+            try manager.createDirectory(
+                at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            do {
+                guard let handle = try leaseDirectory(staging) else { throw POSIXError(.EBUSY) }
+                lease = handle
+                try manager.moveItem(at: staging, to: url)
+            } catch {
+                try? manager.removeItem(at: staging)
+                throw error
+            }
         }
     }
 
     static func isPreparedMediaDirectoryName(_ name: String) -> Bool {
-        let prefix = "AirCiller-"
-        guard name.hasPrefix(prefix) else { return false }
-        return UUID(uuidString: String(name.dropFirst(prefix.count))) != nil
+        for prefix in ["AirCiller-Session-", "AirCiller-"] where name.hasPrefix(prefix) {
+            return UUID(uuidString: String(name.dropFirst(prefix.count))) != nil
+        }
+        return false
     }
 
     private static func measuredBytes(in root: URL, directories: () throws -> [URL]) -> Int64? {
