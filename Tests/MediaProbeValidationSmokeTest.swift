@@ -34,12 +34,12 @@ struct MediaProbeValidationSmokeTest {
             let programJSON = Array(repeating: "{\"program_id\":1}", count: programs).joined(separator: ",")
             let json = """
                 {"streams":[{"index":0,"codec_type":"video","codec_name":"hevc"}],
-                 "programs":[\(programJSON)],"format":{"format_name":"mpegts","duration":"\(duration)"}}
+                 "programs":[\(programJSON)],"format":{"format_name":"mpegts","start_time":"3601.379","duration":"\(duration)"}}
                 """
             try "#!/bin/sh\nprintf '%s' '\(json)'\n".write(to: fixture, atomically: true, encoding: .utf8)
             do {
-                _ = try await MediaProbeService.probe(url: movie, ffprobeURL: fixture)
-                guard accepted else { throw Failure.acceptedInvalidData }
+                let media = try await MediaProbeService.probe(url: movie, ffprobeURL: fixture)
+                guard accepted, media.packetTimeOrigin == 3601.379 else { throw Failure.acceptedInvalidData }
             } catch AirCillerError.probeFailed {
                 guard !accepted else { throw Failure.rejectedValidData }
             }

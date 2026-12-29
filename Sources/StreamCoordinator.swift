@@ -797,10 +797,7 @@ final class StreamCoordinator {
         let audioStreamIndex: Int?
         let fixedAudioBitsPerSecond: Double?
         switch audioOutputMode {
-        case .losslessFLAC:
-            audioStreamIndex = selectedAudio?.streamIndex
-            fixedAudioBitsPerSecond = nil
-        case .original:
+        case .losslessFLAC, .original:
             audioStreamIndex = selectedAudio?.streamIndex
             fixedAudioBitsPerSecond = nil
         case .compatible:
@@ -1505,8 +1502,7 @@ final class StreamCoordinator {
                 guard let self else { return }
                 do {
                     let analysis = try await StreamDemandAnalyzer.analyze(
-                        url: url,
-                        duration: probe.duration
+                        url: url, duration: probe.duration, packetTimeOrigin: probe.packetTimeOrigin
                     )
                     try Task.checkCancellation()
                     guard self.selectedURL == url else { return }

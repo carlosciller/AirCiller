@@ -13,7 +13,7 @@ enum MediaProbeService {
             let arguments = [
                 "-v", "error",
                 "-show_entries",
-                "format=format_name,duration,size,bit_rate:program=program_id:stream=index,codec_type,codec_name,profile,level,width,height,r_frame_rate,color_transfer,channels,channel_layout,sample_rate,sample_fmt,bits_per_sample,bits_per_raw_sample:stream_tags=language,title:stream_disposition=default,forced,hearing_impaired,attached_pic:stream_side_data:chapter=id,start_time,end_time:chapter_tags=title",
+                "format=format_name,start_time,duration,size,bit_rate:program=program_id:stream=index,codec_type,codec_name,profile,level,width,height,r_frame_rate,color_transfer,channels,channel_layout,sample_rate,sample_fmt,bits_per_sample,bits_per_raw_sample:stream_tags=language,title:stream_disposition=default,forced,hearing_impaired,attached_pic:stream_side_data:chapter=id,start_time,end_time:chapter_tags=title",
                 "-of", "json",
                 url.path,
             ]
@@ -119,6 +119,7 @@ enum MediaProbeService {
                     )
                 )
             }
+            let origin = Double(response.format?.startTime ?? "") ?? 0
             return MediaProbe(
                 duration: duration,
                 fileSize: Int64(response.format?.size ?? ""),
@@ -138,7 +139,8 @@ enum MediaProbeService {
                 dolbyVisionCompatibilityID: sideData?.dolbyVisionCompatibilityID,
                 audioTracks: audioTracks,
                 subtitleTracks: subtitleTracks,
-                chapters: chapters
+                chapters: chapters,
+                packetTimeOrigin: isTransportStream && origin.isFinite ? origin : 0
             )
         }
     }
@@ -317,6 +319,7 @@ private struct ProbeProgram: Decodable {}
 
 private struct ProbeFormat: Decodable {
     let formatName: String?
+    let startTime: String?
     let duration: String?
     let size: String?
     let bitRate: String?
@@ -325,6 +328,7 @@ private struct ProbeFormat: Decodable {
         case duration, size
         case bitRate = "bit_rate"
         case formatName = "format_name"
+        case startTime = "start_time"
     }
 }
 

@@ -9,8 +9,7 @@ struct DemandProbeSmokeTest {
         let url = URL(fileURLWithPath: CommandLine.arguments[1])
         let probe = try await MediaProbeService.probe(url: url)
         let analysis = try await StreamDemandAnalyzer.analyze(
-            url: url,
-            duration: probe.duration
+            url: url, duration: probe.duration, packetTimeOrigin: probe.packetTimeOrigin
         )
         let audio = probe.audioTracks.first(where: \.isDefault) ?? probe.audioTracks.first
         guard

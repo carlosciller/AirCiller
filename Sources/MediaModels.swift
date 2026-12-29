@@ -522,6 +522,8 @@ struct MediaProbe: Sendable {
     let audioTracks: [AudioTrack]
     let subtitleTracks: [SubtitleTrack]
     let chapters: [MediaChapter]
+    // Packet diagnostics only. Playback and subtitle clocks are independent.
+    var packetTimeOrigin: Double = 0
 
     var isHDR: Bool {
         isDolbyVision || ["smpte2084", "arib-std-b67"].contains(colorTransfer?.lowercased() ?? "")

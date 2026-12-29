@@ -153,6 +153,7 @@ struct StreamDiagnosticsSmokeTest {
             throw NSError(domain: "StreamDiagnosticsSmokeTest.SparseTimestamps", code: 5)
         }
         try splitPacketRecords()
+        try verifyTransportClock()
         let accumulator = PacketDemandAccumulator(duration: 18, windowDuration: 6)
         accumulator.append(Data("0,1e100,N/A,10\n0,nan,N/A,10\n0,0,N/A,-1\n0,0,N/A,600\n".utf8))
         guard accumulator.snapshot.totalBytesByStream == [0: 600] else {
@@ -170,6 +171,28 @@ struct StreamDiagnosticsSmokeTest {
         try differentUnadjustedSegmentBoundaries()
 
         print("Six-second peak, selected audio, network margin, and preparation ETA: OK")
+    }
+
+    private static func verifyTransportClock() throws {
+        // Same video and audio packets on the movie clock and two TS clocks.
+        // An unadjusted clock can put most of a window in the final 27 ms.
+        for origin in [0.0, 1.379, 3601.379, -0.5] {
+            let accumulator = PacketDemandAccumulator(duration: 18.027, windowDuration: 6, packetTimeOrigin: origin)
+            for (stream, time, size) in [(0, 0.0, 600), (1, 5.999999, 300), (0, 6.0, 1200), (1, 17.99, 150)] {
+                accumulator.append(Data("\(stream),\(time + origin),N/A,\(size)\n".utf8))
+            }
+            let result = accumulator.snapshot
+            let profile = result.profile(videoStreamIndex: 0, audioStreamIndex: 1)
+            guard result.bytesByStreamAndWindow == [0: [0: 600, 1: 1200], 1: [0: 300, 2: 150]],
+                profile?.peakBitsPerSecond == 1600, profile?.measuredPeakStart == 6
+            else { throw NSError(domain: "StreamDiagnosticsSmokeTest.TransportClock", code: 17) }
+        }
+        let outlier = PacketDemandAccumulator(duration: 12, windowDuration: 6)
+        outlier.append(Data("0,1800,N/A,600\n".utf8))
+        let profile = outlier.snapshot.profile(videoStreamIndex: 0, audioStreamIndex: nil)
+        guard let profile, !profile.isMeasured, profile.safeTargetBitsPerSecond == nil,
+            profile.measuredPeakStart == nil
+        else { throw NSError(domain: "StreamDiagnosticsSmokeTest.UnknownPeak", code: 18) }
     }
 
     private static func splitPacketRecords() throws {

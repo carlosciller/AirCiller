@@ -69,10 +69,10 @@ struct MediaDemandAnalysis: Sendable {
         let fixedAudio = max(0, fixedAudioBitsPerSecond ?? 0)
         return StreamDemandProfile(
             averageBitsPerSecond: Double(totalBytes) * 8 / duration + fixedAudio,
-            peakBitsPerSecond: peak + fixedAudio,
-            peakTime: peakTime,
+            peakBitsPerSecond: peak > 0 ? peak + fixedAudio : nil,
+            peakTime: peak > 0 ? peakTime : nil,
             windowDuration: windowDuration,
-            isMeasured: true
+            isMeasured: peak > 0
         )
     }
 }
@@ -81,7 +81,7 @@ enum StreamDemandAnalyzer {
     static let windowDuration = 6.0
 
     static func analyze(
-        url: URL, duration: Double, ffprobeURL: URL? = nil,
+        url: URL, duration: Double, packetTimeOrigin: Double = 0, ffprobeURL: URL? = nil,
         onStarted: (@Sendable (Process) -> Void)? = nil
     ) async throws -> MediaDemandAnalysis {
         do {
@@ -103,7 +103,7 @@ enum StreamDemandAnalyzer {
             let errors = Pipe()
             let packetAccumulator = PacketDemandAccumulator(
                 duration: duration,
-                windowDuration: windowDuration
+                windowDuration: windowDuration, packetTimeOrigin: packetTimeOrigin
             )
             let errorBuffer = ProcessDataBuffer(maximumBytes: 64_000)
             output.fileHandleForReading.readabilityHandler = { handle in
@@ -309,13 +309,15 @@ final class PacketDemandAccumulator: @unchecked Sendable {
     private let lock = NSLock()
     private let duration: Double
     private let windowDuration: Double
+    private let packetTimeOrigin: Double
     private var pending = [UInt8]()
     private var bytesByStreamAndWindow: [Int: [Int: Int64]] = [:]
     private var totalBytesByStream: [Int: Int64] = [:]
 
-    init(duration: Double, windowDuration: Double) {
+    init(duration: Double, windowDuration: Double, packetTimeOrigin: Double = 0) {
         self.duration = duration
         self.windowDuration = windowDuration
+        self.packetTimeOrigin = packetTimeOrigin
     }
 
     func append(_ data: Data) {
@@ -356,9 +358,14 @@ final class PacketDemandAccumulator: @unchecked Sendable {
         guard columns.count >= 4 else { return }
         func field(_ index: Int) -> String { String(decoding: columns[index], as: UTF8.self) }
         guard let streamIndex = Int(field(0)), let size = Int64(field(3)) else { return }
-        let presentationTime = Double(field(1)) ?? Double(field(2))
-        guard let presentationTime, presentationTime.isFinite, presentationTime >= 0,
-            size >= 0, streamIndex >= 0,
+        guard let time = Double(field(1)) ?? Double(field(2)), time.isFinite,
+            size >= 0, streamIndex >= 0
+        else { return }
+        // ffprobe prints seconds to six decimal places. Subtract the same
+        // container origin for every track and preserve exact window edges.
+        let presentationTime =
+            packetTimeOrigin == 0 ? time : ((time - packetTimeOrigin) * 1_000_000).rounded() / 1_000_000
+        guard presentationTime >= 0,
             let window = Int(exactly: floor(presentationTime / windowDuration))
         else { return }
         let (windowBytes, windowOverflow) = (bytesByStreamAndWindow[streamIndex]?[window] ?? 0)
