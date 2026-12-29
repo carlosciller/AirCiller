@@ -78,6 +78,13 @@ struct FLACManifestSmokeTest {
             embedded.contains("TYPE=SUBTITLES"), embedded.contains("CHANNELS=\"8\""),
             embedded.contains("audio.m3u8")
         else { throw Failure.invalidManifest }
+        let invalid = playlist.replacingOccurrences(of: "#EXTINF:6,", with: "#EXTINF:1e-18,")
+        try invalid.write(to: directory.appendingPathComponent("audio.m3u8"), atomically: true, encoding: .utf8)
+        do {
+            try SubtitleService.writeMasterPlaylist(
+                probe: probe, audio: pcm, audioOutputMode: .losslessFLAC, subtitle: nil, outputDirectory: directory)
+            throw Failure.invalidManifest
+        } catch AirCillerError.invalidVODPackage {}
         print("Original and multiplexed FLAC codec identifiers, channel counts, subtitles and explicit conversions: OK")
     }
 

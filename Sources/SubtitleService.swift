@@ -220,10 +220,7 @@ enum SubtitleService {
             throw AirCillerError.invalidVODPackage("La lista de vídeo no está cerrada como VOD.")
         }
         let segments = try parseVODPlaylistText(playlist)
-        guard !segments.isEmpty,
-            segments.allSatisfy({ $0.duration.isFinite && $0.duration > 0 && $0.startTime.isFinite }),
-            segments.reduce(0, { $0 + $1.duration }).isFinite
-        else {
+        guard !segments.isEmpty else {
             throw AirCillerError.invalidVODPackage("La película no contiene segmentos de vídeo.")
         }
         let timeline = try HLSAudioTimelineInfo.load(directory: outputDirectory)
@@ -325,11 +322,13 @@ enum SubtitleService {
             )
         let measuredAverage = measuredVideo.average + (measuredAudio?.average ?? 0)
         let measuredPeak = measuredVideo.peak + (measuredAudio?.peak ?? 0)
-        let averageBandwidth = max(1_000_000, Int(ceil(measuredAverage)))
-        let peakBandwidth = max(
-            averageBandwidth + 1,
-            Int(ceil(max(measuredPeak * 1.08, Double(fallbackAverageBandwidth) * 1.35)))
-        )
+        let peak = max(measuredPeak * 1.08, Double(fallbackAverageBandwidth) * 1.35)
+        guard let averageBandwidth = Int(exactly: max(1_000_000, ceil(measuredAverage))),
+            averageBandwidth < Int.max, let peakValue = Int(exactly: ceil(peak))
+        else {
+            throw AirCillerError.invalidVODPackage("La tasa de bits del vídeo o del audio no es válida.")
+        }
+        let peakBandwidth = max(averageBandwidth + 1, peakValue)
         let resolution: String
         if let width = probe.width, let height = probe.height {
             resolution = ",RESOLUTION=\(width)x\(height)"
@@ -552,7 +551,7 @@ enum SubtitleService {
         )
         guard !segments.isEmpty else {
             throw AirCillerError.invalidVODPackage(
-                "La rendition no contiene segmentos para calcular su ancho de banda.")
+                "La pista no contiene segmentos para calcular la tasa de bits.")
         }
 
         var totalBytes: Double = 0
@@ -573,7 +572,7 @@ enum SubtitleService {
             peak = max(peak, bytes * 8 / segment.duration)
         }
         guard totalDuration > 0 else {
-            throw AirCillerError.invalidVODPackage("La rendition no tiene una duración válida.")
+            throw AirCillerError.invalidVODPackage("La pista no tiene una duración válida.")
         }
         return RenditionBandwidth(
             average: totalBytes * 8 / totalDuration,
@@ -603,18 +602,23 @@ enum SubtitleService {
                 continue
             }
             if line.hasPrefix("#EXTINF:") {
-                let value = line.dropFirst("#EXTINF:".count).split(separator: ",", maxSplits: 1).first
-                pendingDuration = value.flatMap { Double($0) }
+                let value = line.dropFirst("#EXTINF:".count).prefix { $0 != "," }
+                guard pendingDuration == nil, let duration = Double(value),
+                    duration > 0, Int(exactly: ceil(startTime + duration)) != nil
+                else { throw AirCillerError.invalidVODPackage("La pista no tiene una duración válida.") }
+                pendingDuration = duration
                 continue
             }
-            guard !line.isEmpty, !line.hasPrefix("#"), let duration = pendingDuration else { continue }
+            guard !line.isEmpty, !line.hasPrefix("#") else { continue }
+            guard let duration = pendingDuration else {
+                throw AirCillerError.invalidVODPackage("La pista no tiene una duración válida.")
+            }
             if pendingGap {
                 guard
                     [
                         "video-leading-gap.m4s", "video-trailing-gap.m4s", "audio-leading-gap.m4s",
                         "audio-trailing-gap.m4s",
-                    ].contains(line),
-                    duration.isFinite, duration > 0
+                    ].contains(line)
                 else { throw AirCillerError.invalidVODPackage("El intervalo sin medios no es válido.") }
             }
             let segment = HLSSegment(
@@ -628,6 +632,9 @@ enum SubtitleService {
             startTime += duration
             pendingDuration = nil
             pendingGap = false
+        }
+        guard pendingDuration == nil else {
+            throw AirCillerError.invalidVODPackage("La pista no tiene una duración válida.")
         }
         return segments
     }
@@ -645,7 +652,7 @@ enum SubtitleService {
         }
         let aligned = value + adjustment
         guard aligned > 0 else {
-            throw AirCillerError.invalidVODPackage("La corrección temporal de la última rendition no es válida.")
+            throw AirCillerError.invalidVODPackage("No se pudo ajustar la duración final de la pista.")
         }
         lines[index] = "#EXTINF:\(String(format: "%.6f", aligned)),"
         return lines.joined(separator: "\n")
@@ -824,7 +831,9 @@ enum SubtitleService {
 
             let shiftedStart = originalStart + delay
             let shiftedEnd = originalEnd + delay
-            guard shiftedEnd > 0, shiftedEnd > shiftedStart else { continue }
+            guard shiftedEnd > 0, shiftedEnd > shiftedStart,
+                Int(exactly: (shiftedEnd * 1000).rounded()) != nil
+            else { continue }
             let payload = Array(lines.dropFirst(timingIndex + 1))
             guard !payload.isEmpty else { continue }
             let endAndSettings = parts[1].split(whereSeparator: { $0.isWhitespace })
@@ -861,7 +870,7 @@ enum SubtitleService {
         let minutes = (milliseconds % 3_600_000) / 60_000
         let remainingSeconds = (milliseconds % 60_000) / 1000
         let remainingMilliseconds = milliseconds % 1000
-        return String(format: "%02d:%02d:%02d.%03d", hours, minutes, remainingSeconds, remainingMilliseconds)
+        return String(format: "%02lld:%02d:%02d.%03d", Int64(hours), minutes, remainingSeconds, remainingMilliseconds)
     }
 
     private static func quoted(_ value: String) -> String {

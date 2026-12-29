@@ -380,9 +380,10 @@
 "Los subtítulos no están alineados con el vídeo." = "Los subtítulos no están alineados con el vídeo.";
 "Un segmento WebVTT no contiene su mapa temporal." = "Un segmento WebVTT no contiene su mapa temporal.";
 "No se pudo medir el segmento %@." = "No se pudo medir el segmento %@.";
-"La rendition no tiene una duración válida." = "La rendition no tiene una duración válida.";
+"La pista no tiene una duración válida." = "La pista no tiene una duración válida.";
+"La tasa de bits del vídeo o del audio no es válida." = "La tasa de bits del vídeo o del audio no es válida.";
 "No se pudo alinear el final de vídeo y audio." = "No se pudo alinear el final de vídeo y audio.";
-"La corrección temporal de la última rendition no es válida." = "La corrección temporal de la última rendition no es válida.";
+"No se pudo ajustar la duración final de la pista." = "No se pudo ajustar la duración final de la pista.";
 "El vídeo no permite crear la pista de navegación rápida que exige Apple TV." = "El vídeo no permite crear la pista de navegación rápida que exige Apple TV.";
 "No se encontró la pista de subtítulos elegida." = "No se encontró la pista de subtítulos elegida.";
 "el archivo de subtítulos ya no se puede leer. Vuelve a añadirlo o elige otra pista." = "el archivo de subtítulos ya no se puede leer. Vuelve a añadirlo o elige otra pista.";
@@ -397,7 +398,7 @@
 "No hay segmentos para medir el caudal del stream." = "No hay segmentos para medir el caudal del stream.";
 "No se pudo medir %@." = "No se pudo medir %@.";
 "AirCiller está preparando o enviando una película al Apple TV." = "AirCiller está preparando o enviando una película al Apple TV.";
-"La rendition no contiene segmentos para calcular su ancho de banda." = "La rendition no contiene segmentos para calcular su ancho de banda.";
+"La pista no contiene segmentos para calcular la tasa de bits." = "La pista no contiene segmentos para calcular la tasa de bits.";
 
 /* Native playlist menu */
 "Mover arriba" = "Mover arriba";

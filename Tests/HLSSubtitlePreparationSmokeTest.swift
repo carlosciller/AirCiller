@@ -13,6 +13,7 @@ struct HLSSubtitlePreparationSmokeTest {
         defer { try? FileManager.default.removeItem(at: root) }
 
         try verifySeekRefresh(root: root)
+        try verifyMalformedCueTiming(root: root)
         try await verifyTextPreparation(root: root, ffmpeg: ffmpeg)
         try verifyBitmapDuration(root: root)
         try verifyIncompletePlaylist(root: root)
@@ -75,6 +76,20 @@ struct HLSSubtitlePreparationSmokeTest {
             try read(directory, "subtitles-00000000.vtt").contains(
                 "00:00:01.000 --> 00:00:11.000\nBefore <00:00:04.000>after")
         else { throw Failure.seekRefresh }
+    }
+
+    private static func verifyMalformedCueTiming(root: URL) throws {
+        let directory = try makeDirectory(root, "bad-time")
+        let playlist = try makePlaylist(directory)
+        let content = HLSSubtitleContent(
+            track: makeTrack(codec: "webvtt", source: root.appendingPathComponent("bad-time.vtt")),
+            webVTT: "WEBVTT\n\n00:00:00.500 --> 100000000000000000:00:00.000\nSkip <00:00:02.000>this\n\n"
+                + "00:00:04.000 --> 00:00:04.500\nKeep this\n",
+            bitmapDuration: nil)
+        try SubtitleService.finalizeHLSContent(
+            content, delay: 0, videoPlaylistURL: playlist, outputDirectory: directory)
+        let first = try read(directory, "subtitles-00000000.vtt")
+        guard first.contains("Keep this"), !first.contains("Skip") else { throw Failure.malformedCue }
     }
 
     private static func verifyTextPreparation(root: URL, ffmpeg: URL) async throws {
@@ -238,6 +253,10 @@ struct HLSSubtitlePreparationSmokeTest {
             "#EXTM3U\n#EXTINF:6,\nvideo.m4s\n",
             "#EXTM3U\n#EXTINF:nan,\nvideo.m4s\n#EXT-X-ENDLIST\n",
             "#EXTM3U\n#EXTINF:-1,\nvideo.m4s\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXTINF:1e90,\nvideo.m4s\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXTINF:6,\nvideo.m4s\n#EXTINF:6,\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXTINF:6,\n#EXTINF:1,\nvideo.m4s\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXTINF:6,\nvideo.m4s\nother.m4s\n#EXT-X-ENDLIST\n",
         ] {
             try invalid.write(to: playlist, atomically: true, encoding: .utf8)
             do {
@@ -348,7 +367,7 @@ struct HLSSubtitlePreparationSmokeTest {
     private enum Failure: Error {
         case missingPinnedEngine, prematureOutput, negativeDelayOutput, segmentTimeline
         case textGoldenOutput(String)
-        case seekRefresh
+        case seekRefresh, malformedCue
         case assMaterializationOutput, assSegmentOutput, acceptedEstimatedBitmapDuration
         case acceptedIncompletePlaylist, missingFailureReason, exposedSourcePath
         case extractionDidNotStart, ignoredCancellation, retainedTemporaryFile, acceptedFailedExtraction

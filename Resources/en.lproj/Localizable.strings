@@ -378,9 +378,10 @@
 "Los subtítulos no están alineados con el vídeo." = "The subtitles are not aligned with the video.";
 "Un segmento WebVTT no contiene su mapa temporal." = "A WebVTT segment does not contain its time map.";
 "No se pudo medir el segmento %@." = "Segment %@ could not be measured.";
-"La rendition no tiene una duración válida." = "The rendition does not have a valid duration.";
+"La pista no tiene una duración válida." = "The track has an invalid duration.";
+"La tasa de bits del vídeo o del audio no es válida." = "The video or audio bitrate is invalid.";
 "No se pudo alinear el final de vídeo y audio." = "The end of the video and audio could not be aligned.";
-"La corrección temporal de la última rendition no es válida." = "The final rendition timing correction is invalid.";
+"No se pudo ajustar la duración final de la pista." = "Could not adjust the final track duration.";
 "El vídeo no permite crear la pista de navegación rápida que exige Apple TV." = "The video cannot create the fast-navigation track required by Apple TV.";
 "No se encontró la pista de subtítulos elegida." = "The selected subtitle track was not found.";
 "el archivo de subtítulos ya no se puede leer. Vuelve a añadirlo o elige otra pista." = "the subtitle file is no longer readable. Add it again or choose another track.";
@@ -395,7 +396,7 @@
 "No hay segmentos para medir el caudal del stream." = "There are no segments available to measure stream throughput.";
 "No se pudo medir %@." = "%@ could not be measured.";
 "AirCiller está preparando o enviando una película al Apple TV." = "AirCiller is preparing or sending a movie to Apple TV.";
-"La rendition no contiene segmentos para calcular su ancho de banda." = "The rendition does not contain segments for calculating bandwidth.";
+"La pista no contiene segmentos para calcular la tasa de bits." = "The track contains no segments to measure its bitrate.";
 
 /* Native playlist menu */
 "Mover arriba" = "Move Up";
