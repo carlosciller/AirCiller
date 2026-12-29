@@ -375,6 +375,9 @@ final class StreamCoordinator {
     @ObservationIgnored private var pendingStartTime: Double = 0
     @ObservationIgnored private var lastHistorySave = -TimeInterval.infinity
     @ObservationIgnored private var removedCurrentRecent = false
+    // A watched row previews a restart at zero. Inspecting its tracks is
+    // not a request to discard the saved point if it is marked pending.
+    @ObservationIgnored private var watchedPreviewBookmark: Double?
     @ObservationIgnored private weak var removedPlayback: RemovedPlayback?
     @ObservationIgnored private var activeSessionID: UUID?
     var timelineSessionID: UUID? { isStreaming ? activeSessionID : nil }
@@ -1168,6 +1171,12 @@ final class StreamCoordinator {
             // An unset flag from an older library is distinct from an absent key.
             previous.updateValue(items[index].watched, forKey: id)
             items[index].watched = value
+            if watchedPreviewBookmark != nil, id == selectedURL?.path {
+                let progress = LibraryProgress(
+                    queued: items[index], recent: recentItems.first { $0.id == id }, analysis: libraryAnalysis
+                )
+                currentTime = isAnalyzing ? progress.savedPosition : progress.displayPosition
+            }
         }
         guard !previous.isEmpty else { return }
         libraryUndoManager?.registerUndo(withTarget: self) { [previous] coordinator in
@@ -1344,16 +1353,17 @@ final class StreamCoordinator {
 
     // A missing successor must not leave the completed movie's tracks and
     // Play command attached to the new error. Do not mark the successor as opened.
-    private func selectUnpreparedMovie(_ url: URL, startingAt requestedStart: Double? = nil) {
+    private func selectUnpreparedMovie(_ url: URL, startingAt requestedStart: Double? = nil, preview: Bool = false) {
         removedPlayback = nil
         selectedURL = url
         removedCurrentRecent = false
         clearAnalysis()
         let queued = queueItems.first(where: { $0.path == url.path })
-        currentTime =
-            requestedStart
-            ?? LibraryProgress.resumePosition(
-                queued: queued, recent: recentItems.first(where: { $0.path == url.path }))
+        let recent = recentItems.first { $0.path == url.path }
+        watchedPreviewBookmark =
+            preview && requestedStart == nil && queued?.watched == true
+            ? queued?.lastPosition ?? recent?.lastPosition : nil
+        currentTime = requestedStart ?? LibraryProgress.resumePosition(queued: queued, recent: recent)
     }
 
     func loadVideo(
@@ -1368,7 +1378,7 @@ final class StreamCoordinator {
         mediaAnalysisTasks.cancelAll()
         if autoStart { transitionPower.begin() }
         stop(resetStatus: false, preservingPlaylist: continuingPlaylist, preservingTransition: autoStart)
-        selectUnpreparedMovie(url, startingAt: requestedStart)
+        selectUnpreparedMovie(url, startingAt: requestedStart, preview: !autoStart)
         hasError = false
         status = "Analizando la película…"
         detail = "Comprobando duración, Dolby Vision, HDR, audio, subtítulos y capítulos."
@@ -1462,6 +1472,7 @@ final class StreamCoordinator {
 
     private func start(at requestedTime: Double, request: PlaybackRequest) {
         guard discoveryStartTime == nil else { return }
+        watchedPreviewBookmark = nil
         playbackRequest = request
         remoteReceiverObservation = nil
         cancelAuthorizationPreflight()
@@ -1893,6 +1904,7 @@ final class StreamCoordinator {
 
     func seek(to time: Double) {
         guard commandAvailability.canSeek, time.isFinite else { return }
+        watchedPreviewBookmark = nil
         let target = min(max(time, 0), max(duration - 0.5, 0))
         currentTime = target
         if isStreaming {
@@ -1995,6 +2007,7 @@ final class StreamCoordinator {
                 // A first Play during the initial probe promotes it to autoplay.
                 // Subsequent clicks must not restart that same probe.
                 if activeAnalysis?.autoStart == false {
+                    watchedPreviewBookmark = nil
                     transitionPower.begin()
                     playbackRequest = PlaybackRequest()
                     activeAnalysis?.autoStart = true
@@ -2013,6 +2026,7 @@ final class StreamCoordinator {
         if selectedURL == url, probeInfo != nil, let probedSource, Self.movieSource(url) == probedSource {
             // Restart ends session permission, not the inspector's choices for this file.
             if action == .restart { stop() }
+            watchedPreviewBookmark = nil
             let watched = queueItems.first(where: { $0.path == url.path })?.watched == true
             let resume = position ?? (watched ? 0 : moviePosition)
             currentTime = LibraryProgress.restartsAtBeginning(resume, duration: movieDuration) ? 0 : resume
@@ -2095,7 +2109,7 @@ final class StreamCoordinator {
     }
 
     private func rememberRemovedPlayback() {
-        guard let removedPlayback, movieDuration > 0 else { return }
+        guard let removedPlayback, watchedPreviewBookmark == nil, movieDuration > 0 else { return }
         removedPlayback.position = bookmarkPosition
         removedPlayback.duration = movieDuration
     }
@@ -3070,7 +3084,7 @@ final class StreamCoordinator {
         if let index = recentItems.firstIndex(where: { $0.path == url.path }) {
             recentItems[index].title = url.deletingPathExtension().lastPathComponent
             recentItems[index].lastOpened = Date()
-            recentItems[index].lastPosition = position
+            if watchedPreviewBookmark == nil { recentItems[index].lastPosition = position }
             if duration > 0 { recentItems[index].duration = duration }
         } else {
             // Browsing order stays stable on reopen. Evict by last use, with
@@ -3087,7 +3101,7 @@ final class StreamCoordinator {
                     path: url.path,
                     title: url.deletingPathExtension().lastPathComponent,
                     lastOpened: Date(),
-                    lastPosition: position,
+                    lastPosition: watchedPreviewBookmark ?? position,
                     duration: duration
                 ),
                 at: 0
@@ -3104,6 +3118,7 @@ final class StreamCoordinator {
     }
 
     private func saveStoppedPosition() {
+        guard watchedPreviewBookmark == nil || isStreaming else { return }
         if awaitingSeekPosition { currentTime = presentationPosition(forMovie: bookmarkPosition) }
         saveCurrentPosition(force: true)
     }
@@ -3120,6 +3135,7 @@ final class StreamCoordinator {
 
     private func saveCurrentPosition(force: Bool, finished: Bool = false) {
         guard let selectedURL, duration > 0 else { return }
+        watchedPreviewBookmark = nil
         let now = ProcessInfo.processInfo.systemUptime
         if !force, awaitingSeekPosition || now - lastHistorySave < 5 { return }
         lastHistorySave = now

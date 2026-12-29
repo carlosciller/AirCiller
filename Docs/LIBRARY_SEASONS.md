@@ -23,7 +23,9 @@ first.
 Playlist, Recents and **Continue Season** use the same resume point.
 Playlist takes precedence, including an explicit start at zero. Older
 entries with no saved position can use their time from Recents. A watched
-item starts over. The final 30 seconds also count as a restart, so the
+item starts over. Opening it to inspect its tracks keeps its previous
+position. Mark it pending again to resume there. The final 30 seconds
+also count as a restart, so the
 lists do not offer a timestamp there. Opening a longer copy can make a
 saved position usable again once AirCiller reads the new duration.
 

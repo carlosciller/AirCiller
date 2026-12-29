@@ -54,7 +54,46 @@ enum RecentHistoryCoordinatorCheck {
         }
         checkReopenedTailAtLimit()
         checkFinalTickAndStop()
+        checkWatchedPreview()
         print("Recents removal during playback, progress, Undo/Redo, Stop and reopen: OK")
+    }
+
+    @MainActor private static func checkWatchedPreview() {
+        let url = URL(fileURLWithPath: "/synthetic-history/preview.mkv")
+        for scenario in ["inspect", "pending", "legacy", "playing", "restart"] {
+            let item = QueueMediaItem(
+                path: url.path, title: "Preview", lastPosition: scenario == "legacy" ? nil : 243,
+                duration: 900, watched: true)
+            HistoryStore.saveQueue([item])
+            HistoryStore.saveRecent([
+                RecentMediaItem(
+                    path: url.path, title: item.title, lastOpened: .distantPast, lastPosition: 243, duration: 900)
+            ])
+            let model = StreamCoordinator(libraryRecovery: nil)
+            model.loadVideo(url, autoStart: false, startingAt: scenario == "restart" ? 0 : nil)
+            model.duration = 900
+            precondition(model.currentTime == 0, "A watched item still offers a restart")
+            switch scenario {
+            case "pending", "legacy":
+                model.setWatched(item, watched: false)
+                precondition(model.currentTime == 243)
+                model.setWatched(item, watched: true)
+                precondition(model.currentTime == 0)
+            case "playing":
+                model.beginSyntheticPlaybackSessionForChecks()
+                model.airPlay.onPlaybackUpdate?(89, 900, true)
+            default: break
+            }
+            model.stop()
+            let expected: Double = scenario == "playing" ? 89 : (scenario == "restart" ? 0 : 243)
+            let reopened = StreamCoordinator(libraryRecovery: nil)
+            precondition(reopened.recentItems.first?.lastPosition == expected)
+            precondition(reopened.queueItems.first?.lastPosition == (scenario == "legacy" ? nil : expected))
+            reopened.setWatched(item, watched: false)
+            reopened.loadVideo(url, autoStart: false)
+            precondition(reopened.currentTime == expected, "The preview replaced the saved point: \(scenario)")
+            reopened.stop()
+        }
     }
 
     @MainActor private static func checkFinalTickAndStop() {
