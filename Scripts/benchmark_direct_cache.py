@@ -24,7 +24,7 @@ def campaign():
         run([Path(sys.argv[1]).resolve(strict=True), "-v", "error", "-f", "lavfi", "-i",
              "testsrc2=duration=20:size=1280x720:rate=24", "-f", "lavfi", "-i", "sine=frequency=880",
              "-t", "20", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-c:a", "aac", movie])
-    names = ["Localization", "AirCillerError", "ProcessDataBuffer", "CancellableProcess", "BundledEngine",
+    names = ["Localization", "AirCillerError", "ProcessDataBuffer", "CancellableProcess", "CapturedProcess", "BundledEngine",
              "MediaModels", "MediaFileTypes", "MediaProbeService", "ExternalVobSub", "HLSAudioTimelineInfo", "PreparedMediaCache",
              "DirectPreparationCache", "VODCommandBuilder"]
     tool = root / "benchmark"

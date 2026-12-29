@@ -10,6 +10,7 @@ struct MediaProbeValidationSmokeTest {
         let fixture = root.appendingPathComponent("ffprobe-fixture")
         let movie = root.appendingPathComponent("fixture.mkv")
         try await verifySelectiveExtradata(fixture: fixture, movie: movie)
+        try await verifyMetadataLimit(fixture: fixture, movie: movie)
         try verifySidecarRoles(in: root)
         for duration in ["nan", "inf", "1e100", "-1", "12.5"] {
             let json = """
@@ -64,6 +65,21 @@ struct MediaProbeValidationSmokeTest {
         print("Blu-ray PCM precision: explicit raw bits, decoder-specific signed16, no s32 inference: OK")
         print("Invalid media durations are rejected; invalid chapters are ignored: OK")
         print("Transport streams require one program and a finite duration: OK")
+    }
+
+    private static func verifyMetadataLimit(fixture: URL, movie: URL) async throws {
+        try """
+        #!/bin/sh
+        /bin/dd if=/dev/zero bs=65536 count=256 2>/dev/null
+        printf '%s' '{"streams":[{"index":0,"codec_type":"video","codec_name":"h264"}],"format":{"duration":"95"}}'
+        """.write(to: fixture, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fixture.path)
+        do {
+            _ = try await MediaProbeService.probe(url: movie, ffprobeURL: fixture)
+            throw Failure.acceptedInvalidData
+        } catch AirCillerError.probeFailed(let message) {
+            guard message.contains("16 MiB") else { throw Failure.rejectedValidData }
+        }
     }
 
     private static func verifySelectiveExtradata(fixture: URL, movie: URL) async throws {

@@ -18,7 +18,7 @@ def campaign():
     (bundle / "Resources").mkdir()
     (bundle / "Resources/Engine").symlink_to(ENGINE.parent.parent)
     (bundle / "Info.plist").write_bytes(plistlib.dumps({"ACBundledEngineRequired": True}))
-    names = ["Localization", "AirCillerError", "ProcessDataBuffer", "CancellableProcess", "BundledEngine",
+    names = ["Localization", "AirCillerError", "ProcessDataBuffer", "CancellableProcess", "CapturedProcess", "BundledEngine",
              "MediaModels", "MediaFileTypes", "MediaProbeService", "ExternalVobSub", "PGSSubtitleConverter", "SubtitleOCRService",
              "SubtitleOCRTextNormalizer", "AirCillerStorage"]
     tool = bundle / "MacOS/measure"

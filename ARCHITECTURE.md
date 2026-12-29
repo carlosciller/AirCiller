@@ -20,7 +20,9 @@ analysis, preparation or playback session. See
 [library behavior](Docs/LIBRARY_SEASONS.md).
 
 1. `MediaProbeService` uses `ffprobe` to inspect the container, video, audio,
-   subtitles and chapters.
+   subtitles and chapters. Each selected JSON response is limited to 16 MiB,
+   independently of movie size. An oversized response stops the probe; the
+   parser never decodes a truncated tail.
 2. `StreamCoordinator` selects a preparation path and enforces the chosen audio
    policy without modifying the original file. Required audio conversion is an
    explicit user choice.

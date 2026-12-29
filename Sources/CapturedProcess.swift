@@ -9,6 +9,8 @@ struct CapturedProcessResult: Sendable {
 
 /// Runs a short-lived child process with bounded output and structured cancellation.
 enum CapturedProcess {
+    struct OutputTooLarge: Error {}
+
     /// Keep streaming commands and diagnostics separate. The final stdout
     /// callback must precede the exit callback, even on an immediate exit.
     @MainActor static func startInteractive(
@@ -51,7 +53,10 @@ enum CapturedProcess {
         arguments: [String],
         environment: [String: String]? = nil,
         standardInput: Data? = nil,
-        maximumOutputBytes: Int = 1_048_576
+        maximumOutputBytes: Int = 1_048_576,
+        maximumErrorBytes: Int? = nil,
+        requireCompleteOutput: Bool = false,
+        onStarted: (@Sendable (Process) -> Void)? = nil
     ) async throws -> CapturedProcessResult {
         let process = Process()
         let input = standardInput == nil ? nil : Pipe()
@@ -64,17 +69,22 @@ enum CapturedProcess {
         process.standardOutput = output
         process.standardError = errors
 
-        let outputCollector = try CapturedProcessPipe(output.fileHandleForReading, maximumBytes: maximumOutputBytes)
+        let child = CancellableProcess(process)
+        let outputCollector = try CapturedProcessPipe(
+            output.fileHandleForReading, maximumBytes: maximumOutputBytes,
+            terminateOnOverflow: requireCompleteOutput ? child : nil)
         defer { outputCollector.close() }
-        let errorCollector = try CapturedProcessPipe(errors.fileHandleForReading, maximumBytes: maximumOutputBytes)
+        let errorCollector = try CapturedProcessPipe(
+            errors.fileHandleForReading, maximumBytes: maximumErrorBytes ?? maximumOutputBytes)
         defer { errorCollector.close() }
         outputCollector.start()
         errorCollector.start()
 
         do {
-            let status = try await CancellableProcess(process).run {
+            let status = try await child.run {
                 try? output.fileHandleForWriting.close()
                 try? errors.fileHandleForWriting.close()
+                onStarted?(process)
                 if let standardInput, let input {
                     try? input.fileHandleForWriting.write(contentsOf: standardInput)
                     try? input.fileHandleForWriting.close()
@@ -101,13 +111,20 @@ final class CapturedProcessPipe: @unchecked Sendable {
     private let descriptor: Int32
     private let buffer: ProcessDataBuffer
     private let onChunk: (@MainActor @Sendable (Data) -> Void)?
+    private let terminateOnOverflow: CancellableProcess?
+    private var remainingBytes: Int
     private let lock = NSLock()
     private var closed = false
     private var readError: Error?
 
-    init(_ handle: FileHandle, maximumBytes: Int, onChunk: (@MainActor @Sendable (Data) -> Void)? = nil) throws {
+    init(
+        _ handle: FileHandle, maximumBytes: Int, terminateOnOverflow: CancellableProcess? = nil,
+        onChunk: (@MainActor @Sendable (Data) -> Void)? = nil
+    ) throws {
         self.handle = handle
         self.onChunk = onChunk
+        self.terminateOnOverflow = terminateOnOverflow
+        remainingBytes = maximumBytes
         descriptor = handle.fileDescriptor
         buffer = ProcessDataBuffer(maximumBytes: maximumBytes)
         let flags = fcntl(descriptor, F_GETFL)
@@ -162,6 +179,15 @@ final class CapturedProcessPipe: @unchecked Sendable {
         while true {
             let count = bytes.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
             if count > 0 {
+                // Structured output must be complete. A tail could itself be
+                // valid JSON and describe a different set of streams.
+                if let terminateOnOverflow {
+                    guard count <= remainingBytes else {
+                        terminateOnOverflow.terminate()
+                        throw CapturedProcess.OutputTooLarge()
+                    }
+                    remainingBytes -= count
+                }
                 let chunk = Data(bytes.prefix(count))
                 if let onChunk {
                     DispatchQueue.main.async { onChunk(chunk) }

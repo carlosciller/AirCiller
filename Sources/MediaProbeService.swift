@@ -146,41 +146,24 @@ enum MediaProbeService {
     private static func readResponse(
         executable: URL, arguments: [String], onStarted: (@Sendable (Process) -> Void)?
     ) async throws -> ProbeResponse {
-        try Task.checkCancellation()
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        let output = Pipe()
-        let errors = Pipe()
-        let outputBuffer = ProcessDataBuffer()
-        let errorBuffer = ProcessDataBuffer(maximumBytes: 64_000)
-        output.fileHandleForReading.readabilityHandler = { outputBuffer.append($0.availableData) }
-        errors.fileHandleForReading.readabilityHandler = { errorBuffer.append($0.availableData) }
-        process.standardOutput = output
-        process.standardError = errors
-        defer {
-            output.fileHandleForReading.readabilityHandler = nil
-            errors.fileHandleForReading.readabilityHandler = nil
-            try? output.fileHandleForReading.close()
-            try? errors.fileHandleForReading.close()
-            try? output.fileHandleForWriting.close()
-            try? errors.fileHandleForWriting.close()
+        // Bound each selected ffprobe document, never the media file. Metadata
+        // and the HEVC configuration are decoded only after a complete read.
+        let limitInMiB = 16
+        let result: CapturedProcessResult
+        do {
+            result = try await CapturedProcess.run(
+                executable: executable, arguments: arguments, maximumOutputBytes: limitInMiB * 1_024 * 1_024,
+                maximumErrorBytes: 64_000, requireCompleteOutput: true, onStarted: onStarted)
+        } catch is CapturedProcess.OutputTooLarge {
+            throw AirCillerError.probeFailed(
+                L10n.format("Los metadatos superan el límite de análisis de %lld MiB.", Int64(limitInMiB)))
         }
-        let status = try await CancellableProcess(process).run {
-            try? output.fileHandleForWriting.close()
-            try? errors.fileHandleForWriting.close()
-            onStarted?(process)
-        }
-        output.fileHandleForReading.readabilityHandler = nil
-        errors.fileHandleForReading.readabilityHandler = nil
-        outputBuffer.append(output.fileHandleForReading.readDataToEndOfFile())
-        errorBuffer.append(errors.fileHandleForReading.readDataToEndOfFile())
         try Task.checkCancellation()
-        guard status == 0 else {
-            let message = String(data: errorBuffer.snapshot, encoding: .utf8) ?? "ffprobe error"
+        guard result.status == 0 else {
+            let message = String(data: result.errorOutput, encoding: .utf8) ?? "ffprobe error"
             throw AirCillerError.probeFailed(message.trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        return try JSONDecoder().decode(ProbeResponse.self, from: outputBuffer.snapshot)
+        return try JSONDecoder().decode(ProbeResponse.self, from: result.output)
     }
 
     static func externalCodec(for url: URL) -> String {

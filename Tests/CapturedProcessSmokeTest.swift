@@ -127,6 +127,27 @@ struct CapturedProcessSmokeTest {
             maximumOutputBytes: 0
         )
         try assertCapture(discarded, output: "", errors: "")
+
+        let document = #"{"n":1}"#
+        let exact = try await CapturedProcess.run(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", #"printf %s "$1"; printf warnings >&2"#, "test", document],
+            maximumOutputBytes: document.utf8.count, maximumErrorBytes: 4, requireCompleteOutput: true)
+        try assertCapture(exact, output: document, errors: "ings")
+        for hold in [false, true] {
+            // The final bytes would be a valid but misleading document if
+            // the collector silently kept only the tail.
+            let script = #"printf 'X%s' "$1""# + (hold ? "; exec /bin/sleep 8" : "")
+            let began = ContinuousClock.now
+            do {
+                _ = try await CapturedProcess.run(
+                    executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script, "test", document],
+                    maximumOutputBytes: document.utf8.count, requireCompleteOutput: true)
+                preconditionFailure("An incomplete document reached the caller")
+            } catch is CapturedProcess.OutputTooLarge {
+                precondition(began.duration(to: .now) < .seconds(4), "The overflowing producer was left running")
+            }
+        }
     }
 
     private static func verifyPipeFinalization() throws {

@@ -305,6 +305,7 @@
 "Conservando Dolby Vision/HDR y colocando la duración y el índice al principio del MP4." = "Preserving Dolby Vision/HDR and placing the duration and index at the start of the MP4.";
 "Comprobando HDR y subtítulos…" = "Checking HDR and Subtitles…";
 "Verificando duración, vídeo, audio y pista de texto dentro del MP4." = "Verifying duration, video, audio, and text track inside the MP4.";
+"Los metadatos superan el límite de análisis de %lld MiB." = "The metadata exceeds the %lld MiB analysis limit.";
 "El MP4 preparado no conserva los metadatos Dolby Vision." = "The prepared MP4 does not preserve Dolby Vision metadata.";
 "El MP4 preparado no conserva los metadatos HDR." = "The prepared MP4 does not preserve HDR metadata.";
 "El MP4 preparado dura %@, no %@." = "The prepared MP4 is %@ long, not %@.";

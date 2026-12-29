@@ -336,6 +336,7 @@ AIRCILLER_TEST_FFMPEG="$engine_path/ffmpeg/bin/ffmpeg" compile_and_run attached-
   "$project_dir/Sources/AirCillerError.swift" \
   "$project_dir/Sources/ProcessDataBuffer.swift" \
   "$project_dir/Sources/CancellableProcess.swift" \
+  "$project_dir/Sources/CapturedProcess.swift" \
   "$project_dir/Sources/ManagedComponentModels.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
@@ -351,6 +352,7 @@ compile_and_run media-probe-validation \
   "$project_dir/Sources/AirCillerError.swift" \
   "$project_dir/Sources/ProcessDataBuffer.swift" \
   "$project_dir/Sources/CancellableProcess.swift" \
+  "$project_dir/Sources/CapturedProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
   "$project_dir/Sources/MediaFileTypes.swift" \
@@ -363,6 +365,7 @@ compile_and_run media-probe-cancellation \
   "$project_dir/Sources/AirCillerError.swift" \
   "$project_dir/Sources/ProcessDataBuffer.swift" \
   "$project_dir/Sources/CancellableProcess.swift" \
+  "$project_dir/Sources/CapturedProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
   "$project_dir/Sources/MediaAnalysisTasks.swift" \
@@ -381,6 +384,7 @@ compile_and_run stream-diagnostics \
   "$project_dir/Sources/AirCillerError.swift" \
   "$project_dir/Sources/ProcessDataBuffer.swift" \
   "$project_dir/Sources/CancellableProcess.swift" \
+  "$project_dir/Sources/CapturedProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
   "$project_dir/Sources/MediaFileTypes.swift" \
@@ -412,6 +416,7 @@ compile_and_run bitmap-timeline \
   "$project_dir/Sources/AirCillerError.swift" \
   "$project_dir/Sources/ProcessDataBuffer.swift" \
   "$project_dir/Sources/CancellableProcess.swift" \
+  "$project_dir/Sources/CapturedProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
   "$project_dir/Sources/MediaFileTypes.swift" \
@@ -450,6 +455,7 @@ compile_and_run hls-subtitle-preparation \
   "$project_dir/Sources/AirCillerError.swift" \
   "$project_dir/Sources/ProcessDataBuffer.swift" \
   "$project_dir/Sources/CancellableProcess.swift" \
+  "$project_dir/Sources/CapturedProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
   "$project_dir/Sources/MediaFileTypes.swift" \
@@ -504,6 +510,7 @@ compile_and_run flac-manifest \
   "$project_dir/Sources/AirCillerError.swift" \
   "$project_dir/Sources/ProcessDataBuffer.swift" \
   "$project_dir/Sources/CancellableProcess.swift" \
+  "$project_dir/Sources/CapturedProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
   "$project_dir/Sources/MediaFileTypes.swift" \
