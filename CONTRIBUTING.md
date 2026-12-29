@@ -33,7 +33,11 @@ data, movies or private control files into the checkout. See
 
 Use an Apple silicon Mac with the Swift 6 Command Line Tools and the Node version
 in `.node-version` for private-control tests. Put that Node executable on PATH or
-set `AIRCILLER_NODE` to its absolute path. Node is a development/service dependency,
+set `AIRCILLER_NODE` to its absolute path. Outside CI, if neither an explicit
+override nor the right version on PATH is available, the checks also recognize
+an existing `.build/dependencies/node-v24.19.0-darwin-arm64/bin/node` after
+checking its binary digest. No Node download runs during the checks.
+Node is a development/service dependency,
 not an addition to the app bundle. Start from the intended revision in a clean
 clone or worktree; inspect `git status --short` and preserve any existing work.
 Do not copy another checkout's build output or local signing configuration into
@@ -49,6 +53,12 @@ brew bundle
 ```
 
 These scripts prepare the locked Python packages and verified Sparkle and playback-engine archives. Do not replace them with arbitrary host packages or regenerate dependency locks just to build. Record `git rev-parse HEAD`, `sw_vers`, `xcodebuild -version` and `xcrun swiftc --version` with validation results. This makes the inputs and environment traceable; it does not promise byte-identical signed bundles across machines.
+
+The bootstrap scripts stage downloads beside their destinations. They check
+the archive before unpacking and the new distribution before replacing a
+cached copy. For a deliberate dependency upgrade, verify the upstream archive
+first and update the extracted executable digests in
+[`development_tools.zsh`](Scripts/development_tools.zsh) from that archive.
 
 Python package installation uses `Scripts/build_pip.py`, which downloads and
 verifies the pinned pip 26.2.2 wheel before execution. It does not upgrade the
@@ -115,4 +125,11 @@ Edit `requirements.in`, then regenerate the lock with:
 ./Scripts/requirements_lock.sh update
 ```
 
-The script uses fixed Python, pip and pip-tools versions and writes the lock atomically. Use `upgrade` instead of `update` only for an intentional review of every transitive dependency. Do not edit `requirements.lock` by hand. `./Scripts/check.sh` verifies that the committed lock can be reproduced before building the app.
+The script checks Python, pip and pip-tools in the actual compiler environment.
+To create it, use Python 3.13.15 on PATH or set `AIRCILLER_PYTHON` to that
+executable. Local checkouts can also use the verified Python binary from the
+pinned engine. An invalid override or damaged compiler stops the check.
+The script writes the lock atomically. Use `upgrade` instead of `update` only
+for an intentional review of every transitive dependency. Do not edit
+`requirements.lock` by hand. `./Scripts/check.sh` verifies that the committed
+lock can be reproduced before building the app.

@@ -2,12 +2,8 @@
 set -euo pipefail
 
 project_dir="${0:A:h:h}"
-node_path="${AIRCILLER_NODE:-$(command -v node || true)}"
-expected_node_version="$(< "$project_dir/.node-version")"
-if [[ ! -x "$node_path" || "$("$node_path" --version)" != "v$expected_node_version" ]]; then
-  echo "Node $expected_node_version is required for the private-control checks. Set AIRCILLER_NODE to that executable." >&2
-  exit 2
-fi
+source "$project_dir/Scripts/development_tools.zsh"
+node_path="$(resolve_node)"
 PYTHONDONTWRITEBYTECODE=1 python3 "$project_dir/Tests/TestStorageTest.py"
 python3 -B "$project_dir/Tests/ReleaseStorageTest.py"
 python3 "$project_dir/Scripts/test_storage.py" clean
@@ -23,18 +19,9 @@ if [[ ! -f "$project_dir/VendorPython/.airciller-python-executable" ]]; then
   exit 2
 fi
 
-if [[ ! -d "$project_dir/.build/dependencies/Sparkle-2.9.6/Sparkle.framework" ]]; then
-  echo "Sparkle is missing. Run ./Scripts/bootstrap_sparkle.sh." >&2
-  exit 2
-fi
-
-engine_path="$project_dir/.build/dependencies/AirCillerEngine-ffmpeg-9.0.1-python-3.13.15"
-if [[ ! -x "$engine_path/ffmpeg/bin/ffmpeg" \
-  || ! -x "$engine_path/ffmpeg/bin/ffprobe" \
-  || ! -x "$engine_path/airplay/python/bin/python3" ]]; then
-  echo "The bundled playback engine is missing. Run ./Scripts/bootstrap_engine.sh." >&2
-  exit 2
-fi
+require_sparkle
+require_engine
+python3 -B "$project_dir/Tests/DevelopmentToolsTest.py"
 
 mkdir -p "$test_dir" "$module_cache" "$build_dir/python-cache"
 
