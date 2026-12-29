@@ -1,11 +1,14 @@
 """Verify build prerequisites in a disposable checkout, without downloads."""
 
+import hashlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,7 +21,8 @@ class DevelopmentToolsTest(unittest.TestCase):
         self.root = Path(scratch.name)
         self.scripts = self.root / "Scripts"
         self.scripts.mkdir()
-        for script in ("bootstrap_engine.sh", "bootstrap_sparkle.sh", "requirements_lock.sh", "development_tools.zsh"):
+        for script in ("bootstrap_engine.sh", "bootstrap_sparkle.sh", "build_managed_components.sh",
+                       "requirements_lock.sh", "development_tools.zsh"):
             shutil.copyfile(ROOT / "Scripts" / script, self.scripts / script)
         shutil.copyfile(ROOT / ".node-version", self.root / ".node-version")
         self.bin = self.root / "bin"
@@ -68,6 +72,42 @@ exit 99
                 result = self.script(f"bootstrap_{name}.sh")
                 self.assertEqual(result.returncode, 18, result)
                 self.assertEqual(list(directory.iterdir()), [])
+        result = self.script("build_managed_components.sh", "airplay")
+        self.assertEqual(result.returncode, 18, result)
+        components = self.root / ".build/managed-components"
+        self.assertEqual(list((components / "downloads").iterdir()), [])
+        self.assertFalse(any(components.glob("*.staging.*")))
+
+    def test_failed_compression_preserves_the_previous_package(self):
+        components = self.root / ".build/managed-components"
+        previous = components / "output/airplay-python-3.13.15-macos-arm64.zip"
+        previous.parent.mkdir(parents=True)
+        previous.write_text("verified")
+        archive = components / "downloads/cpython-3.13.15+20260807-aarch64-apple-darwin-install_only_stripped.tar.gz"
+        archive.parent.mkdir()
+        self.tool(self.root / "python/bin/python3", "exit 0")
+        with tarfile.open(archive, "w:gz") as source:
+            source.add(self.root / "python", arcname="python")
+        script = self.scripts / "build_managed_components.sh"
+        actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+        script.write_text(script.read_text().replace(
+            "dbadb0ffe46f8bace50daaf8a0c5fc6903c003690776da9eb5269e33c856bb53", actual))
+        for code in (9, 0):
+            with self.subTest(code=code):
+                self.tool(self.bin / "ditto", f'for dest; do :; done\necho partial > "$dest"\nexit {code}')
+                result = self.script(script.name, "airplay")
+                self.assertNotEqual(result.returncode, 0, result)
+                if code:
+                    self.assertEqual(result.returncode, code)
+                self.assertEqual(previous.read_text(), "verified")
+                self.assertEqual(set(components.iterdir()), {previous.parent, archive.parent})
+        (self.bin / "ditto").unlink()
+        result = self.script(script.name, "airplay")
+        self.assertEqual(result.returncode, 0, result)
+        with zipfile.ZipFile(previous) as package:
+            self.assertEqual(package.read("airplay/VERSION"), b"3.13.15\n")
+        self.assertIn(hashlib.sha256(previous.read_bytes()).hexdigest(), result.stdout)
+        self.assertEqual(set(components.iterdir()), {previous.parent, archive.parent})
 
     def test_bad_hash_leaves_the_existing_file_and_links_alone(self):
         downloads = self.dependencies / "downloads"
