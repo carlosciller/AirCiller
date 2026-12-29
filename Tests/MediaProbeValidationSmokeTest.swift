@@ -11,6 +11,7 @@ struct MediaProbeValidationSmokeTest {
         let movie = root.appendingPathComponent("fixture.mkv")
         try await verifySelectiveExtradata(fixture: fixture, movie: movie)
         try await verifyMetadataLimit(fixture: fixture, movie: movie)
+        try await verifyReadErrors(fixture: fixture, movie: movie)
         try verifySidecarRoles(in: root)
         for duration in ["nan", "inf", "1e100", "-1", "12.5"] {
             let json = """
@@ -65,6 +66,29 @@ struct MediaProbeValidationSmokeTest {
         print("Blu-ray PCM precision: explicit raw bits, decoder-specific signed16, no s32 inference: OK")
         print("Invalid media durations are rejected; invalid chapters are ignored: OK")
         print("Transport streams require one program and a finite duration: OK")
+    }
+
+    private static func verifyReadErrors(fixture: URL, movie: URL) async throws {
+        let fallback = "No se pudo leer el archivo. Comprueba que esté disponible y vuelve a intentarlo."
+        let missing = "Comprueba que el archivo siga en su ubicación y que la unidad esté conectada."
+        let denied = "No tienes permiso para leer este archivo. Revisa sus permisos en el Finder."
+        let invalid = "No se reconoce el formato. Comprueba si terminó la descarga o la copia."
+        for (code, expected) in [(-2, missing), (-13, denied), (-1, denied), (-1_094_995_529, invalid), (42, fallback)]
+        {
+            try """
+            #!/bin/sh
+            printf '%s' '{"error":{"code":\(code),"string":"Private metadata"}}'
+            printf 'Private path %s' "$*" >&2
+            exit 1
+            """.write(to: fixture, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fixture.path)
+            do {
+                _ = try await MediaProbeService.probe(url: movie, ffprobeURL: fixture)
+                preconditionFailure("Accepted an unsuccessful media probe")
+            } catch AirCillerError.probeFailed(let message) {
+                precondition(message == L10n.text(expected), "Explain the probe error without private output")
+            }
+        }
     }
 
     private static func verifyMetadataLimit(fixture: URL, movie: URL) async throws {

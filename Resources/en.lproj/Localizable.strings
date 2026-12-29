@@ -342,7 +342,10 @@
 "Para preparar esta película hacen falta aproximadamente %@ libres; ahora hay %@. AirCiller no modificará ni recodificará el archivo original." = "Preparing this movie requires approximately %@ free; %@ is currently available. AirCiller will not modify or transcode the original file.";
 "No se encuentra FFmpeg. Instálalo con Homebrew para usar AirCiller." = "FFmpeg was not found. Install it with Homebrew to use AirCiller.";
 "No se encuentra ffprobe. Se instala junto con FFmpeg." = "ffprobe was not found. It is installed with FFmpeg.";
-"No se pudo leer el archivo: %@" = "The file could not be read: %@";
+"Comprueba que el archivo siga en su ubicación y que la unidad esté conectada." = "Check that the file is still in its original location and the drive is connected.";
+"No tienes permiso para leer este archivo. Revisa sus permisos en el Finder." = "You don’t have permission to read this file. Check its permissions in Finder.";
+"No se reconoce el formato. Comprueba si terminó la descarga o la copia." = "Unrecognized format. Check that the download or copy has finished.";
+"No se pudo leer el archivo. Comprueba que esté disponible y vuelve a intentarlo." = "Couldn’t read the file. Check that it’s available and try again.";
 "El archivo no contiene ninguna pista de vídeo." = "The file does not contain a video track.";
 "El motor se detuvo antes de completar la película." = "The engine stopped before completing the movie.";
 "El motor se detuvo: %@" = "The engine stopped: %@";

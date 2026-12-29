@@ -11,7 +11,7 @@ enum MediaProbeService {
             }
 
             let arguments = [
-                "-v", "error",
+                "-v", "quiet", "-show_error",
                 "-show_entries",
                 "format=format_name,start_time,duration,size,bit_rate:program=program_id:stream=index,codec_type,codec_name,profile,level,width,height,r_frame_rate,color_transfer,channels,channel_layout,sample_rate,sample_fmt,bits_per_sample,bits_per_raw_sample:stream_tags=language,title:stream_disposition=default,forced,hearing_impaired,attached_pic:stream_side_data:chapter=id,start_time,end_time:chapter_tags=title",
                 "-of", "json",
@@ -51,7 +51,7 @@ enum MediaProbeService {
                 let configuration = try await readResponse(
                     executable: ffprobeURL,
                     arguments: [
-                        "-v", "error", "-select_streams", String(video.index),
+                        "-v", "quiet", "-show_error", "-select_streams", String(video.index),
                         "-show_entries", "stream=index,codec_name,extradata", "-show_data", "-of", "json", url.path,
                     ], onStarted: onStarted)
                 guard let selected = configuration.streams.first(where: { $0.index == video.index }) else {
@@ -155,17 +155,36 @@ enum MediaProbeService {
         do {
             result = try await CapturedProcess.run(
                 executable: executable, arguments: arguments, maximumOutputBytes: limitInMiB * 1_024 * 1_024,
-                maximumErrorBytes: 64_000, outputPolicy: .complete, onStarted: onStarted)
+                maximumErrorBytes: 0, outputPolicy: .complete, onStarted: onStarted)
         } catch is CapturedProcess.OutputTooLarge {
             throw AirCillerError.probeFailed(
                 L10n.format("Los metadatos superan el límite de análisis de %lld MiB.", Int64(limitInMiB)))
         }
         try Task.checkCancellation()
-        guard result.status == 0 else {
-            let message = String(data: result.errorOutput, encoding: .utf8) ?? "ffprobe error"
-            throw AirCillerError.probeFailed(message.trimmingCharacters(in: .whitespacesAndNewlines))
+        let decoder = JSONDecoder()
+        if result.status == 0, let response = try? decoder.decode(ProbeResponse.self, from: result.output) {
+            return response
         }
-        return try JSONDecoder().decode(ProbeResponse.self, from: result.output)
+        // ffprobe exposes AVERROR codes in its error section. Its free-form
+        // diagnostics can include private paths and unrelated metadata.
+        let code = try? decoder.decode(ProbeFailure.self, from: result.output).error.code
+        let message: String
+        switch code {
+        case -ENOENT, -ENODEV, -ENOTDIR:
+            message = L10n.text("Comprueba que el archivo siga en su ubicación y que la unidad esté conectada.")
+        case -EACCES, -EPERM:
+            message = L10n.text("No tienes permiso para leer este archivo. Revisa sus permisos en el Finder.")
+        case -1_094_995_529:  // AVERROR_INVALIDDATA
+            message = L10n.text("No se reconoce el formato. Comprueba si terminó la descarga o la copia.")
+        default:
+            message = L10n.text("No se pudo leer el archivo. Comprueba que esté disponible y vuelve a intentarlo.")
+        }
+        throw AirCillerError.probeFailed(message)
+    }
+
+    private struct ProbeFailure: Decodable {
+        struct Reason: Decodable { let code: Int32 }
+        let error: Reason
     }
 
     static func externalCodec(for url: URL) -> String {

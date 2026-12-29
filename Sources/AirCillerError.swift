@@ -22,7 +22,9 @@ enum AirCillerError: LocalizedError {
                 "La instalación de AirCiller está incompleta: falta ffprobe. Vuelve a descargar e instalar AirCiller."
             )
         case .probeFailed(let message):
-            return L10n.format("No se pudo leer el archivo: %@", message)
+            return message.isEmpty
+                ? L10n.text("No se pudo leer el archivo. Comprueba que esté disponible y vuelve a intentarlo.")
+                : message
         case .noVideo:
             return L10n.text("El archivo no contiene ninguna pista de vídeo.")
         case .ffmpegStopped(let message):
