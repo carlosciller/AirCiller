@@ -10,6 +10,7 @@ struct HLSPreparationServiceSmokeTest {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
 
+        try await verifyPackageIntegrity(root: root)
         try await verifyCancellation(root: root)
         try await verifyLosslessPolicy(root: root)
         try await verifyLosslessCancellation(root: root)
@@ -20,6 +21,65 @@ struct HLSPreparationServiceSmokeTest {
         print(
             "HLS preparation ownership: cancellation, sibling failures, process join, cache space pressure and no late progress: OK"
         )
+    }
+
+    private static func verifyPackageIntegrity(root: URL) async throws {
+        let directory = try makeDirectory(root, "segments")
+        for kind in ["video", "audio"] {
+            let playlist = """
+                #EXTM3U
+                #EXT-X-TARGETDURATION:6
+                #EXT-X-PLAYLIST-TYPE:VOD
+                #EXTINF:6,
+                \(kind)-0.m4s
+                #EXT-X-ENDLIST
+                """
+            try Data(playlist.utf8).write(to: directory.appendingPathComponent("\(kind).m3u8"))
+            try Data([1]).write(to: directory.appendingPathComponent("\(kind)-0.m4s"))
+        }
+        @Sendable func validate() throws {
+            _ = try SubtitleService.validatePackage(
+                outputDirectory: directory, expectedDuration: 6, hasAudio: true,
+                hasSubtitles: false, requiresMasterPlaylist: false)
+        }
+        try validate()
+        let videoOnly = try StreamDemandAnalyzer.packagedHLSProfile(
+            outputDirectory: directory, hasSeparateAudio: false)
+        guard videoOnly.averageBitsPerSecond == 8.0 / 6, videoOnly.peakBitsPerSecond == 8.0 / 6,
+            videoOnly.peakTime == 0
+        else { throw Failure.unexpectedFailure }
+        try await Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                try validate()
+                throw Failure.acceptedCancelledPreparation
+            } catch is CancellationError {}
+            do {
+                _ = try StreamDemandAnalyzer.packagedHLSProfile(outputDirectory: directory, hasSeparateAudio: true)
+                throw Failure.acceptedCancelledPreparation
+            } catch is CancellationError {}
+        }.value
+
+        for kind in ["video", "audio"] {
+            let segment = directory.appendingPathComponent("\(kind)-0.m4s")
+            try Data().write(to: segment)
+            do {
+                try validate()
+                throw Failure.acceptedFailedPreparation
+            } catch AirCillerError.invalidVODPackage {}
+            try Data([1]).write(to: segment)
+        }
+        let target = directory.appendingPathComponent("audio-0.m4s")
+        let original = directory.appendingPathComponent("source")
+        try FileManager.default.moveItem(at: target, to: original)
+        try FileManager.default.createSymbolicLink(at: target, withDestinationURL: original)
+        do {
+            try validate()
+            throw Failure.acceptedFailedPreparation
+        } catch AirCillerError.invalidVODPackage {}
+        try FileManager.default.removeItem(at: target)
+        try FileManager.default.linkItem(at: original, to: target)
+        try validate()
     }
 
     @MainActor

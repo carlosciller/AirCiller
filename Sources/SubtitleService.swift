@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import NaturalLanguage
 
@@ -7,6 +8,26 @@ struct HLSSegment: Hashable, Sendable {
     let startTime: Double
     let fileName: String
     var isGap: Bool = false
+
+    // A cached payload can be a hard link. A directory, symlink or an empty
+    // file cannot supply media bytes, even though fileExists returns true.
+    static func nonemptySize(_ url: URL) -> Int64? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+            info.st_size > 0
+        else { return nil }
+        return info.st_size
+    }
+
+    func mediaBytes(in directory: URL) throws -> Double {
+        try Task.checkCancellation()
+        if isGap { return 0 }
+        guard let size = Self.nonemptySize(directory.appendingPathComponent(fileName, isDirectory: false)) else {
+            throw AirCillerError.invalidVODPackage(
+                L10n.format("El segmento %@ falta o está dañado. Vuelve a preparar la película.", fileName))
+        }
+        return Double(size)
+    }
 }
 
 /// Subtitle content independent of HLS segment boundaries. Bitmap conversion
@@ -403,6 +424,7 @@ enum SubtitleService {
         hasSubtitles: Bool,
         requiresMasterPlaylist: Bool = true
     ) throws -> Double {
+        try Task.checkCancellation()
         let videoPlaylistURL = outputDirectory.appendingPathComponent("video.m3u8")
         let videoText = try String(contentsOf: videoPlaylistURL, encoding: .utf8)
         guard videoText.contains("#EXT-X-PLAYLIST-TYPE:VOD"),
@@ -412,7 +434,10 @@ enum SubtitleService {
             throw AirCillerError.invalidVODPackage("La lista de vídeo no está cerrada como VOD.")
         }
 
-        let videoSegments = try parseVODPlaylist(at: videoPlaylistURL)
+        let videoSegments = try parseVODPlaylistText(videoText)
+        guard !videoSegments.isEmpty else {
+            throw AirCillerError.invalidVODPackage("La película no contiene segmentos de vídeo.")
+        }
         let packagedDuration = videoSegments.reduce(0) { $0 + $1.duration }
         let timeline = try HLSAudioTimelineInfo.load(directory: outputDirectory)
         if videoSegments.contains(where: \.isGap) || timeline != nil {
@@ -435,28 +460,14 @@ enum SubtitleService {
 
         if videoText.contains("#EXT-X-MAP:") {
             let initURL = outputDirectory.appendingPathComponent("video-init.mp4")
-            guard FileManager.default.fileExists(atPath: initURL.path) else {
+            guard HLSSegment.nonemptySize(initURL) != nil else {
                 throw AirCillerError.invalidVODPackage("Falta la cabecera multimedia del vídeo.")
             }
         }
-        for segment in videoSegments {
-            if segment.isGap { continue }
-            guard
-                FileManager.default.fileExists(
-                    atPath: outputDirectory.appendingPathComponent(segment.fileName).path
-                )
-            else {
-                throw AirCillerError.invalidVODPackage(
-                    L10n.format("Falta el segmento de vídeo %@.", segment.fileName))
-            }
-        }
+        for segment in videoSegments { _ = try segment.mediaBytes(in: outputDirectory) }
 
         if requiresMasterPlaylist {
-            guard
-                FileManager.default.fileExists(
-                    atPath: outputDirectory.appendingPathComponent("master.m3u8").path
-                )
-            else {
+            guard HLSSegment.nonemptySize(outputDirectory.appendingPathComponent("master.m3u8")) != nil else {
                 throw AirCillerError.invalidVODPackage("Falta la lista maestra del VOD.")
             }
         }
@@ -475,7 +486,7 @@ enum SubtitleService {
             else {
                 throw AirCillerError.invalidVODPackage("La lista de audio no está cerrada como VOD.")
             }
-            let audioSegments = try parseVODPlaylist(at: audioPlaylistURL)
+            let audioSegments = try parseVODPlaylistText(audioText)
             if audioSegments.contains(where: \.isGap) && timeline == nil {
                 throw AirCillerError.invalidVODPackage("El mapa temporal del audio no es válido.")
             }
@@ -489,25 +500,11 @@ enum SubtitleService {
                 throw AirCillerError.invalidVODPackage("Vídeo y audio no terminan en el mismo instante.")
             }
             if audioText.contains("#EXT-X-MAP:") {
-                guard
-                    FileManager.default.fileExists(
-                        atPath: outputDirectory.appendingPathComponent("audio-init.mp4").path
-                    )
-                else {
+                guard HLSSegment.nonemptySize(outputDirectory.appendingPathComponent("audio-init.mp4")) != nil else {
                     throw AirCillerError.invalidVODPackage("Falta la cabecera multimedia del audio.")
                 }
             }
-            for segment in audioSegments {
-                if segment.isGap { continue }
-                guard
-                    FileManager.default.fileExists(
-                        atPath: outputDirectory.appendingPathComponent(segment.fileName).path
-                    )
-                else {
-                    throw AirCillerError.invalidVODPackage(
-                        L10n.format("Falta el segmento de audio %@.", segment.fileName))
-                }
-            }
+            for segment in audioSegments { _ = try segment.mediaBytes(in: outputDirectory) }
         }
 
         if hasSubtitles {
@@ -518,15 +515,16 @@ enum SubtitleService {
             else {
                 throw AirCillerError.invalidVODPackage("La pista de subtítulos no está cerrada como VOD.")
             }
-            let subtitleSegments = try parseVODPlaylist(at: subtitlePlaylistURL)
+            let subtitleSegments = try parseVODPlaylistText(subtitleText)
             guard subtitleSegments.count == videoSegments.count else {
                 throw AirCillerError.invalidVODPackage("Los subtítulos no cubren todos los segmentos de la película.")
             }
             for (video, subtitle) in zip(videoSegments, subtitleSegments) {
+                try Task.checkCancellation()
                 guard abs(video.duration - subtitle.duration) < 0.002 else {
                     throw AirCillerError.invalidVODPackage("Los subtítulos no están alineados con el vídeo.")
                 }
-                let subtitleURL = outputDirectory.appendingPathComponent(subtitle.fileName)
+                let subtitleURL = outputDirectory.appendingPathComponent(subtitle.fileName, isDirectory: false)
                 let vtt = try String(contentsOf: subtitleURL, encoding: .utf8)
                 guard vtt.hasPrefix("WEBVTT\n"), vtt.contains("X-TIMESTAMP-MAP=") else {
                     throw AirCillerError.invalidVODPackage("Un segmento WebVTT no contiene su mapa temporal.")
@@ -559,15 +557,7 @@ enum SubtitleService {
         var peak = 0.0
         for segment in segments {
             totalDuration += segment.duration
-            if segment.isGap { continue }
-            let url = outputDirectory.appendingPathComponent(segment.fileName)
-            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-            guard let number = attributes[.size] as? NSNumber, segment.duration > 0 else {
-                throw AirCillerError.invalidVODPackage(
-                    L10n.format("No se pudo medir el segmento %@.", segment.fileName)
-                )
-            }
-            let bytes = number.doubleValue
+            let bytes = try segment.mediaBytes(in: outputDirectory)
             totalBytes += bytes
             peak = max(peak, bytes * 8 / segment.duration)
         }
@@ -581,6 +571,7 @@ enum SubtitleService {
     }
 
     static func parseVODPlaylist(at url: URL) throws -> [HLSSegment] {
+        try Task.checkCancellation()
         let text = try String(contentsOf: url, encoding: .utf8)
         return try parseVODPlaylistText(text)
     }
@@ -596,6 +587,7 @@ enum SubtitleService {
         var startTime = 0.0
 
         for rawLine in lines {
+            try Task.checkCancellation()
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             if line == "#EXT-X-GAP" {
                 pendingGap = true
@@ -610,6 +602,9 @@ enum SubtitleService {
                 continue
             }
             guard !line.isEmpty, !line.hasPrefix("#") else { continue }
+            guard !line.contains("/"), !line.utf8.contains(0), line != ".", line != ".." else {
+                throw AirCillerError.invalidVODPackage("La lista contiene una referencia de archivo no válida.")
+            }
             guard let duration = pendingDuration else {
                 throw AirCillerError.invalidVODPackage("La pista no tiene una duración válida.")
             }

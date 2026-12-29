@@ -114,6 +114,7 @@ enum HLSPreparationService {
             await observer(.ended(.subtitles))
         }
         await observer(.began(.validation))
+        try Task.checkCancellation()
         if !multiplexed {
             try SubtitleService.writeMasterPlaylist(
                 probe: probe, audio: audio, audioOutputMode: outputMode,
@@ -155,6 +156,8 @@ enum HLSPreparationService {
                     _ = try validateBase(directory, probe: probe, audio: audio)
                     await observer(.cacheHit)
                     return true
+                } catch is CancellationError {
+                    throw CancellationError()
                 } catch {
                     do { try await cache.invalidate(key: key) } catch is CancellationError {
                         throw CancellationError()

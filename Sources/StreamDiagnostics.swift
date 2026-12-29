@@ -84,35 +84,33 @@ enum StreamDemandAnalyzer {
         url: URL, duration: Double, packetTimeOrigin: Double = 0, ffprobeURL: URL? = nil,
         onStarted: (@Sendable (Process) -> Void)? = nil
     ) async throws -> MediaDemandAnalysis {
-        do {
-            guard let ffprobeURL = ffprobeURL ?? Executables.find("ffprobe") else {
-                throw AirCillerError.ffprobeMissing
-            }
-
-            let arguments = [
-                "-v", "error",
-                "-show_packets",
-                "-show_entries", "packet=stream_index,pts_time,dts_time,size",
-                "-of", "csv=p=0",
-                url.path,
-            ]
-
-            let packetAccumulator = PacketDemandAccumulator(
-                duration: duration, windowDuration: windowDuration, packetTimeOrigin: packetTimeOrigin)
-            let result = try await CapturedProcess.run(
-                executable: ffprobeURL, arguments: arguments, maximumErrorBytes: 64_000,
-                outputPolicy: .stream(packetAccumulator.append), onStarted: onStarted)
-            try Task.checkCancellation()
-
-            guard result.status == 0 else {
-                let message = String(data: result.errorOutput, encoding: .utf8) ?? "ffprobe error"
-                throw AirCillerError.probeFailed(
-                    message.trimmingCharacters(in: .whitespacesAndNewlines)
-                )
-            }
-
-            return packetAccumulator.snapshot
+        guard let ffprobeURL = ffprobeURL ?? Executables.find("ffprobe") else {
+            throw AirCillerError.ffprobeMissing
         }
+
+        let arguments = [
+            "-v", "error",
+            "-show_packets",
+            "-show_entries", "packet=stream_index,pts_time,dts_time,size",
+            "-of", "csv=p=0",
+            url.path,
+        ]
+
+        let packetAccumulator = PacketDemandAccumulator(
+            duration: duration, windowDuration: windowDuration, packetTimeOrigin: packetTimeOrigin)
+        let result = try await CapturedProcess.run(
+            executable: ffprobeURL, arguments: arguments, maximumErrorBytes: 64_000,
+            outputPolicy: .stream(packetAccumulator.append), onStarted: onStarted)
+        try Task.checkCancellation()
+
+        guard result.status == 0 else {
+            let message = String(data: result.errorOutput, encoding: .utf8) ?? "ffprobe error"
+            throw AirCillerError.probeFailed(
+                message.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        }
+
+        return packetAccumulator.snapshot
     }
 
     static func packagedHLSProfile(
@@ -143,13 +141,8 @@ enum StreamDemandAnalyzer {
         var totalDuration = 0.0
         var peak = 0.0
         var peakTime = 0.0
-        for (index, video) in videoSegments.enumerated() {
-            let videoBytes = video.isGap ? 0 : try fileSize(outputDirectory.appendingPathComponent(video.fileName))
-            let audioBytes =
-                index < audioSegments.count && !audioSegments[index].isGap
-                ? try fileSize(outputDirectory.appendingPathComponent(audioSegments[index].fileName))
-                : 0
-            let bytes = videoBytes + audioBytes
+        for video in videoSegments {
+            let bytes = try video.mediaBytes(in: outputDirectory)
             totalBytes += bytes
             totalDuration += video.duration
             let rate = bytes * 8 / max(video.duration, 0.001)
@@ -177,7 +170,7 @@ enum StreamDemandAnalyzer {
         var events: [(time: Double, delta: Double)] = []
         var totalBytes = 0.0
         for segment in segments where !segment.isGap {
-            let bytes = try fileSize(directory.appendingPathComponent(segment.fileName))
+            let bytes = try segment.mediaBytes(in: directory)
             let rate = bytes / segment.duration
             totalBytes += bytes
             events.append((segment.startTime, rate))

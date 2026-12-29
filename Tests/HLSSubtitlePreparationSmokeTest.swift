@@ -262,6 +262,7 @@ struct HLSSubtitlePreparationSmokeTest {
             "#EXTM3U\n#EXTINF:6,\nvideo.m4s\n#EXTINF:6,\n#EXT-X-ENDLIST\n",
             "#EXTM3U\n#EXTINF:6,\n#EXTINF:1,\nvideo.m4s\n#EXT-X-ENDLIST\n",
             "#EXTM3U\n#EXTINF:6,\nvideo.m4s\nother.m4s\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXTINF:6,\n../unrelated.m4s\n#EXT-X-ENDLIST\n",
         ] {
             try invalid.write(to: playlist, atomically: true, encoding: .utf8)
             do {
