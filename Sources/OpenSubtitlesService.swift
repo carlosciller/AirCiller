@@ -396,7 +396,6 @@ actor OpenSubtitlesService {
         }
 
         let directory = try AirCillerStorage.subtitleCacheDirectory()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let fileName = Self.cachedFileName(
             responseName: response.fileName,
             fallbackName: result.fileName,
@@ -406,9 +405,7 @@ actor OpenSubtitlesService {
         )
         let destination = directory.appendingPathComponent(fileName, isDirectory: false)
         try Task.checkCancellation()
-        try data.write(to: destination, options: .atomic)
-        AirCillerStorage.touchCachedSubtitle(destination)
-        _ = try? AirCillerStorage.pruneSubtitleCache()
+        try AirCillerStorage.writeCachedSubtitle(data, to: destination)
         return destination
     }
 

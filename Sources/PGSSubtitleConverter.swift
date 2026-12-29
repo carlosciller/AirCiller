@@ -63,24 +63,17 @@ enum PGSSubtitleConverter {
                 }
             }
         }
-        let cacheDirectory = try explicitCacheDirectory ?? defaultCacheDirectory()
-        let cacheURL = cacheDirectory.appendingPathComponent(
-            cacheFileName(track: track, videoURL: videoURL, videoDuration: videoDuration)
+        let cacheDirectory = explicitCacheDirectory ?? (try? AirCillerStorage.subtitleCacheDirectory())
+        let cacheURL = cacheDirectory?.appendingPathComponent(
+            cacheFileName(
+                track: track, videoURL: videoURL, videoDuration: videoDuration, bitmapCompanion: bitmapCompanion)
         )
-        if maximumRenderedFrames == nil,
-            let cached = try? String(contentsOf: cacheURL, encoding: .utf8),
-            cached.hasPrefix("WEBVTT\n"),
-            let metadata = cacheMetadata(in: cached),
-            SubtitleService.hasCompleteBitmapCues(cached, expected: metadata.cueCount, duration: videoDuration)
+        let sources = [inputURL, bitmapCompanion].compactMap { $0 }
+        if maximumRenderedFrames == nil, let cacheURL,
+            let hit = cachedConversion(at: cacheURL, sources: sources, duration: videoDuration)
         {
-            AirCillerStorage.touchCachedSubtitle(cacheURL)
             progress?(1, 1)
-            return PGSSubtitleConversion(
-                webVTT: cached,
-                cueCount: metadata.cueCount,
-                averageConfidence: metadata.averageConfidence,
-                usedCache: true
-            )
+            return hit
         }
 
         let workingDirectory = FileManager.default.temporaryDirectory
@@ -142,17 +135,12 @@ enum PGSSubtitleConverter {
             averageConfidence: averageConfidence
         )
 
-        if maximumRenderedFrames == nil {
+        if maximumRenderedFrames == nil, let cacheURL {
             try Task.checkCancellation()
-            try FileManager.default.createDirectory(
-                at: cacheDirectory,
-                withIntermediateDirectories: true
-            )
-            try webVTT.write(to: cacheURL, atomically: true, encoding: .utf8)
-            _ = try AirCillerStorage.pruneFiles(
-                in: cacheDirectory,
-                limitBytes: AirCillerStorage.subtitleCacheLimitBytes
-            )
+            // The converted text is already in memory. An unavailable cache
+            // may cost another OCR pass next time, not this playback.
+            try? AirCillerStorage.writeCachedSubtitle(Data(webVTT.utf8), to: cacheURL)
+            try Task.checkCancellation()
         }
         return PGSSubtitleConversion(
             webVTT: webVTT,
@@ -720,6 +708,17 @@ enum PGSSubtitleConverter {
         return blocks.joined(separator: "\n\n") + "\n"
     }
 
+    private static func cachedConversion(at url: URL, sources: [URL], duration: Double) -> PGSSubtitleConversion? {
+        AirCillerStorage.cachedSubtitle(at: url, sources: sources) { cached in
+            guard cached.hasPrefix("WEBVTT\n"), let metadata = cacheMetadata(in: cached),
+                SubtitleService.hasCompleteBitmapCues(cached, expected: metadata.cueCount, duration: duration)
+            else { return nil }
+            return PGSSubtitleConversion(
+                webVTT: cached, cueCount: metadata.cueCount,
+                averageConfidence: metadata.averageConfidence, usedCache: true)
+        }
+    }
+
     private static func cacheMetadata(in webVTT: String) -> CacheMetadata? {
         let supportedPrefixes = [
             "NOTE AirCiller Bitmap OCR v\(cacheVersion);",
@@ -742,11 +741,9 @@ enum PGSSubtitleConverter {
         return CacheMetadata(cueCount: cueCount, averageConfidence: averageConfidence)
     }
 
-    private static func defaultCacheDirectory() throws -> URL {
-        try AirCillerStorage.subtitleCacheDirectory()
-    }
-
-    static func cacheFileName(track: SubtitleTrack, videoURL: URL, videoDuration: Double) -> String {
+    static func cacheFileName(
+        track: SubtitleTrack, videoURL: URL, videoDuration: Double, bitmapCompanion: URL? = nil
+    ) -> String {
         let inputURL = track.externalPath.map(URL.init(fileURLWithPath:)) ?? videoURL
         let attributes = try? FileManager.default.attributesOfItem(atPath: inputURL.path)
         let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
@@ -767,10 +764,12 @@ enum PGSSubtitleConverter {
             // The final bitmap can remain visible until the movie ends.
             // Reusing a sidecar with a different duration must not reuse that end.
             identityParts += ["external-pgs-v1", String(videoDuration)]
-            if track.codec.lowercased() == "dvd_subtitle", let pair = try? ExternalVobSub(url: inputURL) {
-                let bitmapAttributes = try? FileManager.default.attributesOfItem(atPath: pair.bitmapURL.path)
+            if track.codec.lowercased() == "dvd_subtitle",
+                let bitmap = bitmapCompanion ?? (try? ExternalVobSub(url: inputURL).bitmapURL)
+            {
+                let bitmapAttributes = try? FileManager.default.attributesOfItem(atPath: bitmap.path)
                 identityParts += [
-                    "external-vobsub-v1", pair.bitmapURL.path,
+                    "external-vobsub-v1", bitmap.path,
                     String((bitmapAttributes?[.size] as? NSNumber)?.int64Value ?? 0),
                     String((bitmapAttributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0),
                 ]

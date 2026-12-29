@@ -120,8 +120,12 @@ cleanup. The regular and test apps share a temporary root. Both skip locked
 sessions without waiting; a process exit releases the lock, so the next
 cleanup can reclaim abandoned files. Older versions do not take locks. While
 another copy of either app is running, cleanup skips legacy session names.
-The cache directories below the system
-cache location must be real directories, including their app-owned parent.
+The directories below the system cache location must be real directories,
+including their app-owned parent. Bitmap OCR reuses only complete captions
+from a regular file with a single link, at least as recent as its source data,
+including both parts of a DVD subtitle pair. If storage is unavailable, the
+current session keeps the recognized text in memory. An explicit subtitle
+download still has to save a real file before it can be selected.
 See the [startup record](Docs/STARTUP_OPTIMIZATION.md) for the original cache
 design and the audio/timing records for subsequent policy changes.
 

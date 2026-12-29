@@ -139,17 +139,52 @@ enum AirCillerStorage {
             })
     }
 
-    static func touchCachedSubtitle(_ url: URL) {
-        try? FileManager.default.setAttributes(
-            [.modificationDate: Date()],
-            ofItemAtPath: url.path
-        )
+    // Validate, read and refresh the same file. A stale link must never turn
+    // into another file's captions or change the original's modification date.
+    static func cachedSubtitle<Result>(at url: URL, sources: [URL], parse: (String) -> Result?) -> Result? {
+        guard (try? subtitleDirectoryExists(url.deletingLastPathComponent())) == true else { return nil }
+        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? file.close() }
+        var attributes = stat()
+        guard fstat(descriptor, &attributes) == 0, attributes.st_mode & S_IFMT == S_IFREG,
+            attributes.st_nlink == 1, attributes.st_size > 0,
+            attributes.st_size <= 128 * 1_024 * 1_024,
+            sources.allSatisfy({ unchanged($0, since: attributes.st_mtimespec) }),
+            let data = try? file.read(upToCount: Int(attributes.st_size) + 1),
+            data.count == attributes.st_size, let text = String(data: data, encoding: .utf8),
+            let result = parse(text)
+        else { return nil }
+        _ = futimes(descriptor, nil)
+        return result
     }
 
-    @discardableResult
-    static func pruneSubtitleCache() throws -> Int64 {
-        let directory = try subtitleCacheDirectory()
-        return try pruneFiles(in: directory, limitBytes: subtitleCacheLimitBytes)
+    // Replacing a file can preserve its name, size and modification date.
+    // Its filesystem change time still advances, even through an alias.
+    private static func unchanged(_ source: URL, since cached: timespec) -> Bool {
+        var attributes = stat()
+        guard stat(source.path, &attributes) == 0, attributes.st_mode & S_IFMT == S_IFREG else { return false }
+        let changed = attributes.st_ctimespec
+        return (changed.tv_sec, changed.tv_nsec) <= (cached.tv_sec, cached.tv_nsec)
+    }
+
+    static func writeCachedSubtitle(_ data: Data, to url: URL) throws {
+        let directory = url.deletingLastPathComponent()
+        if try !subtitleDirectoryExists(directory) {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            guard try subtitleDirectoryExists(directory) else { throw CocoaError(.fileWriteUnknown) }
+        }
+        var attributes = stat()
+        if lstat(url.path, &attributes) == 0 {
+            guard attributes.st_mode & S_IFMT == S_IFREG, attributes.st_nlink == 1 else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        } else if errno != ENOENT {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        try data.write(to: url, options: .atomic)
+        _ = try? pruneFiles(in: directory, limitBytes: subtitleCacheLimitBytes)
     }
 
     static func clearSubtitleCache(in directory: URL) throws {

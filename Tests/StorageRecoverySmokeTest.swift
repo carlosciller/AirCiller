@@ -149,7 +149,20 @@ struct StorageRecoverySmokeTest {
             precondition(snapshot.subtitleCacheBytes == nil && snapshot.preparedMediaBytes == nil)
             try expectFailure { _ = try AirCillerStorage.pruneFiles(in: unsafe, limitBytes: 0) }
             try expectFailure { try AirCillerStorage.clearSubtitleCache(in: unsafe) }
+            try expectFailure {
+                try AirCillerStorage.writeCachedSubtitle(Data([9]), to: unsafe.appendingPathComponent("caption.vtt"))
+            }
         }
+        let output = root.appendingPathComponent("OCR").appendingPathComponent("caption.vtt")
+        try AirCillerStorage.writeCachedSubtitle(Data([1]), to: output)
+        try AirCillerStorage.writeCachedSubtitle(Data([2]), to: output)
+        precondition((try? Data(contentsOf: output)) == Data([2]))
+        try manager.removeItem(at: output)
+        try manager.createSymbolicLink(at: output, withDestinationURL: movie)
+        try expectFailure { try AirCillerStorage.writeCachedSubtitle(Data([9]), to: output) }
+        try manager.removeItem(at: output)
+        try manager.linkItem(at: movie, to: output)
+        try expectFailure { try AirCillerStorage.writeCachedSubtitle(Data([9]), to: output) }
         try expectFailure { try AirCillerStorage.clearPreparedMedia(in: link) }
         for url in [file, movie, nested.appendingPathComponent("clip.m4s"), stale.appendingPathComponent("clip.m4s")] {
             precondition((try? Data(contentsOf: url)) == original)
