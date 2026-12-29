@@ -385,7 +385,10 @@
 "La corrección temporal de la última rendition no es válida." = "La corrección temporal de la última rendition no es válida.";
 "El vídeo no permite crear la pista de navegación rápida que exige Apple TV." = "El vídeo no permite crear la pista de navegación rápida que exige Apple TV.";
 "No se encontró la pista de subtítulos elegida." = "No se encontró la pista de subtítulos elegida.";
-"FFmpeg no pudo preparar los subtítulos." = "FFmpeg no pudo preparar los subtítulos.";
+"el archivo de subtítulos ya no se puede leer. Vuelve a añadirlo o elige otra pista." = "el archivo de subtítulos ya no se puede leer. Vuelve a añadirlo o elige otra pista.";
+"no se puede leer la película. Comprueba su ubicación y vuelve a abrirla." = "no se puede leer la película. Comprueba su ubicación y vuelve a abrirla.";
+"no queda espacio en el Mac. Libera espacio y vuelve a intentarlo." = "no queda espacio en el Mac. Libera espacio y vuelve a intentarlo.";
+"no se pudo extraer esta pista. Elige otra o añade un archivo de subtítulos." = "no se pudo extraer esta pista. Elige otra o añade un archivo de subtítulos.";
 "Capítulo %lld" = "Capítulo %lld";
 "No se encontró una dirección de red local. Conecta el Mac y el Apple TV a la misma red." = "No se encontró una dirección de red local. Conecta el Mac y el Apple TV a la misma red.";
 "El servidor local se canceló antes de iniciarse." = "El servidor local se canceló antes de iniciarse.";

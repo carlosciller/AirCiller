@@ -676,8 +676,6 @@ enum SubtitleService {
         }
 
         let inputURL = track.externalPath.map(URL.init(fileURLWithPath:)) ?? videoURL
-        let process = Process()
-        process.executableURL = ffmpegURL
         var arguments = ["-hide_banner", "-nostdin", "-loglevel", "error", "-i", inputURL.path, "-map"]
         if track.externalPath != nil {
             arguments.append("0:0")
@@ -692,33 +690,23 @@ enum SubtitleService {
             arguments += ["-c:s", "webvtt", "-f", "webvtt"]
         }
         arguments += ["-y", outputURL.path]
-        process.arguments = arguments
+        let result = try await CapturedProcess.run(
+            executable: ffmpegURL, arguments: arguments, maximumOutputBytes: 0, maximumErrorBytes: 64_000)
+        guard result.status != 0 else { return }
 
-        let errors = Pipe()
-        let errorBuffer = ProcessDataBuffer(maximumBytes: 64_000)
-        errors.fileHandleForReading.readabilityHandler = { handle in
-            errorBuffer.append(handle.availableData)
+        // Raw stderr can include the full path and lines from the subtitle file.
+        let reason: String
+        if !FileManager.default.isReadableFile(atPath: inputURL.path) {
+            reason =
+                track.externalPath != nil
+                ? L10n.text("el archivo de subtítulos ya no se puede leer. Vuelve a añadirlo o elige otra pista.")
+                : L10n.text("no se puede leer la película. Comprueba su ubicación y vuelve a abrirla.")
+        } else if result.errorOutput.range(of: Data("No space left on device".utf8)) != nil {
+            reason = L10n.text("no queda espacio en el Mac. Libera espacio y vuelve a intentarlo.")
+        } else {
+            reason = L10n.text("no se pudo extraer esta pista. Elige otra o añade un archivo de subtítulos.")
         }
-        process.standardError = errors
-        process.standardOutput = FileHandle.nullDevice
-        defer {
-            errors.fileHandleForReading.readabilityHandler = nil
-            try? errors.fileHandleForReading.close()
-            try? errors.fileHandleForWriting.close()
-        }
-        let status = try await CancellableProcess(process).run {
-            try? errors.fileHandleForWriting.close()
-        }
-        errors.fileHandleForReading.readabilityHandler = nil
-        errorBuffer.append(errors.fileHandleForReading.readDataToEndOfFile())
-
-        guard status == 0 else {
-            let data = errorBuffer.snapshot
-            let message =
-                String(data: data, encoding: .utf8)
-                ?? L10n.text("FFmpeg no pudo preparar los subtítulos.")
-            throw AirCillerError.subtitlePreparationFailed(message.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
+        throw AirCillerError.subtitlePreparationFailed(reason)
     }
 
     private static func writeWebVTTSegment(
