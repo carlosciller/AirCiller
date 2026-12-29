@@ -10,15 +10,15 @@ struct AirCillerStorageSnapshot: Equatable, Sendable {
 enum AirCillerStorage {
     // Serialize launch cleanup and Settings operations away from the main
     // actor. Session leases protect media even if Play starts during a sweep.
-    static let maintenance = Maintenance()
-
     actor Maintenance {
         private let temporaryRoot: URL
         private let subtitleRoot: URL?
+        private let hasPeer: @Sendable () -> Bool
 
-        init(temporaryRoot: URL = FileManager.default.temporaryDirectory, subtitles: URL? = nil) {
+        init(temporaryRoot: URL, subtitles: URL? = nil, hasPeer: @escaping @Sendable () -> Bool = { false }) {
             self.temporaryRoot = temporaryRoot
             subtitleRoot = subtitles
+            self.hasPeer = hasPeer
         }
 
         private func subtitles() throws -> URL {
@@ -31,7 +31,8 @@ enum AirCillerStorage {
         }
 
         func measure(excluding active: URL?) -> AirCillerStorageSnapshot {
-            AirCillerStorage.snapshot(subtitles: try? subtitles(), temporaryRoot: temporaryRoot, excluding: active)
+            AirCillerStorage.snapshot(
+                subtitles: try? subtitles(), temporaryRoot: temporaryRoot, excluding: active, hasPeer: hasPeer)
         }
 
         func trimSubtitles() throws {
@@ -43,7 +44,7 @@ enum AirCillerStorage {
         }
 
         func clearTemporaryMedia(excluding active: URL?) throws {
-            try clearPreparedMedia(in: temporaryRoot, excluding: active)
+            try clearPreparedMedia(in: temporaryRoot, excluding: active, hasPeer: hasPeer)
         }
     }
 
@@ -126,14 +127,15 @@ enum AirCillerStorage {
     }
 
     static func snapshot(
-        subtitles: URL?, temporaryRoot: URL, excluding activeDirectory: URL? = nil
+        subtitles: URL?, temporaryRoot: URL, excluding activeDirectory: URL? = nil,
+        hasPeer: () -> Bool = { false }
     ) -> AirCillerStorageSnapshot {
         AirCillerStorageSnapshot(
             subtitleCacheBytes: subtitles.flatMap { root in
                 measuredBytes(in: root) { try subtitleDirectoryExists(root) ? [root] : [] }
             },
             preparedMediaBytes: measuredBytes(in: temporaryRoot) {
-                try readPreparedMediaDirectories(in: temporaryRoot, excluding: activeDirectory)
+                try readPreparedMediaDirectories(in: temporaryRoot, excluding: activeDirectory, hasPeer: hasPeer)
             })
     }
 
@@ -172,10 +174,9 @@ enum AirCillerStorage {
     }
 
     static func clearPreparedMedia(
-        in root: URL = FileManager.default.temporaryDirectory,
-        excluding activeDirectory: URL? = nil
+        in root: URL, excluding activeDirectory: URL? = nil, hasPeer: () -> Bool = { false }
     ) throws {
-        try forEachInactiveDirectory(in: root, excluding: activeDirectory) { directory in
+        try forEachInactiveDirectory(in: root, excluding: activeDirectory, hasPeer: hasPeer) { directory in
             try FileManager.default.removeItem(at: directory)
         }
     }
@@ -225,15 +226,15 @@ enum AirCillerStorage {
 
     private static func readPreparedMediaDirectories(
         in root: URL,
-        excluding activeDirectory: URL?
+        excluding activeDirectory: URL?, hasPeer: () -> Bool = { false }
     ) throws -> [URL] {
         var directories: [URL] = []
-        try forEachInactiveDirectory(in: root, excluding: activeDirectory) { directories.append($0) }
+        try forEachInactiveDirectory(in: root, excluding: activeDirectory, hasPeer: hasPeer) { directories.append($0) }
         return directories
     }
 
     private static func forEachInactiveDirectory(
-        in root: URL, excluding activeDirectory: URL?, perform: (URL) throws -> Void
+        in root: URL, excluding activeDirectory: URL?, hasPeer: () -> Bool, perform: (URL) throws -> Void
     ) throws {
         let attributes = try FileManager.default.attributesOfItem(atPath: root.path)
         guard attributes[.type] as? FileAttributeType == .typeDirectory else { throw CocoaError(.fileReadUnknown) }
@@ -243,8 +244,12 @@ enum AirCillerStorage {
             includingPropertiesForKeys: [],
             options: [.skipsHiddenFiles]
         )
+        // Versions through 0.20.3 never took a lease. Only ask about a peer
+        // if a legacy candidate is actually in this directory listing.
+        lazy var preserveLegacy = hasPeer()
         var firstError: (any Error)?
         for url in values where isPreparedMediaDirectoryName(url.lastPathComponent) {
+            if !url.lastPathComponent.hasPrefix("AirCiller-Session-"), preserveLegacy { continue }
             do {
                 let kind = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
                 guard kind.isDirectory == true, kind.isSymbolicLink == false,

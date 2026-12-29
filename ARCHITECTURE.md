@@ -118,7 +118,9 @@ the session directory or start a replacement. Storage controls remain local.
 The session owner locks its temporary directory before making it visible to
 cleanup. The regular and test apps share a temporary root. Both skip locked
 sessions without waiting; a process exit releases the lock, so the next
-cleanup can reclaim abandoned files. The cache directories below the system
+cleanup can reclaim abandoned files. Older versions do not take locks. While
+another copy of either app is running, cleanup skips legacy session names.
+The cache directories below the system
 cache location must be real directories, including their app-owned parent.
 See the [startup record](Docs/STARTUP_OPTIMIZATION.md) for the original cache
 design and the audio/timing records for subsequent policy changes.

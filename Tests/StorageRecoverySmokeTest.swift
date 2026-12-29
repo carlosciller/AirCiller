@@ -56,8 +56,27 @@ struct StorageRecoverySmokeTest {
         try verifyCleanupBoundaries(in: root)
         try verifyLiveSession(in: root)
         try await verifyLaunchMaintenance(in: root)
+        try await verifyLegacyCoexistence(in: root)
         verifyPreparedCacheState()
         verifyCleanupAvailability()
+    }
+
+    private static func verifyLegacyCoexistence(in root: URL) async throws {
+        let manager = FileManager.default
+        let shared = root.appendingPathComponent("SharedAcrossVersions")
+        try manager.createDirectory(at: shared, withIntermediateDirectories: false)
+        let legacy = try fixtureDirectory(in: shared, name: "AirCiller-\(UUID())")
+        let stale = try fixtureDirectory(in: shared, name: "AirCiller-Session-\(UUID())")
+        let subtitles = shared.appendingPathComponent("Missing")
+        let peer = AirCillerStorage.Maintenance(temporaryRoot: shared, subtitles: subtitles, hasPeer: { true })
+        try await peer.clearTemporaryMedia(excluding: nil)
+        precondition(manager.fileExists(atPath: legacy.path), "Pre-lease peer may still be serving this clip")
+        precondition(!manager.fileExists(atPath: stale.path))
+        let whileOpen = await peer.measure(excluding: nil)
+        precondition(whileOpen.preparedMediaBytes == 0)
+        let alone = AirCillerStorage.Maintenance(temporaryRoot: shared, subtitles: subtitles)
+        await alone.cleanAtLaunch()
+        precondition(!manager.fileExists(atPath: legacy.path))
     }
 
     private static func verifyLaunchMaintenance(in root: URL) async throws {
