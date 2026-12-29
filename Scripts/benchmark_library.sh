@@ -15,20 +15,14 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 ln -s "$engine" "$app/Contents/Resources/Engine"
 plutil -create xml1 "$app/Contents/Info.plist"
 plutil -insert ACBundledEngineRequired -bool YES "$app/Contents/Info.plist"
-names=(Localization AirCillerError ProcessDataBuffer CancellableProcess BundledEngine MediaModels
- MediaFileTypes MediaProbeService ExternalVobSub VODBuildProcess VODCommandBuilder StreamDiagnostics SubtitleService
- ASSSubtitleConverter PGSSubtitleConverter SubtitleOCRService SubtitleOCRTextNormalizer AirCillerStorage
- HDRConfigurationInjector HLSAudioTimeline HLSAudioTimelineInfo CapturedProcess PreparedMediaCache
- HLSPreparationService PlaybackStartupTrace)
-sources=()
-for name in "${names[@]}"; do sources+=("$project_dir/Sources/$name.swift"); done
+source "$project_dir/Scripts/preparation_sources.zsh"
 xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" -target arm64-apple-macosx14.0 \
  -module-cache-path "$project_dir/.build/startup-benchmark/module-cache" \
  -D AIRCILLER_STANDALONE_TESTS -O -parse-as-library -swift-version 6 -warn-concurrency -strict-concurrency=complete -warnings-as-errors \
- "${sources[@]}" "$project_dir/Tests/HLSPreparationPerformanceBenchmark.swift" \
+ "${preparation_sources[@]}" "$project_dir/Tests/HLSPreparationPerformanceBenchmark.swift" \
  -o "$app/Contents/MacOS/measure"
 git -C "$project_dir" rev-parse HEAD > "$run_dir/revision.txt"
-shasum -a 256 "${sources[@]}" "$project_dir/Tests/HLSPreparationPerformanceBenchmark.swift" \
+shasum -a 256 "${preparation_sources[@]}" "$project_dir/Tests/HLSPreparationPerformanceBenchmark.swift" \
  "$engine/ffmpeg/bin/ffmpeg" "$engine/ffmpeg/bin/ffprobe" > "$run_dir/sources.txt"
 xcrun swiftc --version > "$run_dir/compiler.txt"
 sw_vers > "$run_dir/system.txt"
