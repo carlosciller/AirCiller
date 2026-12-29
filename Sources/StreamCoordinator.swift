@@ -168,12 +168,13 @@ final class StreamCoordinator {
     private(set) var libraryImportIssues: [String] = []
     @ObservationIgnored private var libraryImportTask: Task<Void, Never>?
     @ObservationIgnored private var libraryImportID: UUID?
+    @ObservationIgnored private(set) var inspectedItemCount = 0
     private struct FolderImport {
         let url: URL
         let directAdditions: Set<String>
         let queueEdit: Int
     }
-    @ObservationIgnored private var pendingFolders: [FolderImport] = []
+    @ObservationIgnored private var pendingFolders: ArraySlice<FolderImport> = []
     @ObservationIgnored private var queueEdit = 0
     // A removal wins over scans already requested, never over a later drop.
     @ObservationIgnored private var removalsDuringImport: [String: Int] = [:]
@@ -964,6 +965,7 @@ final class StreamCoordinator {
         if !isImportingLibrary {
             libraryImportIssues.removeAll()
             importedFileCount = 0
+            inspectedItemCount = 0
         }
         var videos: [URL] = []
         var folders: [URL] = []
@@ -1069,6 +1071,13 @@ final class StreamCoordinator {
         finishImportReceipt(cancelled: true)
     }
 
+    private func reportImportProgress(_ count: Int, for importID: UUID) {
+        guard libraryImportID == importID, count > inspectedItemCount else { return }
+        inspectedItemCount = count
+        libraryImportMessage = L10n.format(
+            count == 1 ? "%lld elemento revisado" : "%lld elementos revisados", Int64(count))
+    }
+
     private func importLibraryFolders() {
         let importID = UUID()
         libraryImportID = importID
@@ -1081,6 +1090,7 @@ final class StreamCoordinator {
                 if self.libraryImportID == importID {
                     self.libraryImportID = nil
                     self.libraryImportTask = nil
+                    self.pendingFolders = []
                     self.removalsDuringImport.removeAll()
                     self.isImportingLibrary = false
                 }
@@ -1089,11 +1099,11 @@ final class StreamCoordinator {
                 guard !Task.isCancelled, self.libraryImportID == importID else { return }
                 let folder = self.pendingFolders.removeFirst()
                 let url = folder.url
+                let offset = self.inspectedItemCount
                 let worker = Task.detached(priority: .userInitiated) {
                     try SeasonFolderImporter.scan(url) { [weak self] count in
                         Task { @MainActor [weak self] in
-                            guard let self, self.libraryImportID == importID else { return }
-                            self.libraryImportMessage = L10n.format("%lld elementos revisados", Int64(count))
+                            self?.reportImportProgress(offset + count, for: importID)
                         }
                     }
                 }
@@ -1105,6 +1115,8 @@ final class StreamCoordinator {
                     }
                     try Task.checkCancellation()
                     guard self.libraryImportID == importID else { return }
+                    // The worker can finish before its last progress callback.
+                    self.reportImportProgress(offset + result.inspectedFiles, for: importID)
                     if !self.unavailableLibraryPaths.isEmpty {
                         self.unavailableLibraryPaths.subtract(result.movies.lazy.map(\.path))
                     }

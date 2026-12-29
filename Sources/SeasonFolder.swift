@@ -50,6 +50,10 @@ enum SeasonGrouping {
             #"(?i)(?:^|[\s._\[(\-])(?:extras?|bonus|trailer|tráiler|sample|featurette|behind[ ._-]the[ ._-]scenes)(?![\p{L}\d])"#
     )
 
+    private static func normalized(_ value: String) -> String {
+        value.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+    }
+
     static func membership(of movies: [URL]) throws -> [String: String] {
         var groups: [String: String] = [:]
         for (folder, files) in Dictionary(grouping: movies, by: { $0.deletingLastPathComponent() }) {
@@ -59,6 +63,7 @@ enum SeasonGrouping {
             var number = match.flatMap { Int((name as NSString).substring(with: $0.range(at: 1))) }
             var series: String?
             var candidates: [URL] = []
+            lazy var titles = Set(files.lazy.map { normalized($0.deletingPathExtension().lastPathComponent) })
             for file in files {
                 try Task.checkCancellation()
                 let title = file.deletingPathExtension().lastPathComponent.precomposedStringWithCanonicalMapping
@@ -70,8 +75,15 @@ enum SeasonGrouping {
                 let end = NSMaxRange(marker.range)
                 let suffix = NSRange(location: end, length: range.length - end)
                 guard extra.firstMatch(in: title, range: suffix) == nil else { continue }
-                let prefix = (title as NSString).substring(to: marker.range.location).lowercased()
-                    .split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ")
+                // A leading “Sample” or “Trailer” can also be the show's name.
+                // Ignore it only if the matching full episode is right here.
+                if let tag = extra.firstMatch(in: title, options: .anchored, range: range),
+                    NSMaxRange(tag.range) < marker.range.location,
+                    titles.contains(normalized((title as NSString).substring(from: NSMaxRange(tag.range))))
+                {
+                    continue
+                }
+                let prefix = normalized((title as NSString).substring(to: marker.range.location))
                 let value = [1, 2].compactMap { index -> Int? in
                     let part = marker.range(at: index)
                     return part.location == NSNotFound ? nil : Int((title as NSString).substring(with: part))

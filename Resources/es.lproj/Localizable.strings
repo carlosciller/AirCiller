@@ -657,6 +657,7 @@
 "Importación cancelada" = "Importación cancelada";
 "Añadiendo archivos…" = "Añadiendo archivos…";
 "%lld archivos añadidos" = "%lld archivos añadidos";
+"%lld elemento revisado" = "%lld elemento revisado";
 "%lld elementos revisados" = "%lld elementos revisados";
 "%@: formato no compatible" = "%@: formato no compatible";
 "Detalles de importación" = "Detalles de importación";

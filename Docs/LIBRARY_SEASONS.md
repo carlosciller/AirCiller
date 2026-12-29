@@ -82,6 +82,10 @@ changes only membership. Undo restores the group. No existing entries are
 reclassified on launch or reimport. New siblings follow the last existing
 episode; older interleaved playback order is retained.
 
+For example, dropping `Sample.Tides.S01E01.mp4` next to `Tides.S01E01.mkv`
+keeps the sample separate. A leading label such as “Trailer” by itself
+isn't enough to treat a show as an extra.
+
 If you drop a folder and one of its episodes together, you can select the
 episode immediately. Once the scan finishes, it appears once in the season.
 Moving the episode yourself takes precedence over that automatic placement.
@@ -91,6 +95,8 @@ while AirCiller finds episode 3, only episode 3 is added. Remove the whole
 season and neither episode returns. Undo restores the previous entries and
 their watched marks. Drop the folder again to look for all its episodes.
 
+The progress count includes everything checked across the folders you
+drop together. The final count only includes newly added videos.
 When a folder is partially readable, inspect the import details to see
 which items need attention. A missing movie explicitly added by path can
 stay in Playlist as unavailable. Opening a readable copy at that same path
