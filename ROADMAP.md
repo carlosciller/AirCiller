@@ -44,6 +44,18 @@ control are already available.
 
 ## Next
 
+### Reliability after 0.20.3
+
+The [local review](Docs/MAINTENANCE_2026_12.md) covers interrupted sessions,
+recovery, caption preparation and cache reuse. Before shipping, check Stop
+and replay on both routes, the last HLS cue, one cached bitmap track and
+one episode transition. Reuse those sessions to check remote control.
+The [synthetic media check](TESTING.md#local-media-round-trip) can catch
+packaging regressions before reserving the Apple TV.
+
+Review the Python 3.13.18 security update separately. An isolated package
+passed local helper checks. The shipped engine still uses 3.13.15.
+
 ### Formats
 
 | Priority | What matters at home | Next decision |
