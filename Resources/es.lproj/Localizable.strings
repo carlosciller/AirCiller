@@ -848,6 +848,7 @@
 "No se pudo conectar con %@. Comprueba que está en la misma red." = "No se pudo conectar con %@. Comprueba que está en la misma red.";
 "%@ aceptó el código, pero no confirmó el acceso. No se guardó la nueva autorización." = "%@ aceptó el código, pero no confirmó el acceso. No se guardó la nueva autorización.";
 "%@ no confirmó el emparejamiento. Inténtalo de nuevo o elige otro destino." = "%@ no confirmó el emparejamiento. Inténtalo de nuevo o elige otro destino.";
+"%@ rechazó la orden. Pulsa Reproducir para volver a conectar." = "%@ rechazó la orden. Pulsa Reproducir para volver a conectar.";
 "Se perdió el control de %@. Comprueba la conexión y vuelve a reproducir." = "Se perdió el control de %@. Comprueba la conexión y vuelve a reproducir.";
 "%@ está preparando la reproducción…" = "%@ está preparando la reproducción…";
 "El receptor no indicó el motivo. Vuelve a intentarlo o elige otro destino." = "El receptor no indicó el motivo. Vuelve a intentarlo o elige otro destino.";

@@ -188,6 +188,8 @@ final class AirPlayController {
     // isn't proof of a wrong PIN, and never starts a pairing attempt here.
     func failureGuidance(for message: String, reason: String?, duringPlayback: Bool = false) -> String {
         switch reason {
+        case "commandRejected":
+            return L10n.format("%@ rechazó la orden. Pulsa Reproducir para volver a conectar.", destinationName)
         case "playbackRejected":
             return L10n.format(
                 "%@ rechazó la reproducción. Comprueba las pistas o elige otro destino.", destinationName)

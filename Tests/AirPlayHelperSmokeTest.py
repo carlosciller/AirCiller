@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 
 import asyncio
-from contextlib import redirect_stdout
+from contextlib import asynccontextmanager, redirect_stdout
 import importlib.util
 import io
 import json
 from pathlib import Path
 import plistlib
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import UUID
 
 from pyatv.support.http import HttpRequest
@@ -89,11 +89,12 @@ class FeedbackRTSP:
 class FakeProtocol:
     def __init__(self):
         self.did_teardown = False
+        self.teardown_count = 0
         self.end_event = asyncio.Event()
         self.rates = []
         self.seeks = []
         self.stop_calls = 0
-        self.end_reason = True
+        self.end_reason = "ended"
 
     async def wait_for_media_end(self):
         await self.end_event.wait()
@@ -113,6 +114,7 @@ class FakeProtocol:
 
     def teardown(self):
         self.did_teardown = True
+        self.teardown_count += 1
 
 
 def decode_command(body):
@@ -241,11 +243,94 @@ async def test_event_without_timeline_does_not_reset_position():
     assert event["duration"] is None
 
 
+async def test_unsupported_receiver_does_not_open_playback():
+    reader = asyncio.StreamReader()
+    reader.feed_eof()
+    with (
+        patch.object(HELPER, "discover_receiver", return_value=Mock()),
+        patch.object(HELPER, "describe_device", return_value={}),
+        patch.object(HELPER, "connect_stdin", return_value=reader),
+        patch.object(HELPER, "extract_credentials"),
+        patch.object(HELPER, "RtspSession"),
+        patch.object(HELPER, "http_connect") as connect,
+        patch.object(HELPER, "get_protocol_version", return_value=None),
+        redirect_stdout(io.StringIO()),
+    ):
+        try:
+            await HELPER.play_command(Mock())
+        except HELPER.exceptions.NotSupportedError:
+            pass
+        else:
+            raise AssertionError("an incompatible receiver entered playback")
+        connect.assert_not_awaited()
+
+
+async def run_play_command(protocol, response, commands=b"", rtsp=None):
+    reader = asyncio.StreamReader()
+    reader.feed_data(b'{"credentials":""}\n')
+    reader.feed_data(commands)
+    protocol.play_url = AsyncMock(return_value=FakeResponse(code=response))
+    rtsp = rtsp or FakeRTSP()
+    connection = rtsp.connection
+
+    @asynccontextmanager
+    async def timing_server(_rtsp):
+        yield Mock(port=12345)
+
+    with (
+        patch.object(HELPER, "discover_receiver", return_value=Mock()),
+        patch.object(HELPER, "describe_device", return_value={}),
+        patch.object(HELPER, "connect_stdin", return_value=reader),
+        patch.object(HELPER, "extract_credentials"),
+        patch.object(HELPER, "RtspSession", return_value=rtsp),
+        patch.object(HELPER, "http_connect", return_value=connection),
+        patch.object(HELPER, "read_artwork", return_value=b""),
+        patch.object(HELPER, "timing_server", timing_server),
+        patch.object(HELPER, "AirCillerAirPlayV2", return_value=protocol),
+        patch.object(HELPER, "get_protocol_version", return_value=HELPER.AirPlayMajorVersion.AirPlayV2),
+    ):
+        try:
+            await HELPER.play_command(Mock())
+        finally:
+            assert connection.closed
+            assert protocol.did_teardown and protocol.teardown_count == 1
+
+
+async def test_rejected_start_releases_session():
+    for status, failure in ((470, HELPER.exceptions.AuthenticationError), (500, HELPER.exceptions.PlaybackError)):
+        with redirect_stdout(io.StringIO()) as events:
+            try:
+                await run_play_command(FakeProtocol(), status)
+            except failure:
+                pass
+            else:
+                raise AssertionError("a rejected session was accepted")
+        assert '"accepted"' not in events.getvalue()
+
+
+async def test_failed_controls_are_not_acknowledged():
+    for action, method in (("pause", "set_rate"), ("resume", "set_rate"), ("seek", "seek")):
+        protocol = FakeProtocol()
+        setattr(protocol, method, AsyncMock(return_value=FakeResponse(code=500)))
+        command = json.dumps({"command": action, "position": 42.5}).encode() + b"\n"
+        previous_tasks = asyncio.all_tasks()
+        with redirect_stdout(io.StringIO()) as events:
+            try:
+                await run_play_command(protocol, 200, command)
+            except HELPER.exceptions.PlaybackError as error:
+                assert HELPER.error_reason(error) == "commandRejected"
+            else:
+                raise AssertionError("an unsupported command was accepted")
+        assert [json.loads(line)["event"] for line in events.getvalue().splitlines()] == [
+            "connecting", "accepted"
+        ]
+        assert not asyncio.all_tasks().difference(previous_tasks)
+
+
 async def test_playback_loop_uses_events_not_playback_info():
     rtsp = FakeRTSP()
     protocol = FakeProtocol()
-    reader = asyncio.StreamReader()
-    reader.feed_data(
+    commands = (
         b'{"command":"pause"}\n'
         b'{"command":"resume"}\n'
         b'{"command":"seek","position":42.5,"requestID":"seek-one"}\n'
@@ -255,7 +340,7 @@ async def test_playback_loop_uses_events_not_playback_info():
 
     output = io.StringIO()
     with redirect_stdout(output):
-        await HELPER.playback_loop(rtsp, protocol, True, reader)
+        await run_play_command(protocol, 200, commands, rtsp)
 
     assert protocol.rates == [0.0, 1.0]
     assert protocol.seeks == [42.5, 32.5]
@@ -274,9 +359,7 @@ async def test_playback_loop_uses_events_not_playback_info():
 
 
 async def test_receiver_end_event():
-    rtsp = FakeRTSP()
     protocol = FakeProtocol()
-    reader = asyncio.StreamReader()
 
     async def finish():
         await asyncio.sleep(0.01)
@@ -285,7 +368,7 @@ async def test_receiver_end_event():
     finisher = asyncio.create_task(finish())
     output = io.StringIO()
     with redirect_stdout(output):
-        await HELPER.playback_loop(rtsp, protocol, True, reader)
+        await run_play_command(protocol, 200)
     await finisher
 
     assert '"event": "ended"' in output.getvalue()
@@ -293,10 +376,8 @@ async def test_receiver_end_event():
 
 
 async def test_receiver_disconnect_event():
-    rtsp = FakeRTSP()
     protocol = FakeProtocol()
     protocol.end_reason = "disconnected"
-    reader = asyncio.StreamReader()
 
     async def disconnect():
         await asyncio.sleep(0.01)
@@ -305,10 +386,12 @@ async def test_receiver_disconnect_event():
     disconnector = asyncio.create_task(disconnect())
     output = io.StringIO()
     with redirect_stdout(output):
-        await HELPER.playback_loop(rtsp, protocol, True, reader)
+        await run_play_command(protocol, 200)
     await disconnector
 
-    event = json.loads(output.getvalue())
+    events = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert [item["event"] for item in events] == ["connecting", "accepted", "error"]
+    event = events[-1]
     assert event == {
         "event": "error",
         "message": "Se perdió el canal de control con el Apple TV.",
@@ -887,6 +970,9 @@ async def main():
     await test_natural_end_is_not_remote_stop()
     await test_event_without_timeline_does_not_reset_position()
     await test_playback_loop_uses_events_not_playback_info()
+    await test_unsupported_receiver_does_not_open_playback()
+    await test_rejected_start_releases_session()
+    await test_failed_controls_are_not_acknowledged()
     await test_receiver_end_event()
     test_event_parse_error_yields_without_retrying_the_same_bytes()
     test_fragmented_events_and_damaged_payload()

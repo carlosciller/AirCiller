@@ -27,6 +27,9 @@ struct AirPlayControllerStopSmokeTest {
                     "%@ aceptó el código, pero no confirmó el acceso. No se guardó la nueva autorización.",
                     controller.destinationName))
         precondition(controller.authorizationState == .unknown && !controller.isPairingPresented)
+        let command = controller.failureGuidance(for: "unknown", reason: "commandRejected", duringPlayback: true)
+        precondition(command.contains(controller.destinationName) && command != message)
+        precondition(!command.contains("pistas") && !command.contains("tracks"))
     }
 
     @MainActor private static func firstTerminalEventWins() async throws {

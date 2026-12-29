@@ -6,7 +6,7 @@ Only stdout is used for machine-readable events. Diagnostic logging goes to stde
 
 import argparse
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 import json
 import logging
 import math
@@ -59,6 +59,10 @@ MAX_CONSECUTIVE_FEEDBACK_FAILURES = 3
 
 class AirPlaySessionRejectedError(exceptions.PlaybackError):
     """The HAP credential worked, but tvOS rejected a later video-session step."""
+
+
+class AirPlayControlRejectedError(exceptions.PlaybackError):
+    """The receiver rejected a command for an already accepted item."""
 
 
 class PairingVerificationError(exceptions.AuthenticationError):
@@ -749,6 +753,8 @@ def plain_error(error: BaseException) -> str:
 
 
 def error_reason(error: BaseException) -> str:
+    if isinstance(error, AirPlayControlRejectedError):
+        return "commandRejected"
     if isinstance(error, PairingVerificationError):
         return "pairingUnconfirmed"
     if isinstance(error, exceptions.PairingError) and str(error) not in (PIN_EXPIRED, PIN_INVALID):
@@ -912,110 +918,67 @@ async def read_stdin_line(reader: asyncio.StreamReader) -> Optional[Dict[str, An
         return None
 
 
-async def send_rate(rtsp: RtspSession, stream_protocol, is_v2: bool, value: float) -> None:
-    if is_v2 and hasattr(stream_protocol, "set_rate"):
-        response = await stream_protocol.set_rate(value)
-        if response.code >= 400:
-            raise exceptions.PlaybackError(
-                f"Apple TV rechazó el cambio de reproducción (HTTP {response.code})"
-            )
-        return
-    path = f"/rate?value={value:.6f}"
-    if is_v2:
-        await rtsp.exchange("POST", uri=path)
-    else:
-        await rtsp.connection.post(path)
-
-
-async def send_seek(rtsp: RtspSession, stream_protocol, is_v2: bool, position: float) -> None:
-    if is_v2 and hasattr(stream_protocol, "seek"):
-        response = await stream_protocol.seek(position)
-        if response.code >= 400:
-            raise exceptions.PlaybackError(
-                f"Apple TV rechazó el salto (HTTP {response.code})"
-            )
-        return
-    path = f"/scrub?position={max(0.0, position):.6f}"
-    if is_v2:
-        await rtsp.exchange("POST", uri=path)
-    else:
-        await rtsp.connection.post(path)
-
-
-async def playback_loop(
-    rtsp: RtspSession,
-    stream_protocol,
-    is_v2: bool,
-    reader: asyncio.StreamReader,
-) -> None:
+async def playback_loop(stream_protocol: AirCillerAirPlayV2, reader: asyncio.StreamReader) -> None:
     pending_line = asyncio.create_task(read_stdin_line(reader))
-    media_end = (
-        asyncio.create_task(stream_protocol.wait_for_media_end())
-        if is_v2 and hasattr(stream_protocol, "wait_for_media_end")
-        else None
-    )
-
+    media_end = asyncio.create_task(stream_protocol.wait_for_media_end())
     try:
         while True:
-            waiters = {pending_line}
-            if media_end is not None:
-                waiters.add(media_end)
-            done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
-
-            if media_end is not None and media_end in done:
+            done, _ = await asyncio.wait(
+                {pending_line, media_end}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if media_end in done:
                 terminal_reason = media_end.result()
-                if terminal_reason:
-                    if terminal_reason == "disconnected":
-                        emit(
-                            "error",
-                            message="Se perdió el canal de control con el Apple TV.",
-                            reason="connectionFailed",
-                        )
-                    else:
-                        emit(terminal_reason if isinstance(terminal_reason, str) else "ended")
-                    return
-                media_end = None
-
-            if pending_line in done:
-                command = pending_line.result()
-                pending_line = asyncio.create_task(read_stdin_line(reader))
-                if not command:
-                    continue
-                name = str(command.get("command", ""))
-                if name == "stop":
-                    if is_v2 and hasattr(stream_protocol, "stop_playback"):
-                        response = await stream_protocol.stop_playback()
-                        if response is not None and response.code >= 400:
-                            emit("warning", message="El Apple TV cerró la sesión antes de confirmar la parada.")
-                    emit("stopped")
-                    return
-                if name == "pause":
-                    await send_rate(rtsp, stream_protocol, is_v2, 0.0)
-                    emit("paused", source="command")
-                    continue
-                if name == "resume":
-                    await send_rate(rtsp, stream_protocol, is_v2, 1.0)
-                    emit("resumed", source="command")
-                    continue
-                if name == "seek":
-                    position = float(command.get("position", 0.0))
-                    await send_seek(rtsp, stream_protocol, is_v2, position)
-                    # Correlation is local to the Mac bridge, not an AirPlay field.
+                if terminal_reason == "disconnected":
                     emit(
-                        "seeked", position=position, source="command",
-                        requestID=command.get("requestID"),
+                        "error",
+                        message="Se perdió el canal de control con el Apple TV.",
+                        reason="connectionFailed",
                     )
-                    continue
+                else:
+                    emit(terminal_reason)
+                return
+
+            command = pending_line.result()
+            pending_line = asyncio.create_task(read_stdin_line(reader))
+            if not command:
+                continue
+            name = command.get("command")
+            if name == "stop":
+                response = await stream_protocol.stop_playback()
+                if response is not None and response.code >= 400:
+                    emit("warning", message="El Apple TV cerró la sesión antes de confirmar la parada.")
+                emit("stopped")
+                return
+            if name in ("pause", "resume"):
+                response = await stream_protocol.set_rate(0.0 if name == "pause" else 1.0)
+                if response.code >= 400:
+                    raise AirPlayControlRejectedError(
+                        f"Apple TV rechazó el cambio de reproducción (HTTP {response.code})"
+                    )
+                emit("paused" if name == "pause" else "resumed", source="command")
+            elif name == "seek":
+                position = float(command.get("position", 0.0))
+                response = await stream_protocol.seek(position)
+                if response.code >= 400:
+                    raise AirPlayControlRejectedError(
+                        f"Apple TV rechazó el salto (HTTP {response.code})"
+                    )
+                # Correlation is local to the Mac bridge, not an AirPlay field.
+                emit(
+                    "seeked", position=position, source="command",
+                    requestID=command.get("requestID"),
+                )
     finally:
         pending_line.cancel()
-        if media_end is not None:
-            media_end.cancel()
-        stream_protocol.teardown()
+        media_end.cancel()
+        await asyncio.gather(pending_line, media_end, return_exceptions=True)
 
 
 async def play_command(args) -> int:
     config = await discover_receiver(args)
     service = config.get_service(Protocol.AirPlay)
+    if get_protocol_version(service, AirPlayVersion.Auto) != AirPlayMajorVersion.AirPlayV2:
+        raise exceptions.NotSupportedError(NO_VIDEO)
     emit("connecting", device=describe_device(config))
 
     reader = await connect_stdin()
@@ -1024,40 +987,35 @@ async def play_command(args) -> int:
     if credentials:
         service.credentials = credentials
 
-    connection = await http_connect(str(config.address), service.port)
-    rtsp = RtspSession(connection)
     context = StreamContext()
     context.credentials = extract_credentials(service)
     context.password = service.password
 
-    version = get_protocol_version(service, AirPlayVersion.Auto)
-    if version != AirPlayMajorVersion.AirPlayV2:
-        raise exceptions.NotSupportedError(NO_VIDEO)
-    is_v2 = True
-    stream_protocol = AirCillerAirPlayV2(context, rtsp)
-
-    try:
+    with closing(await http_connect(str(config.address), service.port)) as connection:
+        rtsp = RtspSession(connection)
         async with timing_server(rtsp) as server:
-            response = await stream_protocol.play_url(
-                server.port,
-                args.url,
-                args.position,
-                args.duration,
-                args.title,
-                read_artwork(args.artwork),
-            )
-            if response.code >= 400:
-                if response.code == 470:
-                    raise exceptions.AuthenticationError(
-                        f"Apple TV devolvió HTTP {response.code}"
-                    )
-                raise exceptions.PlaybackError(
-                    f"Apple TV rechazó la orden AirPlay 2 (HTTP {response.code})"
+            stream_protocol = AirCillerAirPlayV2(context, rtsp)
+            try:
+                response = await stream_protocol.play_url(
+                    server.port,
+                    args.url,
+                    args.position,
+                    args.duration,
+                    args.title,
+                    read_artwork(args.artwork),
                 )
-            emit("accepted", protocol="AirPlay 2" if is_v2 else "AirPlay 1")
-            await playback_loop(rtsp, stream_protocol, is_v2, reader)
-    finally:
-        connection.close()
+                if response.code >= 400:
+                    if response.code == 470:
+                        raise exceptions.AuthenticationError(
+                            f"Apple TV devolvió HTTP {response.code}"
+                        )
+                    raise exceptions.PlaybackError(
+                        f"Apple TV rechazó la orden AirPlay 2 (HTTP {response.code})"
+                    )
+                emit("accepted", protocol="AirPlay 2")
+                await playback_loop(stream_protocol, reader)
+            finally:
+                stream_protocol.teardown()
     return 0
 
 

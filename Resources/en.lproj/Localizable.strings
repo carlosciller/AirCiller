@@ -848,6 +848,7 @@
 "No se pudo conectar con %@. Comprueba que está en la misma red." = "Couldn’t connect to %@. Check that it’s on the same network.";
 "%@ aceptó el código, pero no confirmó el acceso. No se guardó la nueva autorización." = "%@ accepted the code but didn’t confirm access. The new authorization wasn’t saved.";
 "%@ no confirmó el emparejamiento. Inténtalo de nuevo o elige otro destino." = "%@ didn’t confirm pairing. Try again or choose another destination.";
+"%@ rechazó la orden. Pulsa Reproducir para volver a conectar." = "%@ rejected the command. Press Play to reconnect.";
 "Se perdió el control de %@. Comprueba la conexión y vuelve a reproducir." = "Lost control of %@. Check the connection and press Play again.";
 "%@ está preparando la reproducción…" = "%@ is getting ready to play…";
 "El receptor no indicó el motivo. Vuelve a intentarlo o elige otro destino." = "The receiver didn’t give a reason. Try again or choose another destination.";
