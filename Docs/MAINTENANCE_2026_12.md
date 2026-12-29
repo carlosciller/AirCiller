@@ -105,13 +105,15 @@ packaged interpreter and both AirPlay paths before changing the pin.
 
 ## What remains before release
 
-1. Check direct MP4 and HLS on the receiver. Combine Stop, replay and
-   close with the subtitle boundary and final cue on HLS. Exercise one
-   cached bitmap track and one natural episode handoff; check for one
-   transition, a working remote and cleanup of the previous session.
-2. Keep the existing authorization. Check a short pause, resume and
-   a quick seek sequence for ordered events. A fresh pairing test needs
-   a separate fixture. Do not clear the viewer's credentials.
+1. Use [the control cases](PLAYBACK_CHECKS.md#current-coverage) for
+   `directHDR` and `hlsSubtitles`. Observe pause, resume, the seek burst,
+   Stop, replay and cleanup. Use one known bitmap track and verify reuse
+   separately from caption visibility. Keep the existing authorization.
+2. Use [the optional scenarios](PLAYBACK_CHECKS.md#optional-scenarios)
+   for exactly one `playlistTransition`. Check the final HLS cue with
+   a separate `terminalBitmap` plan and compare the expected text in the
+   digital tail window. This case disables the prepared-media cache. A
+   seek acknowledgement or end event alone cannot establish visibility.
 3. Check CI for the exact revision and follow the distribution procedure
    for the actual signed package. No local result here certifies an
    installed update, a physical audio setup or a full movie.
