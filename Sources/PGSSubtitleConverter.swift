@@ -195,8 +195,6 @@ enum PGSSubtitleConverter {
         }
         let outputPattern = outputDirectory.appendingPathComponent("frame-%016d.png").path
 
-        let process = Process()
-        process.executableURL = ffmpegURL
         var arguments = ["-hide_banner", "-nostdin", "-loglevel", "info"]
         var timelineFilter = ""
         if preserveTimestamps {
@@ -240,71 +238,45 @@ enum PGSSubtitleConverter {
             "-frame_pts", "1",
             "-y", outputPattern,
         ]
-        process.arguments = arguments
-
-        let errors = Pipe()
-        let errorBuffer = ProcessDataBuffer(maximumBytes: 16_000_000)
-        errors.fileHandleForReading.readabilityHandler = { handle in
-            errorBuffer.append(handle.availableData)
-        }
-        process.standardError = errors
-        process.standardOutput = FileHandle.nullDevice
-        defer {
-            errors.fileHandleForReading.readabilityHandler = nil
-            try? errors.fileHandleForReading.close()
-            try? errors.fileHandleForWriting.close()
-        }
-        let status = try await CancellableProcess(process).run {
-            try? errors.fileHandleForWriting.close()
+        let result = try await CapturedProcess.run(
+            executable: ffmpegURL, arguments: arguments, maximumOutputBytes: 0, maximumErrorBytes: 16_000_000
+        ) { process in
             #if AIRCILLER_PLAYBACK_CHECKS
                 BitmapCancellationTrace.current?.recordProcess(process)
             #endif
         }
-        errors.fileHandleForReading.readabilityHandler = nil
-        errorBuffer.append(errors.fileHandleForReading.readDataToEndOfFile())
-
-        guard status == 0 else {
-            let message =
-                String(data: errorBuffer.snapshot, encoding: .utf8)
-                ?? "FFmpeg no pudo decodificar la pista gráfica."
+        guard result.status == 0 else {
+            let message = String(decoding: result.errorOutput, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             throw AirCillerError.subtitlePreparationFailed(
-                message.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
+                message.isEmpty ? "FFmpeg no pudo decodificar la pista gráfica." : message)
         }
-        return parsedFrameBounds(from: errorBuffer.snapshot)
+        return parsedFrameBounds(from: result.errorOutput)
+    }
+
+    private static func metadata(
+        ffprobeURL: URL, videoURL: URL, stream: String, entries: String, failure: String
+    ) async throws -> Data {
+        do {
+            let result = try await CapturedProcess.run(
+                executable: ffprobeURL,
+                arguments: [
+                    "-v", "error", "-select_streams", stream, "-show_entries", entries, "-of", "json", videoURL.path,
+                ],
+                maximumErrorBytes: 0, requireCompleteOutput: true)
+            guard result.status == 0 else { throw AirCillerError.subtitlePreparationFailed(failure) }
+            return result.output
+        } catch is CapturedProcess.OutputTooLarge {
+            throw AirCillerError.subtitlePreparationFailed(failure)
+        }
     }
 
     private static func transportTimeOrigin(videoURL: URL) async throws -> Double? {
-        guard let ffprobeURL = Executables.find("ffprobe") else {
-            throw AirCillerError.ffprobeMissing
-        }
-        let process = Process()
-        process.executableURL = ffprobeURL
-        process.arguments = [
-            "-v", "error", "-select_streams", "v:0",
-            "-show_entries", "format=format_name:stream=start_time",
-            "-of", "json", videoURL.path,
-        ]
-        let output = Pipe()
-        let buffer = ProcessDataBuffer(maximumBytes: 64_000)
-        output.fileHandleForReading.readabilityHandler = { buffer.append($0.availableData) }
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        defer {
-            output.fileHandleForReading.readabilityHandler = nil
-            try? output.fileHandleForReading.close()
-            try? output.fileHandleForWriting.close()
-        }
-        let status = try await CancellableProcess(process).run {
-            try? output.fileHandleForWriting.close()
-        }
-        output.fileHandleForReading.readabilityHandler = nil
-        buffer.append(output.fileHandleForReading.readDataToEndOfFile())
-        guard status == 0 else {
-            throw AirCillerError.subtitlePreparationFailed(
-                "No se pudo determinar el inicio del vídeo para sincronizar los subtítulos.")
-        }
-        return try transportTimeOrigin(from: buffer.snapshot)
+        guard let ffprobeURL = Executables.find("ffprobe") else { throw AirCillerError.ffprobeMissing }
+        let data = try await metadata(
+            ffprobeURL: ffprobeURL, videoURL: videoURL, stream: "v:0", entries: "format=format_name:stream=start_time",
+            failure: "No se pudo determinar el inicio del vídeo para sincronizar los subtítulos.")
+        return try transportTimeOrigin(from: data)
     }
 
     static func transportTimeOrigin(from data: Data) throws -> Double? {
@@ -332,9 +304,7 @@ enum PGSSubtitleConverter {
         videoURL: URL,
         streamIndex: Int
     ) async throws -> (width: Int, height: Int) {
-        let process = Process()
-        process.executableURL = ffmpegURL
-        process.arguments = [
+        let arguments = [
             "-hide_banner", "-nostdin", "-loglevel", "warning",
             "-i", videoURL.path,
             "-filter_complex", "[0:\(streamIndex)]null[pgs]",
@@ -342,19 +312,9 @@ enum PGSSubtitleConverter {
             "-frames:v", "2",
             "-f", "null", "-",
         ]
-        let errors = Pipe()
-        let errorBuffer = ProcessDataBuffer(maximumBytes: 256_000)
-        errors.fileHandleForReading.readabilityHandler = { handle in
-            errorBuffer.append(handle.availableData)
-        }
-        process.standardError = errors
-        process.standardOutput = FileHandle.nullDevice
-        _ = try await CancellableProcess(process).run {
-            try? errors.fileHandleForWriting.close()
-        }
-        errors.fileHandleForReading.readabilityHandler = nil
-        errorBuffer.append(errors.fileHandleForReading.readDataToEndOfFile())
-        if let text = String(data: errorBuffer.snapshot, encoding: .utf8),
+        let result = try await CapturedProcess.run(
+            executable: ffmpegURL, arguments: arguments, maximumOutputBytes: 0, maximumErrorBytes: 256_000)
+        if let text = String(data: result.errorOutput, encoding: .utf8),
             let expression = try? NSRegularExpression(
                 pattern: #"incoming frame - w:\s*([0-9]+) h:\s*([0-9]+)"#
             ),
@@ -372,38 +332,23 @@ enum PGSSubtitleConverter {
         }
         // The subtitle canvas can differ from the video, for example a 1080p
         // bitmap track carried alongside a 720p encode. Keep its declared size.
-        if let subtitleSize = try? await detectedStreamSize(videoURL: videoURL, streamSpecifier: String(streamIndex)) {
+        guard let ffprobeURL = Executables.find("ffprobe") else { throw AirCillerError.ffprobeMissing }
+        if let subtitleSize = try? await detectedStreamSize(
+            ffprobeURL: ffprobeURL, videoURL: videoURL, streamSpecifier: String(streamIndex))
+        {
             return subtitleSize
         }
         try Task.checkCancellation()
-        return try await detectedStreamSize(videoURL: videoURL, streamSpecifier: "v:0")
+        return try await detectedStreamSize(ffprobeURL: ffprobeURL, videoURL: videoURL, streamSpecifier: "v:0")
     }
 
-    private static func detectedStreamSize(videoURL: URL, streamSpecifier: String) async throws -> (
+    static func detectedStreamSize(ffprobeURL: URL, videoURL: URL, streamSpecifier: String) async throws -> (
         width: Int, height: Int
     ) {
-        guard let ffprobeURL = Executables.find("ffprobe") else {
-            throw AirCillerError.ffprobeMissing
-        }
-        let process = Process()
-        process.executableURL = ffprobeURL
-        process.arguments = [
-            "-v", "error",
-            "-select_streams", streamSpecifier,
-            "-show_entries", "stream=width,height",
-            "-of", "json",
-            videoURL.path,
-        ]
-        let output = Pipe()
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        defer {
-            try? output.fileHandleForReading.close()
-            try? output.fileHandleForWriting.close()
-        }
-        let status = try await CancellableProcess(process).run {
-            try? output.fileHandleForWriting.close()
-        }
+        let failure = "FFmpeg no pudo determinar el lienzo de la pista gráfica."
+        let data = try await metadata(
+            ffprobeURL: ffprobeURL, videoURL: videoURL, stream: streamSpecifier, entries: "stream=width,height",
+            failure: failure)
         struct StreamSize: Decodable {
             struct Stream: Decodable {
                 let width: Int?
@@ -412,15 +357,12 @@ enum PGSSubtitleConverter {
             let streams: [Stream]
         }
         // TS also reports nested program streams. Read the root stream once.
-        let data = output.fileHandleForReading.readDataToEndOfFile()
         let size = try? JSONDecoder().decode(StreamSize.self, from: data).streams.first
-        guard status == 0,
+        guard
             let width = size?.width, let height = size?.height,
             width > 0, height > 0
         else {
-            throw AirCillerError.subtitlePreparationFailed(
-                "FFmpeg no pudo determinar el lienzo de la pista gráfica."
-            )
+            throw AirCillerError.subtitlePreparationFailed(failure)
         }
         return (width, height)
     }

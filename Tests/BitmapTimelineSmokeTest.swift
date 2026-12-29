@@ -3,6 +3,17 @@ import Foundation
 @main
 struct BitmapTimelineSmokeTest {
     static func main() async throws {
+        let canvas = URL(fileURLWithPath: "/synthetic/AirCiller-Canvas-Probe.mkv")
+        if CommandLine.arguments.last == canvas.path,
+            CommandLine.arguments.contains("stream=width,height")
+        {
+            // More than the pipe can buffer. Waiting for exit before reading
+            // this valid ffprobe document would leave both processes waiting.
+            FileHandle.standardOutput.write(Data(repeating: 32, count: 512 * 1_024))
+            print(#"{"programs":[{"streams":[{"width":16,"height":9}]}],"streams":[{"width":1280,"height":720}]}"#)
+            return
+        }
+        try await verifyLargeCanvasResponse(canvas)
         for origin in ["3601.400", "1.4", "0", "-0.5"] {
             let data = Data(
                 "{\"format\":{\"format_name\":\"mpegts\"},\"streams\":[{\"start_time\":\"\(origin)\"}]}".utf8)
@@ -413,6 +424,22 @@ struct BitmapTimelineSmokeTest {
             FileHandle.standardError.write(Data("Expected \(start) --> \(end), got \(line)\n".utf8))
             throw Failure.timeline
         }
+    }
+
+    private static func verifyLargeCanvasResponse(_ movie: URL) async throws {
+        guard let executable = Bundle.main.executableURL else { throw Failure.timeline }
+        let probe = Task {
+            try await PGSSubtitleConverter.detectedStreamSize(
+                ffprobeURL: executable, videoURL: movie, streamSpecifier: "2")
+        }
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(5))
+            probe.cancel()
+        }
+        defer { timeout.cancel() }
+        let size = try await probe.value
+        guard size == (1280, 720) else { throw Failure.timeline }
+        print("Bitmap dimensions: complete large response and root stream size: OK")
     }
 
     private enum Failure: Error {
