@@ -2,6 +2,26 @@
 
 Changes you can see or use. The [testing record](TESTING.md) keeps engineering and hardware-validation details.
 
+## 0.20.4 (29 December 2026)
+
+Stopping a movie now leaves AirCiller free to start the next one while
+the Mac finishes clearing temporary files. In **Settings > Storage**,
+you can see the movie cache, subtitle cache and temporary files together.
+
+- Open a watched movie to check its tracks and switch away without
+  pressing Play. Your saved position now stays put.
+- If AirPlay drops the connection, the clock stops. AirCiller tells you
+  when the receiver rejected a command or accepted a code but didn’t
+  confirm access.
+- Selecting a DVD or Blu-ray subtitle track checks whether its source
+  changed. You can still use the recognized text if the Mac can’t save
+  it for next time.
+- When you add several folders at once, the file count keeps going
+  across folders. An episode sample stays out of the season when
+  AirCiller can match it to the full episode.
+
+[Preparation, storage and playback checks](Docs/MAINTENANCE_2026_12.md)
+
 ## 0.20.3 (27 December 2026)
 
 - **Settings > Storage** now offers an 8 GB movie cache. New installations
