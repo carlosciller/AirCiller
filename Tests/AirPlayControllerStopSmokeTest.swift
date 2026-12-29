@@ -3,6 +3,7 @@ import Foundation
 @main
 struct AirPlayControllerStopSmokeTest {
     @MainActor static func main() async throws {
+        try await firstTerminalEventWins()
         for silently in [false, true] {
             try await localStop(silently: silently)
         }
@@ -14,6 +15,31 @@ struct AirPlayControllerStopSmokeTest {
         try await supersededReplacementCannotContinue()
         try await retiredCancellationCannotCancelReplacement()
         print("AirPlay Stop: timeline ownership, helper exit ordering and cancelled replacements: OK")
+    }
+
+    @MainActor private static func firstTerminalEventWins() async throws {
+        for first in ["stopped", "ended", "error"] {
+            let controller = AirPlayController()
+            let id = controller.beginEventTestSession(position: 25, duration: 64.922)
+            var terminal: [String] = []
+            var updates = 0
+            controller.onPlaybackUpdate = { _, _, _ in updates += 1 }
+            controller.onPlaybackEnded = { terminal.append("ended") }
+            controller.onPlaybackStopped = { terminal.append("stopped") }
+            controller.onPlaybackError = { _ in terminal.append("error") }
+            emit("playing", to: controller, sessionID: id)
+            let batch = [first, "ended", "stopped", "error", "playing", "resumed"]
+                .map { "{\"event\":\"\($0)\"}\n" }.joined()
+            controller.receiveEventTestOutput(Data(batch.utf8), sessionID: id)
+            precondition(terminal == [first] && !controller.isConnected, "A late event superseded the terminal result")
+            if first == "error" {
+                let atError = updates
+                try await Task.sleep(for: .milliseconds(650))
+                precondition(updates == atError, "The playback clock outlived the failure")
+            }
+            controller.endEventTestSession(id)
+            precondition(terminal == [first])
+        }
     }
 
     @MainActor private static func retiredCancellationCannotCancelReplacement() async throws {

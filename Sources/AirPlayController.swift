@@ -63,6 +63,8 @@ struct AirPlayReceiverObservation {
             let sessionID = UUID()
             playbackSessionID = sessionID
             playbackProcess = process
+            receivedTerminalEvent = false
+            confirmedPlayback = false
             process.terminationHandler = { [weak self] process in
                 Task { @MainActor [weak self] in
                     self?.processTerminated(sessionID: sessionID, status: process.terminationStatus, stderr: Data())
@@ -919,7 +921,6 @@ final class AirPlayController {
         guard !stopping else { return }
         let shouldSendStop = !receivedTerminalEvent && process.isRunning
         stopping = true
-        receivedTerminalEvent = receivedTerminalEvent || silently
         if shouldSendStop {
             send(["command": "stop"])
             if !silently { status = "Deteniendo AirPlay…" }
@@ -958,7 +959,7 @@ final class AirPlayController {
     private func consumeOutput(_ data: Data, sessionID: UUID) {
         guard playbackSessionID == sessionID else { return }
         outputBuffer.append(data)
-        while let newline = outputBuffer.firstIndex(of: 0x0A) {
+        while playbackSessionID == sessionID, let newline = outputBuffer.firstIndex(of: 0x0A) {
             let line = outputBuffer[..<newline]
             outputBuffer.removeSubrange(...newline)
             guard !line.isEmpty,
@@ -1047,7 +1048,9 @@ final class AirPlayController {
     private func handle(_ event: AirPlayHelperEvent) {
         // Replies already in flight after Stop cannot resume the timeline or
         // advance the playlist. Only the shutdown acknowledgement is relevant.
-        guard !stopping || event.event == "stopped" || event.event == "error" else { return }
+        guard !receivedTerminalEvent,
+            !stopping || event.event == "stopped" || event.event == "error"
+        else { return }
         #if AIRCILLER_PLAYBACK_CHECKS
             onPlaybackCheckEvent?(
                 event.event, event.source, event.position, event.duration, event.playing, event.requestID
@@ -1134,6 +1137,7 @@ final class AirPlayController {
             let wasStopping = stopping
             receivedTerminalEvent = true
             isConnected = false
+            stopTimeline()
             guard !wasStopping else { return }
             let raw = event.message ?? "El receptor no indicó el motivo. Vuelve a intentarlo o elige otro destino."
             let message = failureGuidance(for: raw, reason: event.reason, duringPlayback: confirmedPlayback)

@@ -9,6 +9,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import logging
+import math
 from pathlib import Path
 import plistlib
 import sys
@@ -155,20 +156,26 @@ class AirCillerEventChannel(EventChannel):
     def handle_received(self) -> None:
         while self.buffer:
             try:
-                request, _, self.buffer = self.parse_request(self.buffer)
-                if request is None:
-                    break
-
-                if self.listener is not None:
-                    body = request.body if isinstance(request.body, bytes) else b""
-                    if body.startswith(b"bplist00"):
-                        outer = plistlib.loads(body)
-                        if isinstance(outer, dict):
-                            data = outer.get("params", {}).get("data")
-                            event = plistlib.loads(data) if isinstance(data, bytes) else outer
-                            if isinstance(event, dict):
-                                self.listener.handle_event(event)
-
+                request, _, remaining = self.parse_request(self.buffer)
+            except Exception:
+                # The frame boundary is unknown. Don't retry the same bytes,
+                # and don't log the parser exception: it can contain the URL.
+                self.buffer = b""
+                logging.warning("No se pudo leer la cabecera de un evento AirPlay 2")
+                return
+            if request is None:
+                return  # Keep a partial request for the next read.
+            if len(remaining) >= len(self.buffer):
+                self.buffer = b""
+                return
+            self.buffer = remaining
+            try:
+                self._deliver_event(request.body)
+            except Exception:
+                # The request was consumed. A malformed body must not block its
+                # acknowledgement or another complete event already buffered.
+                logging.warning("No se pudo interpretar un evento AirPlay 2")
+            try:
                 headers = {"Content-Length": "0", "Audio-Latency": "0"}
                 if "Server" in request.headers:
                     headers["Server"] = request.headers["Server"]
@@ -187,7 +194,19 @@ class AirCillerEventChannel(EventChannel):
                     )
                 )
             except Exception:
-                logging.exception("No se pudo interpretar un evento AirPlay 2")
+                logging.warning("No se pudo confirmar un evento AirPlay 2")
+
+    def _deliver_event(self, body) -> None:
+        if self.listener is None or not isinstance(body, bytes) or not body.startswith(b"bplist00"):
+            return
+        outer = plistlib.loads(body)
+        if not isinstance(outer, dict):
+            return
+        params = outer.get("params")
+        data = params.get("data") if isinstance(params, dict) else None
+        event = plistlib.loads(data) if isinstance(data, bytes) else outer
+        if isinstance(event, dict):
+            self.listener.handle_event(event)
 
 
 class AirCillerAirPlayV2(AirPlayV2):
@@ -475,19 +494,19 @@ class AirCillerAirPlayV2(AirPlayV2):
 
     @staticmethod
     def _time_number(value: Any) -> Optional[float]:
-        if isinstance(value, bool):
+        timescale = None
+        if isinstance(value, Mapping):
+            timescale = AirCillerAirPlayV2._event_value(value, "timescale")
+            value = AirCillerAirPlayV2._event_value(value, "value", "seconds")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
-        if isinstance(value, (int, float)):
-            return float(value)
-        if not isinstance(value, Mapping):
-            return None
-        raw_value = AirCillerAirPlayV2._event_value(value, "value", "seconds")
-        if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
-            return None
-        timescale = AirCillerAirPlayV2._event_value(value, "timescale")
-        if isinstance(timescale, (int, float)) and not isinstance(timescale, bool):
-            return float(raw_value) / float(timescale) if timescale else None
-        return float(raw_value)
+        if timescale is not None:
+            if (isinstance(timescale, bool) or not isinstance(timescale, (int, float))
+                    or not math.isfinite(timescale) or timescale <= 0):
+                return None
+            value /= timescale
+        # Non-finite JSON numbers make Swift drop the entire event.
+        return float(value) if math.isfinite(value) else None
 
     @classmethod
     def _event_time(cls, event: Mapping[str, Any], *keys: str) -> Optional[float]:
@@ -495,6 +514,8 @@ class AirCillerAirPlayV2(AirPlayV2):
 
     @staticmethod
     def _normalized_state(value: Any) -> str:
+        if value is None:
+            return ""
         if isinstance(value, bool):
             return "playing" if value else "paused"
         if isinstance(value, (int, float)):
@@ -504,7 +525,7 @@ class AirCillerAirPlayV2(AirPlayV2):
                 3: "stopped",
                 4: "paused",
                 5: "seeking",
-            }.get(int(value), "")
+            }.get(value, "")
         compact = "".join(character for character in str(value).casefold() if character.isalnum())
         aliases = {
             "play": "playing",
@@ -521,6 +542,8 @@ class AirCillerAirPlayV2(AirPlayV2):
         return aliases.get(compact, compact)
 
     def handle_event(self, event: Mapping[str, Any]) -> None:
+        if self._media_ended.is_set():
+            return  # A late stop must not overwrite an end, or vice versa.
         kind = str(event.get("type", event.get("eventType", ""))).casefold()
         state_value = self._event_value(event, "playbackState", "state", "name")
         name = self._normalized_state(state_value)
@@ -536,9 +559,8 @@ class AirCillerAirPlayV2(AirPlayV2):
             "playbackstatus",
             "playbackstatuschanged",
         } or name in {"playing", "paused", "loading", "stopped", "seeking", "ended"}
-        if not name and rate is not None:
+        if is_playback_event and self._did_emit_playing and state_value is None and rate is not None:
             name = "playing" if rate > 0 else "paused"
-            is_playback_event = True
 
         if is_playback_event:
             if name == "playing":

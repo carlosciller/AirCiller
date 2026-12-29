@@ -7,9 +7,10 @@ import io
 import json
 from pathlib import Path
 import plistlib
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID
 
+from pyatv.support.http import HttpRequest
 
 PROJECT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -314,6 +315,85 @@ async def test_receiver_disconnect_event():
         "reason": "connectionFailed",
     }
     assert protocol.did_teardown
+
+
+def test_event_parse_error_yields_without_retrying_the_same_bytes():
+    channel = HELPER.AirCillerEventChannel.__new__(HELPER.AirCillerEventChannel)
+    channel.buffer = b"fixture"
+    # The second result is only a fuse for an implementation that spins.
+    with patch.object(
+        channel, "parse_request", side_effect=[ValueError("private fixture"), (None, b"", b"")]
+    ) as parse, patch.object(HELPER, "logging") as log:
+        channel.handle_received()
+        assert parse.call_count == 1 and not channel.buffer
+        log.exception.assert_not_called()
+        assert "private fixture" not in str(log.mock_calls)
+
+
+def test_fragmented_events_and_damaged_payload():
+    channel = HELPER.AirCillerEventChannel.__new__(HELPER.AirCillerEventChannel)
+    channel.listener = Mock()
+    replies = []
+    channel.send = replies.append
+
+    def frame(sequence, body):
+        headers = {"CSeq": str(sequence), "Content-Type": "application/x-apple-binary-plist"}
+        request = HttpRequest("POST", "/event", "RTSP", "1.0", headers, body)
+        return channel.format_request(request)
+
+    event = {"type": "playbackStatus", "state": "paused", "position": 12}
+    encoded = plistlib.dumps(event, fmt=plistlib.FMT_BINARY)
+    nested = plistlib.dumps({"params": {"data": encoded}}, fmt=plistlib.FMT_BINARY)
+    first = frame(3, nested)
+    channel.buffer = first[:-1]
+    channel.handle_received()
+    assert channel.buffer == first[:-1] and not replies
+    channel.listener.handle_event.assert_not_called()
+
+    channel.buffer += first[-1:] + frame(4, b"bplist00") + frame(5, encoded)
+    with patch.object(HELPER, "logging") as log:
+        channel.handle_received()
+        log.warning.assert_called_once()
+    assert channel.buffer == b""
+    assert [args[0][0] for args in channel.listener.handle_event.call_args_list] == [event, event]
+    responses = [channel.parse_response(reply)[0] for reply in replies]
+    assert [(r.code, r.headers["CSeq"]) for r in responses] == [(200, "3"), (200, "4"), (200, "5")]
+
+
+def test_invalid_clock_keeps_the_pause():
+    protocol = QueueProtocol()
+    output = io.StringIO()
+    with redirect_stdout(output):
+        protocol.handle_event({
+            "type": "playbackState", "state": "paused",
+            "duration": float("inf"), "currentTime": {"value": float("nan"), "timescale": 600},
+        })
+    event = json.loads(output.getvalue())
+    assert event["event"] == "paused" and event["position"] is None and event["duration"] is None
+
+
+def test_rate_only_playback_status():
+    protocol = QueueProtocol()
+    output = io.StringIO()
+    with redirect_stdout(output):
+        protocol.handle_event({"type": "playbackStatus", "rate": 1})
+        assert not protocol._did_emit_playing and not output.getvalue()
+        protocol._did_emit_playing = True
+        protocol._receiver_is_playing = True
+        protocol.handle_event({"type": "metadata", "rate": 0})
+        protocol.handle_event({"type": "playbackStatus", "rate": 0, "position": 42})
+        protocol.handle_event({"type": "playbackStatus", "playbackRate": 1})
+    events = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert [(e["event"], e["playing"]) for e in events] == [("paused", False), ("resumed", True)]
+
+
+def test_first_terminal_event_wins():
+    for first, late in [("ended", "stopped"), ("stopped", "ended")]:
+        protocol = QueueProtocol()
+        protocol._did_emit_playing = True
+        protocol.handle_event({"type": "playbackState", "state": first})
+        protocol.handle_event({"type": "playbackState", "state": late})
+        assert protocol._media_ended.is_set() and protocol._terminal_reason == first
 
 
 def test_event_channel_disconnect_ends_confirmed_playback():
@@ -786,6 +866,11 @@ async def main():
     await test_event_without_timeline_does_not_reset_position()
     await test_playback_loop_uses_events_not_playback_info()
     await test_receiver_end_event()
+    test_event_parse_error_yields_without_retrying_the_same_bytes()
+    test_fragmented_events_and_damaged_payload()
+    test_first_terminal_event_wins()
+    test_invalid_clock_keeps_the_pause()
+    test_rate_only_playback_status()
     await test_receiver_disconnect_event()
     test_event_channel_disconnect_ends_confirmed_playback()
     test_orderly_event_channel_close_is_remote_stop()
