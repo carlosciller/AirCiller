@@ -155,7 +155,7 @@ enum MediaProbeService {
         do {
             result = try await CapturedProcess.run(
                 executable: executable, arguments: arguments, maximumOutputBytes: limitInMiB * 1_024 * 1_024,
-                maximumErrorBytes: 64_000, requireCompleteOutput: true, onStarted: onStarted)
+                maximumErrorBytes: 64_000, outputPolicy: .complete, onStarted: onStarted)
         } catch is CapturedProcess.OutputTooLarge {
             throw AirCillerError.probeFailed(
                 L10n.format("Los metadatos superan el límite de análisis de %lld MiB.", Int64(limitInMiB)))

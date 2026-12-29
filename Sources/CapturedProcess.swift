@@ -11,6 +11,13 @@ struct CapturedProcessResult: Sendable {
 enum CapturedProcess {
     struct OutputTooLarge: Error {}
 
+    enum OutputPolicy: Sendable {
+        case tail
+        case complete
+        /// Consume successive chunks in order, off the main actor.
+        case stream(@Sendable (Data) -> Void)
+    }
+
     /// Keep streaming commands and diagnostics separate. The final stdout
     /// callback must precede the exit callback, even on an immediate exit.
     @MainActor static func startInteractive(
@@ -22,7 +29,9 @@ enum CapturedProcess {
         let errors = Pipe()
         process.standardOutput = output
         process.standardError = errors
-        let events = try CapturedProcessPipe(output.fileHandleForReading, maximumBytes: 0, onChunk: onOutput)
+        let events = try CapturedProcessPipe(output.fileHandleForReading, maximumBytes: 0) { chunk in
+            DispatchQueue.main.async { onOutput(chunk) }
+        }
         let diagnostics = try CapturedProcessPipe(errors.fileHandleForReading, maximumBytes: 1_048_576)
         process.terminationHandler = { process in
             // Both enqueue operations use the same FIFO. finish() serializes
@@ -55,7 +64,7 @@ enum CapturedProcess {
         standardInput: Data? = nil,
         maximumOutputBytes: Int = 1_048_576,
         maximumErrorBytes: Int? = nil,
-        requireCompleteOutput: Bool = false,
+        outputPolicy: OutputPolicy = .tail,
         onStarted: (@Sendable (Process) -> Void)? = nil
     ) async throws -> CapturedProcessResult {
         let process = Process()
@@ -70,9 +79,16 @@ enum CapturedProcess {
         process.standardError = errors
 
         let child = CancellableProcess(process)
-        let outputCollector = try CapturedProcessPipe(
-            output.fileHandleForReading, maximumBytes: maximumOutputBytes,
-            terminateOnOverflow: requireCompleteOutput ? child : nil)
+        let outputCollector: CapturedProcessPipe
+        switch outputPolicy {
+        case .tail:
+            outputCollector = try CapturedProcessPipe(output.fileHandleForReading, maximumBytes: maximumOutputBytes)
+        case .complete:
+            outputCollector = try CapturedProcessPipe(
+                output.fileHandleForReading, maximumBytes: maximumOutputBytes, terminateOnOverflow: child)
+        case .stream(let consume):
+            outputCollector = try CapturedProcessPipe(output.fileHandleForReading, maximumBytes: 0, onChunk: consume)
+        }
         defer { outputCollector.close() }
         let errorCollector = try CapturedProcessPipe(
             errors.fileHandleForReading, maximumBytes: maximumErrorBytes ?? maximumOutputBytes)
@@ -110,7 +126,7 @@ final class CapturedProcessPipe: @unchecked Sendable {
     private let handle: FileHandle
     private let descriptor: Int32
     private let buffer: ProcessDataBuffer
-    private let onChunk: (@MainActor @Sendable (Data) -> Void)?
+    private let onChunk: (@Sendable (Data) -> Void)?
     private let terminateOnOverflow: CancellableProcess?
     private var remainingBytes: Int
     private let lock = NSLock()
@@ -119,7 +135,7 @@ final class CapturedProcessPipe: @unchecked Sendable {
 
     init(
         _ handle: FileHandle, maximumBytes: Int, terminateOnOverflow: CancellableProcess? = nil,
-        onChunk: (@MainActor @Sendable (Data) -> Void)? = nil
+        onChunk: (@Sendable (Data) -> Void)? = nil
     ) throws {
         self.handle = handle
         self.onChunk = onChunk
@@ -190,7 +206,7 @@ final class CapturedProcessPipe: @unchecked Sendable {
                 }
                 let chunk = Data(bytes.prefix(count))
                 if let onChunk {
-                    DispatchQueue.main.async { onChunk(chunk) }
+                    onChunk(chunk)
                 } else {
                     buffer.append(chunk)
                 }

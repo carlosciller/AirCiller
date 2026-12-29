@@ -199,6 +199,7 @@ struct StreamDiagnosticsSmokeTest {
         let bytes = Data(
             ("0,5.999,N/A,600\n1,N/A,6.0,40,side data,extra\n\n"
                 + "0,,6.5,30\n0,7,6,broken\n2,6,6,\n1,6.1,6,25\n"
+                + "0,0,0," + String(repeating: "0", count: 400) + "300,side data\n"
                 + "2,12,N/A,83,élément\n0,12.001,12,120").utf8)
         for width in [1, 2, 5, 23, bytes.count] {
             let accumulator = PacketDemandAccumulator(duration: 18, windowDuration: 6)
@@ -210,6 +211,16 @@ struct StreamDiagnosticsSmokeTest {
                 result.bytesByStreamAndWindow == [0: [0: 600, 1: 30, 2: 120], 1: [1: 65], 2: [2: 83]],
                 accumulator.snapshot.totalBytesByStream == result.totalBytesByStream
             else { throw NSError(domain: "StreamDiagnosticsSmokeTest.SplitRecords", code: width) }
+        }
+        let large = PacketDemandAccumulator(duration: 18, windowDuration: 6)
+        large.append(Data("0,1.3,1,123,".utf8))
+        let sideData = Data(repeating: 65, count: 16_384)
+        for _ in 0..<32 { large.append(sideData) }
+        large.append(Data("\n1,0,0,50\n0,0,0,".utf8))
+        large.append(sideData)
+        large.append(Data("0,0,0,800\n0,7,7,27".utf8))
+        guard large.snapshot.totalBytesByStream == [0: 150, 1: 50] else {
+            throw NSError(domain: "StreamDiagnosticsSmokeTest.LongPacket", code: 19)
         }
     }
 

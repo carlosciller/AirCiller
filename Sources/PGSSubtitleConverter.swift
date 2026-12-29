@@ -263,7 +263,7 @@ enum PGSSubtitleConverter {
                 arguments: [
                     "-v", "error", "-select_streams", stream, "-show_entries", entries, "-of", "json", videoURL.path,
                 ],
-                maximumErrorBytes: 0, requireCompleteOutput: true)
+                maximumErrorBytes: 0, outputPolicy: .complete)
             guard result.status == 0 else { throw AirCillerError.subtitlePreparationFailed(failure) }
             return result.output
         } catch is CapturedProcess.OutputTooLarge {
