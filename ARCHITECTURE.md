@@ -112,9 +112,12 @@ and timeline-metadata copies; shared media fragments stay immutable. Selected
 subtitles are finalized for the session, not stored as part of the base package.
 
 Cache identity includes the source, selected audio/output, adjustment and pinned
-engine/preparation policy. Invalid or obsolete packages are not reused. The
-preparation task cancels and joins its child work before its caller can remove
-the session directory or start a replacement. Storage controls remain local.
+engine/preparation policy. Invalid or obsolete packages are not reused.
+Stop detaches the player and server immediately. A replacement gets a new
+directory while cancelled preparation joins its children. Only then can a
+serial utility queue remove the old session, off the main thread. Exit gives
+queued removals up to two seconds, without waiting on the main actor for a
+producer that could itself need that actor to finish.
 The session owner locks its temporary directory before making it visible to
 cleanup. The regular and test apps share a temporary root. Both skip locked
 sessions without waiting; a process exit releases the lock, so the next

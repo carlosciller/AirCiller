@@ -337,6 +337,43 @@ enum AirCillerStorage {
         }
     }
 
+    /// Stop detaches the player immediately. A cancelled producer still owns
+    /// its files until it has joined its children, including FFmpeg.
+    @MainActor final class SessionCleanup {
+        private let queue = DispatchQueue(label: "AirCiller.session-cleanup", qos: .utility)
+        private let removals = DispatchGroup()
+        private var finishing = 0
+
+        var isIdle: Bool { finishing == 0 && removals.wait(timeout: .now()) == .success }
+
+        func retire(_ session: SessionDirectory, after producer: Task<Void, Never>?) {
+            guard let producer else {
+                enqueue(session)
+                return
+            }
+            finishing += 1
+            Task {
+                await producer.value
+                enqueue(session)
+                finishing -= 1
+            }
+        }
+
+        private func enqueue(_ session: SessionDirectory) {
+            queue.async(group: removals) {
+                withExtendedLifetime(session) {
+                    try? FileManager.default.removeItem(at: session.url)
+                }
+            }
+        }
+
+        // Only at process exit. Never block the main actor on a producer
+        // that may need it to finish. Launch cleanup recovers interruptions.
+        func finishReadyRemovals() {
+            _ = removals.wait(timeout: .now() + 2)
+        }
+    }
+
     static func isPreparedMediaDirectoryName(_ name: String) -> Bool {
         for prefix in ["AirCiller-Session-", "AirCiller-"] where name.hasPrefix(prefix) {
             return UUID(uuidString: String(name.dropFirst(prefix.count))) != nil

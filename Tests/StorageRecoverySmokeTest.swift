@@ -55,6 +55,7 @@ struct StorageRecoverySmokeTest {
         try verifySubtitleCache(in: root)
         try verifyCleanupBoundaries(in: root)
         try verifyLiveSession(in: root)
+        try verifyExitCleanup(in: root)
         try await verifyLaunchMaintenance(in: root)
         try await verifyLegacyCoexistence(in: root)
         verifyPreparedCacheState()
@@ -103,6 +104,18 @@ struct StorageRecoverySmokeTest {
             precondition(manager.fileExists(atPath: file.path))
         }
         print("Startup and Settings cleanup protect new playback and refresh usage: OK")
+    }
+
+    @MainActor private static func verifyExitCleanup(in root: URL) throws {
+        let queue = AirCillerStorage.SessionCleanup()
+        let sessions = try (1...3).map { _ in try AirCillerStorage.SessionDirectory(in: root) }
+        for session in sessions {
+            try Data([1]).write(to: session.url.appendingPathComponent("clip"))
+            queue.retire(session, after: nil)
+        }
+        queue.finishReadyRemovals()
+        precondition(queue.isIdle && sessions.allSatisfy { !FileManager.default.fileExists(atPath: $0.url.path) })
+        print("Exit cleanup drains retired sessions before returning: OK")
     }
 
     private static func verifyLiveSession(in root: URL) throws {
