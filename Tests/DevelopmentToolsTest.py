@@ -18,7 +18,8 @@ class DevelopmentToolsTest(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory(prefix="AirCiller tools ")
         self.addCleanup(scratch.cleanup)
-        self.root = Path(scratch.name)
+        # Match the scripts' physical project root even when TMPDIR uses /var.
+        self.root = Path(scratch.name).resolve(strict=True)
         self.scripts = self.root / "Scripts"
         self.scripts.mkdir()
         for script in ("bootstrap_engine.sh", "bootstrap_sparkle.sh", "build_managed_components.sh",
