@@ -33,73 +33,50 @@ final class ComponentManager {
     }
 
     private nonisolated static func scan() async -> ComponentSnapshot {
-        let ffmpegPath = BundledEngine.ffmpegExecutable(named: "ffmpeg")?.path
-        let ffmpegOutput: String?
-        if let ffmpegPath {
-            ffmpegOutput = await commandOutput(executablePath: ffmpegPath, arguments: ["-version"])
-        } else {
-            ffmpegOutput = nil
-        }
-        let ffmpegVersion = ffmpegOutput.flatMap(ffmpegVersion(from:))
-        let ffmpegStatus = ManagedComponentStatus(
-            component: .ffmpeg,
-            version: ffmpegVersion,
-            path: ffmpegPath,
-            source: ffmpegPath.map { _ in "AirCiller" },
-            isCompatible: ffmpegPath != nil && ffmpegVersion != nil
-        )
-
-        let pythonPath = BundledEngine.airPlayPython()?.path
-        let pythonOutput: String?
-        if let pythonPath {
-            pythonOutput = await commandOutput(executablePath: pythonPath, arguments: ["--version"])
-        } else {
-            pythonOutput = nil
-        }
-        let pythonVersion = pythonOutput.flatMap(pythonVersion(from:))
-        let airPlayReady: Bool
-        if isCompatiblePythonVersion(pythonVersion),
-            let pythonPath,
-            let vendor = bundledVendorDirectory(),
-            let result = try? await runProcess(
-                executablePath: pythonPath,
-                arguments: AirPlayRuntimeProbe.arguments,
-                environment: AirPlayRuntimeProbe.environment(vendorDirectory: vendor),
-                maximumOutputBytes: 262_144
-            )
-        {
-            airPlayReady = AirPlayRuntimeProbe.isReady(status: result.status, output: result.output)
-        } else {
-            airPlayReady = false
-        }
-        let pythonStatus = ManagedComponentStatus(
-            component: .airPlay,
-            version: pythonVersion,
-            path: pythonPath,
-            source: pythonPath.map { _ in "AirCiller" },
-            isCompatible: airPlayReady
-        )
-
-        return ComponentSnapshot(statuses: [.ffmpeg: ffmpegStatus, .airPlay: pythonStatus])
+        async let ffmpeg = videoStatus()
+        async let airPlay = airPlayStatus()
+        return await ComponentSnapshot(statuses: [.ffmpeg: ffmpeg, .airPlay: airPlay])
     }
 
-    private nonisolated static func bundledVendorDirectory() -> URL? {
-        guard let resources = Bundle.main.resourceURL else { return nil }
-        let vendor = resources.appendingPathComponent("VendorPython", isDirectory: true)
-        return FileManager.default.fileExists(atPath: vendor.path) ? vendor : nil
+    private nonisolated static func videoStatus() async -> ManagedComponentStatus {
+        guard let ffmpeg = BundledEngine.ffmpegExecutable(named: "ffmpeg"),
+            let ffprobe = BundledEngine.ffmpegExecutable(named: "ffprobe")
+        else { return .missing(.ffmpeg) }
+
+        async let encoder = commandOutput(ffmpeg)
+        async let probe = commandOutput(ffprobe)
+        let version = await encoder.flatMap(ffmpegVersion(from:))
+        let probeVersion = await probe.flatMap { firstMatch(in: $0, pattern: #"ffprobe version\s+([^\s]+)"#) }
+        return ManagedComponentStatus(
+            component: .ffmpeg, version: version, path: ffmpeg.path, source: "AirCiller",
+            isCompatible: version != nil && version == probeVersion)
     }
 
-    private nonisolated static func commandOutput(
-        executablePath: String,
-        arguments: [String]
-    ) async -> String? {
+    private nonisolated static func airPlayStatus() async -> ManagedComponentStatus {
+        guard let installation = BundledEngine.airPlayInstallation() else { return .missing(.airPlay) }
         let result = try? await runProcess(
-            executablePath: executablePath,
-            arguments: arguments,
-            environment: nil,
+            executablePath: installation.python.path,
+            arguments: AirPlayRuntimeProbe.arguments(script: installation.script),
+            environment: AirPlayRuntimeProbe.environment(vendorDirectory: installation.vendor),
             maximumOutputBytes: 262_144
         )
-        return result?.output
+        let version = result.flatMap { pythonVersion(from: $0.output) }
+        let ready = result.map { AirPlayRuntimeProbe.isReady(status: $0.status, output: $0.output) } ?? false
+        return ManagedComponentStatus(
+            component: .airPlay, version: version, path: installation.python.path, source: "AirCiller",
+            isCompatible: isCompatiblePythonVersion(version) && ready)
+    }
+
+    private nonisolated static func commandOutput(_ executable: URL) async -> String? {
+        guard
+            let result = try? await runProcess(
+                executablePath: executable.path,
+                arguments: ["-version"],
+                environment: nil,
+                maximumOutputBytes: 262_144
+            ), result.status == 0
+        else { return nil }
+        return result.output
     }
 
     private nonisolated static func runProcess(

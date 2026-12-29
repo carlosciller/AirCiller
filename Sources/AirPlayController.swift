@@ -617,7 +617,7 @@ final class AirPlayController {
             "--timeout", "5",
         ]
         process.arguments = arguments
-        process.environment = Self.helperEnvironment(vendor: locations.vendor)
+        process.environment = AirPlayRuntimeProbe.environment(vendorDirectory: locations.vendor)
         process.standardInput = input
 
         playbackProcess = process
@@ -719,7 +719,7 @@ final class AirPlayController {
                     "--address", selectedDevice.address,
                     "--timeout", "5",
                 ]
-                process.environment = Self.helperEnvironment(vendor: locations.vendor)
+                process.environment = AirPlayRuntimeProbe.environment(vendorDirectory: locations.vendor)
                 process.standardInput = input
                 pairingProcess = process
                 pairingSessionID = sessionID
@@ -1231,35 +1231,9 @@ final class AirPlayController {
         pairingInputPipe = nil
     }
 
-    private nonisolated static func helperLocations() throws -> (
-        script: URL,
-        vendor: URL,
-        artwork: URL,
-        python: URL
-    ) {
-        guard let resources = Bundle.main.resourceURL else { throw DirectAirPlayError.helperMissing }
-        let script = resources.appendingPathComponent("AirCillerAirPlay.py")
-        let vendor = resources.appendingPathComponent("VendorPython", isDirectory: true)
-        let artwork = resources.appendingPathComponent("AirCillerArtwork.png")
-        let python = BundledEngine.airPlayPython(resources: resources)
-        guard FileManager.default.fileExists(atPath: script.path),
-            FileManager.default.fileExists(atPath: vendor.path),
-            FileManager.default.fileExists(atPath: artwork.path),
-            let python,
-            FileManager.default.isExecutableFile(atPath: python.path)
-        else {
-            throw DirectAirPlayError.helperMissing
-        }
-        return (script, vendor, artwork, python)
-    }
-
-    private nonisolated static func helperEnvironment(vendor: URL) -> [String: String] {
-        var environment = ProcessInfo.processInfo.environment
-        environment["PYTHONPATH"] = vendor.path
-        environment["PYTHONPYCACHEPREFIX"] =
-            FileManager.default.temporaryDirectory
-            .appendingPathComponent("AirCiller-PythonCache", isDirectory: true).path
-        return environment
+    private nonisolated static func helperLocations() throws -> BundledEngine.AirPlayInstallation {
+        guard let installation = BundledEngine.airPlayInstallation() else { throw DirectAirPlayError.helperMissing }
+        return installation
     }
 
     private nonisolated static func runHelper(
@@ -1272,7 +1246,7 @@ final class AirPlayController {
         try await CapturedProcess.run(
             executable: python,
             arguments: [script.path] + arguments,
-            environment: helperEnvironment(vendor: vendor),
+            environment: AirPlayRuntimeProbe.environment(vendorDirectory: vendor),
             standardInput: standardInput
         )
     }

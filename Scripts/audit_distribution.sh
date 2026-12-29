@@ -6,7 +6,7 @@ if [[ $# -ne 1 ]]; then
   exit 2
 fi
 
-app_path="$1"
+app_path="${1:A}"
 if [[ ! -d "$app_path" ]]; then
   echo "App not found: $app_path" >&2
   exit 2
@@ -54,31 +54,32 @@ else
   failures=$((failures + 1))
 fi
 
-runtime_marker="$app_path/Contents/Resources/VendorPython/.airciller-python-executable"
-if [[ -f "$runtime_marker" ]]; then
-  runtime_value="$(<"$runtime_marker")"
-  if [[ "$runtime_value" == /* ]]; then
-    runtime_path="$runtime_value"
-  else
-    runtime_path="$app_path/Contents/Resources/$runtime_value"
-  fi
-  if [[ "$runtime_path" == "$app_path"/* && -x "$runtime_path" ]]; then
-    echo "Python runtime: bundled"
-  else
-    echo "Python runtime: external path ($runtime_path)"
-    failures=$((failures + 1))
-  fi
-else
+resources="$app_path/Contents/Resources"
+runtime_marker="$resources/VendorPython/.airciller-python-executable"
+runtime="Engine/airplay/python/bin/python3"
+
+bundled_tool() {
+  local tool="$resources/$1"
+  # Python's python3 -> python3.13 is expected. No tool may resolve outside
+  # its own binary directory, including via a symlinked parent.
+  [[ -f "$tool" && -x "$tool" && "${tool:A:h}" == "${tool:h}" ]]
+}
+
+if [[ ! -f "$runtime_marker" ]]; then
   echo "Python runtime marker: missing"
   failures=$((failures + 1))
+elif [[ "${runtime_marker:A}" != "$runtime_marker" || "$(cat "$runtime_marker")" != "$runtime" ]] ||
+     ! bundled_tool "$runtime"; then
+  echo "Python runtime: invalid or outside the bundled engine"
+  failures=$((failures + 1))
+else
+  echo "Python runtime: bundled"
 fi
 
-ffmpeg_path="$app_path/Contents/Resources/Engine/ffmpeg/bin/ffmpeg"
-ffprobe_path="$app_path/Contents/Resources/Engine/ffmpeg/bin/ffprobe"
-if [[ -x "$ffmpeg_path" && -x "$ffprobe_path" ]]; then
+if bundled_tool "Engine/ffmpeg/bin/ffmpeg" && bundled_tool "Engine/ffmpeg/bin/ffprobe"; then
   echo "FFmpeg tools: bundled"
 else
-  echo "FFmpeg tools: missing"
+  echo "FFmpeg tools: missing or outside the bundled engine"
   failures=$((failures + 1))
 fi
 

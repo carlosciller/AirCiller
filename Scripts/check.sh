@@ -90,6 +90,7 @@ compile_and_run airplay-controller-stop \
   "$project_dir/Sources/AirPlaySeekReconciliation.swift" \
   "$project_dir/Sources/AirPlaySeekCoalescer.swift" \
   "$project_dir/Sources/HelperCommandWriter.swift" \
+  "$project_dir/Sources/AirPlayRuntimeProbe.swift" \
   "$project_dir/Sources/AirPlayController.swift" \
   "$project_dir/Tests/AirPlayControllerStopSmokeTest.swift"
 compile_and_run helper-command-writer \

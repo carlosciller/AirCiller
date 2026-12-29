@@ -10,7 +10,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
 
 sys.dont_write_bytecode = True
 from benchmark_bitmap_preparation import PROJECT, ENGINE
@@ -22,8 +21,7 @@ def campaign():
     index, width, height = map(int, sys.argv[2:5])
     if not 0 <= index <= 200 or not 1 <= width <= 4096 or not 1 <= height <= 2160:
         raise ValueError("Invalid stream or canvas")
-    root = Path(tempfile.mkdtemp(prefix="run.", dir=PROJECT / ".build/performance"))
-    test_storage.register_run(PROJECT, root)
+    root = test_storage.new_benchmark(PROJECT)
     frames = root / "frames"
     frames.mkdir()
     result = subprocess.run([

@@ -8,8 +8,7 @@ if (( $# < 1 )); then
   echo 'Usage: zsh Scripts/benchmark_library.sh /absolute/movie ... | --links-only | --self-test' >&2
   exit 2
 fi
-run_dir="$(mktemp -d "$project_dir/.build/startup-benchmark/measurement-library-XXXXXX")"
-python3 "$project_dir/Scripts/test_storage.py" register "$run_dir"
+run_dir="$(python3 "$project_dir/Scripts/test_storage.py" benchmark library)"
 engine="$project_dir/.build/dependencies/AirCillerEngine-ffmpeg-9.0.1-python-3.13.15"
 app="$run_dir/measure.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -24,7 +23,8 @@ names=(Localization AirCillerError ProcessDataBuffer CancellableProcess BundledE
 sources=()
 for name in "${names[@]}"; do sources+=("$project_dir/Sources/$name.swift"); done
 xcrun swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" -target arm64-apple-macosx14.0 \
- -O -parse-as-library -swift-version 6 -warn-concurrency -strict-concurrency=complete -warnings-as-errors \
+ -module-cache-path "$project_dir/.build/startup-benchmark/module-cache" \
+ -D AIRCILLER_STANDALONE_TESTS -O -parse-as-library -swift-version 6 -warn-concurrency -strict-concurrency=complete -warnings-as-errors \
  "${sources[@]}" "$project_dir/Tests/HLSPreparationPerformanceBenchmark.swift" \
  -o "$app/Contents/MacOS/measure"
 git -C "$project_dir" rev-parse HEAD > "$run_dir/revision.txt"

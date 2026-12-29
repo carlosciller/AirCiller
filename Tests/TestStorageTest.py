@@ -25,6 +25,36 @@ class StorageTests(unittest.TestCase):
         run.mkdir(parents=True)
         return run
 
+    def test_benchmarks_register_fresh_directories_before_producing_payloads(self):
+        created = []
+
+        def action():
+            for kind in ("performance", "library", "startup", "performance"):
+                run = storage.new_benchmark(self.project, kind)
+                self.assertNotIn(run, created)
+                created.append(run)
+                self.assertIn(run, storage.runs(self.build))
+                self.assertEqual(json.loads((run / storage.MARKER).read_text())["status"], "active")
+                (run / "temporary.mkv").write_bytes(b"synthetic")
+                (run / "measurement.json").write_text("{}")
+            return 0
+
+        self.assertEqual(storage.guarded(self.project, action), 0)
+        for run in created:
+            self.assertFalse((run / "temporary.mkv").exists())
+            self.assertEqual((run / "measurement.json").read_text(), "{}")
+
+    def test_benchmark_rejects_unguarded_and_redirected_storage(self):
+        with mock.patch.dict(os.environ, {"AIRCILLER_TEST_STORAGE_OWNER": ""}):
+            with self.assertRaises(ValueError):
+                storage.new_benchmark(self.project)
+        external = self.project / "external"
+        external.mkdir()
+        (self.build / "performance").symlink_to(external, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symbolic-link benchmark"):
+            storage.guarded(self.project, lambda: storage.new_benchmark(self.project))
+        self.assertEqual(list(external.iterdir()), [])
+
     def test_finished_run_keeps_reports_and_removes_only_generated_payload(self):
         run = self.run_directory()
         expected = {"report.json": b'{"outcome":"failed"}', "frame.png": b"image",

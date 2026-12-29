@@ -7,9 +7,7 @@ if [[ "${AIRCILLER_TEST_STORAGE_CHILD:-}" != "$project_dir/Scripts/benchmark_per
 fi
 source_dir="${1:-$project_dir/Sources}"
 benchmark_root="$project_dir/.build/performance"
-mkdir -p "$benchmark_root"
-run_dir="$(mktemp -d "$benchmark_root/run.XXXXXX")"
-python3 "$project_dir/Scripts/test_storage.py" register "$run_dir"
+run_dir="$(python3 "$project_dir/Scripts/test_storage.py" benchmark performance)"
 
 # A source directory from an earlier revision can be measured with the same
 # fixture and compiler settings. This never builds or installs the app.
