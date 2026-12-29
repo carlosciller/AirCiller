@@ -46,6 +46,15 @@ struct LibraryRecoveryArchiveSmokeTest {
                 try archive.preserveIncident(Data("second failure".utf8), collection: collection)
             }
         }
+        var limited = archive
+        limited.maximumRecordBytes = 1_024
+        try expect(.tooLarge) {
+            try limited.checkpoint(Data(repeating: 1, count: 2_048), collection: .queue, confirmsLiveRepair: { true })
+        }
+        try require(
+            try archive.read(.queue, slot: .incident)?.resolvedAt == nil
+                && archive.read(.queue, slot: .checkpoint)?.payload == good,
+            "A repair that cannot be checkpointed leaves the incident open and the prior copy intact")
         try archive.markResolved(bad, collection: .recent, now: date)
         try archive.checkpoint(Data("new valid data".utf8), collection: .recent)
         try require(

@@ -103,9 +103,47 @@ struct LibraryRecoverySmokeTest {
         try require(bounded.inspect().contains { $0.problem == .archive(.tooLarge) }, "Archive limit is visible")
         try require(
             defaults.data(forKey: HistoryStore.queueKey) == validQueue, "Archive failure leaves valid data intact")
+        try checkExternalRepair(defaults: defaults, directory: root.appendingPathComponent("external"), item: item)
         try checkDuplicateFiles(defaults: defaults, directory: root.appendingPathComponent("duplicates"), item: item)
         print(
             "Library recovery: startup, corruption, repeated failures, explicit restore, stale prompts and bounds: OK")
+    }
+
+    @MainActor
+    private static func checkExternalRepair(defaults: UserDefaults, directory: URL, item: QueueMediaItem) throws {
+        let recovery = LibraryRecovery(defaults: defaults, archive: .init(directory: directory))
+        let key = HistoryStore.queueKey
+        let original = try JSONEncoder().encode([item])
+        defaults.set(original, forKey: key)
+        try require(recovery.inspect().isEmpty, "Baseline checkpoint before external repair")
+        let failure = Data("failed".utf8)
+        defaults.set(failure, forKey: key)
+        try require(recovery.inspect().first?.checkpoint?.payload == original, "Keep the last usable checkpoint")
+        defaults.set(Data("[]".utf8), forKey: key)
+        _ = recovery.inspect()
+        try require(
+            try recovery.archive.read(.queue, slot: .checkpoint)?.payload == original
+                && recovery.archive.read(.queue, slot: .incident)?.resolvedAt == nil,
+            "An empty fallback does not silently resolve damage or replace the useful copy")
+        var fixed = item
+        fixed.lastPosition = 456
+        fixed.displayTitleOverride = "Restored title"
+        let repaired = try JSONEncoder().encode([fixed])
+        defaults.set(repaired, forKey: key)
+        try require(recovery.inspect().isEmpty, "Valid external repair is readable")
+        let next = Data("failed again".utf8)
+        defaults.set(next, forKey: key)
+        let issue = recovery.inspect().first
+        guard let issue, issue.problem == .malformedData, issue.checkpoint?.payload == repaired else {
+            throw Failure(message: "The next failure must offer the externally repaired list")
+        }
+        try require(try recovery.archive.read(.queue, slot: .previousIncident)?.payload == failure, "Old data retained")
+        try require(try recovery.archive.read(.queue, slot: .incident)?.payload == next, "New data retained")
+        try recovery.restore(issue, resolution: .checkpoint)
+        try require(
+            defaults.data(forKey: key) == repaired,
+            "Restore the repaired title and progress, not the old values")
+        print("External repair followed by new damage retains both incidents and the latest valid data: OK")
     }
 
     @MainActor
