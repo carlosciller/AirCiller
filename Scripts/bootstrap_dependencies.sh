@@ -2,10 +2,8 @@
 set -euo pipefail
 
 project_dir="${0:A:h:h}"
-build_dir="$project_dir/.build"
+source "$project_dir/Scripts/development_tools.zsh"
 target="$project_dir/VendorPython"
-staged="$build_dir/VendorPython.staged"
-previous="$build_dir/VendorPython.previous"
 
 if [[ -n "${AIRCILLER_PYTHON:-}" ]]; then
   python_path="$AIRCILLER_PYTHON"
@@ -31,37 +29,26 @@ if [[ ! -x "$python_path" ]]; then
   exit 2
 fi
 
-if ! "$python_path" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 13) else 1)'; then
+if ! "$python_path" -I -B -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 13) else 1)'; then
   echo "AirCiller requires Python 3.13: $($python_path --version 2>&1)" >&2
   exit 2
 fi
 
-mkdir -p "$build_dir"
-rm -rf "$staged" "$previous"
-mkdir -p "$staged"
+prepare_vendor() {
+  local staged="$1"
+  "$python_path" -I -B "$project_dir/Scripts/build_pip.py" install \
+    --disable-pip-version-check \
+    --require-hashes \
+    --no-compile \
+    --no-warn-script-location \
+    --requirement "$project_dir/requirements.lock" \
+    --target "$staged" || return $?
 
-"$python_path" -I -B "$project_dir/Scripts/build_pip.py" install \
-  --disable-pip-version-check \
-  --require-hashes \
-  --no-compile \
-  --no-warn-script-location \
-  --requirement "$project_dir/requirements.lock" \
-  --target "$staged"
+  rm -rf -- "$staged/bin" || return $?
+  find "$staged" -type d -name __pycache__ -prune -exec rm -rf {} + || return $?
+  "$python_path" -I -B "$project_dir/Scripts/check_vendor.py" "$staged" || return $?
+  printf '%s\n' "Engine/airplay/python/bin/python3" > "$staged/.airciller-python-executable"
+}
 
-rm -rf "$staged/bin"
-find "$staged" -type d -name __pycache__ -prune -exec rm -rf {} +
-printf '%s\n' "$python_path" > "$staged/.airciller-python-executable"
-
-PYTHONPATH="$staged" "$python_path" -c 'import pyatv, aiohttp, requests, zeroconf'
-
-if [[ -e "$target" ]]; then
-  mv "$target" "$previous"
-fi
-if mv "$staged" "$target"; then
-  rm -rf "$previous"
-else
-  [[ ! -e "$target" && -e "$previous" ]] && mv "$previous" "$target"
-  exit 1
-fi
-
+install_distribution "$target" prepare_vendor
 echo "AirPlay engine prepared with $($python_path --version 2>&1): $target"

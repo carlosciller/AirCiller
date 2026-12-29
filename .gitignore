@@ -7,6 +7,7 @@ xcuserdata/
 # Generated builds and local dependencies
 .build/
 VendorPython/
+/VendorPython.staging.*/
 *.app/
 
 # Python

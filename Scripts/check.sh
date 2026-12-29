@@ -517,7 +517,9 @@ compile_and_run flac-manifest \
   "$project_dir/Sources/AirCillerStorage.swift" \
   "$project_dir/Tests/FLACManifestSmokeTest.swift"
 
-python_path="$(< "$project_dir/VendorPython/.airciller-python-executable")"
+# Test the verified playback interpreter, not a path left by another checkout.
+python_path="$engine_path/airplay/python/bin/python3"
+export PYTHONNOUSERSITE=1
 PYTHONPATH="$project_dir/VendorPython" \
   "$python_path" -B "$project_dir/Tests/DependencySecurityTest.py"
 PYTHONPATH="$project_dir/VendorPython" \
@@ -594,7 +596,7 @@ test "$(plutil -extract ACShortcutsAvailable raw "$project_dir/.build/AirCiller.
 test ! -e "$project_dir/.build/AirCiller.app/Contents/Resources/Metadata.appintents"
 test -f "$project_dir/.build/AirCiller.app/Contents/Resources/Engine/ffmpeg/LICENSES/FFmpeg-LGPL-2.1.txt"
 test -f "$project_dir/.build/AirCiller.app/Contents/Resources/Engine/airplay/python/lib/python3.13/LICENSE.txt"
-test "$(< "$project_dir/.build/AirCiller.app/Contents/Resources/VendorPython/.airciller-python-executable")" \
+test "$(cat "$project_dir/.build/AirCiller.app/Contents/Resources/VendorPython/.airciller-python-executable")" \
   = "Engine/airplay/python/bin/python3"
 test -d "$project_dir/.build/AirCiller.app/Contents/Frameworks/Sparkle.framework"
 test -f "$project_dir/.build/AirCiller.app/Contents/Resources/Legal/Sparkle-LICENSE.txt"

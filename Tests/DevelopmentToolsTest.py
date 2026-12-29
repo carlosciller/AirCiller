@@ -22,13 +22,13 @@ class DevelopmentToolsTest(unittest.TestCase):
         self.scripts = self.root / "Scripts"
         self.scripts.mkdir()
         for script in ("bootstrap_engine.sh", "bootstrap_sparkle.sh", "build_managed_components.sh",
-                       "requirements_lock.sh", "development_tools.zsh"):
+                       "bootstrap_dependencies.sh", "check_vendor.py", "requirements_lock.sh", "development_tools.zsh"):
             shutil.copyfile(ROOT / "Scripts" / script, self.scripts / script)
         shutil.copyfile(ROOT / ".node-version", self.root / ".node-version")
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.tool(self.bin / "curl", "exit 47")
-        self.env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.root)}
+        self.env = {"PATH": f"{self.bin}:/usr/bin:/bin"}
         self.dependencies = self.root / ".build/dependencies"
         self.engine = self.dependencies / "AirCillerEngine-ffmpeg-9.0.1-python-3.13.15"
         self.python = self.engine / "airplay/python/bin/python3"
@@ -77,6 +77,35 @@ exit 99
         components = self.root / ".build/managed-components"
         self.assertEqual(list((components / "downloads").iterdir()), [])
         self.assertFalse(any(components.glob("*.staging.*")))
+
+    def test_importable_but_stale_vendor_cannot_replace_the_previous_install(self):
+        packages = ("pyatv", "aiohttp", "requests", "zeroconf")
+        (self.root / "requirements.lock").write_text("".join(f"{p}==1.0\n" for p in packages))
+        (self.scripts / "build_pip.py").write_text("""
+import os
+from pathlib import Path
+import sys
+target = Path(sys.argv[sys.argv.index("--target") + 1])
+for name in ("pyatv", "aiohttp", "requests", "zeroconf"):
+    version = os.getenv("FIXTURE_VERSION", "1.0") if name == "pyatv" else "1.0"
+    (target / f"{name}.py").touch()
+    folder = target / f"{name}-{version}.dist-info"
+    folder.mkdir()
+    (folder / "METADATA").write_text(f"Metadata-Version: 2.1\\nName: {name}\\nVersion: {version}\\n")
+""")
+        current = self.root / "VendorPython"
+        current.mkdir()
+        (current / "prior").touch()
+        env = {"AIRCILLER_PYTHON": str(self.trusted / "airplay/python/bin/python3")}
+        result = self.script("bootstrap_dependencies.sh", FIXTURE_VERSION="0.9", **env)
+        self.assertNotEqual(result.returncode, 0, result)
+        self.assertIn("pyatv", result.stderr)
+        self.assertTrue((current / "prior").is_file())
+        self.assertFalse(list(self.root.rglob("VendorPython.stag*")))
+        result = self.script("bootstrap_dependencies.sh", **env)
+        self.assertEqual(result.returncode, 0, result)
+        self.assertTrue((current / "pyatv.py").is_file())
+        self.assertFalse((current / "prior").exists())
 
     def test_failed_compression_preserves_the_previous_package(self):
         components = self.root / ".build/managed-components"

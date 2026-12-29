@@ -71,6 +71,7 @@ fi
 
 require_sparkle
 require_engine
+"$engine_path/airplay/python/bin/python3" -I -B "$project_dir/Scripts/check_vendor.py" "$vendor_path"
 
 sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
 swiftc_path="$(xcrun --find swiftc)"

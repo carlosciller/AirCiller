@@ -63,6 +63,10 @@ first and update the extracted executable digests in
 Python package installation uses `Scripts/build_pip.py`, which downloads and
 verifies the pinned pip 26.2.2 wheel before execution. It does not upgrade the
 host interpreter or use the old pip embedded in the historical engine archive.
+Bootstrap checks the staged packages against `requirements.lock` before
+replacing `VendorPython`. Builds verify that the playback interpreter can load
+them from that directory. The bridge tests use the same pinned interpreter,
+even when the checkout has moved since bootstrap.
 The lock compiler is created without pip, then seeded offline with the verified
 wheel. A corrupt installer cache fails closed. The app itself excludes pip and
 ensurepip; neither is required for playback. See the
