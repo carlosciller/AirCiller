@@ -638,10 +638,17 @@ final class StreamCoordinator {
     }
 
     var diagnosticPlaybackRoute: String {
-        guard probeInfo != nil else { return "not prepared" }
-        return probeInfo?.isHDR == true && selectedSubtitle != nil
-            ? "direct MP4 (HDR with selectable subtitle)"
-            : "HLS/fMP4 VOD"
+        if let receipt = preparedPlaybackInformation {
+            return "\(receipt.route.diagnosticName) (prepared on this Mac)"
+        }
+        guard let probeInfo else { return "not prepared" }
+        let route: PreparedPlaybackInformation.Route = probeInfo.isHDR && selectedSubtitle != nil ? .directMP4 : .hls
+        return "\(route.diagnosticName) (planned)"
+    }
+
+    var diagnosticTracks: PreparedPlaybackInformation.Tracks {
+        preparedPlaybackInformation?.tracks
+            ?? .init(audio: selectedAudio, outputMode: audioOutputMode, subtitle: selectedSubtitle)
     }
 
     var mediaBadges: [MediaBadge] {

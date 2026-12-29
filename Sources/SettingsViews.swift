@@ -215,6 +215,7 @@ struct SupportSettingsView: View {
         let bundle = Bundle.main
         let probe = coordinator.probeInfo
         let receiver = coordinator.airPlay.selectedDevice
+        let tracks = coordinator.diagnosticTracks
         let ffmpeg = components.status(for: .ffmpeg)
         let airPlay = components.status(for: .airPlay)
         let snapshot = DiagnosticsReportSnapshot(
@@ -236,13 +237,10 @@ struct SupportSettingsView: View {
             },
             dolbyVisionProfile: probe?.dolbyVisionProfile,
             hdr: probe?.isHDR ?? false,
-            audioCodec: coordinator.selectedAudio?.codec,
-            audioMode: coordinator.selectedAudio.map { _ in coordinator.audioOutputMode.rawValue },
-            subtitleCodec: coordinator.selectedSubtitle?.codec,
-            subtitleKind: coordinator.selectedSubtitle.map { subtitle in
-                if subtitle.isDescribedAsForced { return "forced" }
-                return subtitle.isDescribedAsSDH ? "sdh" : "standard"
-            },
+            audioCodec: tracks.audioCodec,
+            audioMode: tracks.outputMode?.rawValue,
+            subtitleCodec: tracks.subtitleCodec,
+            subtitleKind: tracks.subtitleKind,
             receiver: receiver.map {
                 DiagnosticReceiver(model: $0.model, osVersion: $0.osVersion, protocolVersion: $0.protocolVersion)
             },

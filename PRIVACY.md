@@ -42,7 +42,7 @@ media index. See [configuration and removal](Docs/PRIVATE_REMOTE_CONTROL.md).
 
 The macOS unified log may contain technical state, but filenames, receivers, addresses, and URIs are marked private. Before sharing diagnostics, review and remove any remaining personal data.
 
-An exported local diagnostic can include HLS preparation stage timings and cache-hit status. These measurements contain no movie path/title, receiver identity or credentials. They are only exported when requested and are not transmitted automatically.
+An exported local diagnostic distinguishes the planned route from a package already prepared on the Mac. The prepared route and track formats describe that package, not the sound or picture at the receiver. The report can also include HLS preparation timings and cache-hit status. These measurements contain no movie path/title, receiver identity or credentials. They are only exported when requested and are not transmitted automatically.
 
 AirCiller does not send your library, diagnostics or credentials to its maintainer.
 Without private control, it sends no library metadata to OpenAI. Data exchanged
