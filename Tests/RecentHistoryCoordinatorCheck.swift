@@ -53,7 +53,29 @@ enum RecentHistoryCoordinatorCheck {
             checkUndoAfterSwitch(to: position)
         }
         checkReopenedTailAtLimit()
+        checkFinalTickAndStop()
         print("Recents removal during playback, progress, Undo/Redo, Stop and reopen: OK")
+    }
+
+    @MainActor private static func checkFinalTickAndStop() {
+        let item = QueueMediaItem(path: "/synthetic-history/last.mkv", title: "Last")
+        HistoryStore.saveQueue([item])
+        HistoryStore.saveRecent([])
+        let model = StreamCoordinator(libraryRecovery: nil)
+        model.loadVideo(item.url, autoStart: false)
+        model.stop()
+        model.duration = 720
+        model.beginSyntheticPlaybackSessionForChecks()
+        model.airPlay.onPlaybackUpdate?(720, 720, true)
+        model.airPlay.onPlaybackEnded?()
+        let completed = HistoryStore.loadQueue()
+        let history = HistoryStore.loadRecent()
+        precondition(completed.first?.watched == true && completed.first?.lastPosition == 720)
+        precondition(history.first?.lastPosition == 0 && history.first?.duration == 720)
+        model.stop()
+        precondition(HistoryStore.loadQueue() == completed && HistoryStore.loadRecent() == history)
+        let reopened = StreamCoordinator(libraryRecovery: nil)
+        precondition(reopened.queueItems == completed && reopened.recentItems == history)
     }
 
     @MainActor private static func checkReopenedTailAtLimit() {

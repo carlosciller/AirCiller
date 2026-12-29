@@ -2975,11 +2975,7 @@ final class StreamCoordinator {
         awaitingSeekPosition = false
         currentTime = duration
         removedPlayback?.finished = true
-        saveCurrentPosition(force: true)
-        if let selectedURL, let index = queueItems.firstIndex(where: { $0.path == selectedURL.path }) {
-            queueItems[index].watched = true
-            HistoryStore.saveQueue(queueItems)
-        }
+        saveCurrentPosition(force: true, finished: true)
         transitionPower.begin()
         cleanupRuntime()
         if let selectedURL,
@@ -3122,7 +3118,7 @@ final class StreamCoordinator {
         cleanupRuntime()
     }
 
-    private func saveCurrentPosition(force: Bool) {
+    private func saveCurrentPosition(force: Bool, finished: Bool = false) {
         guard let selectedURL, duration > 0 else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if !force, awaitingSeekPosition || now - lastHistorySave < 5 { return }
@@ -3131,12 +3127,23 @@ final class StreamCoordinator {
         let position = moviePosition
         let originalDuration = movieDuration
         let storedPosition = recentPosition
+        // The handoff to the next item also stops the previous one. Persist a
+        // single coherent row, even when the last playback tick reached the end.
         if let index = queueItems.firstIndex(where: { $0.path == selectedURL.path }) {
-            queueItems[index].lastPosition = position
-            queueItems[index].duration = originalDuration
-            HistoryStore.saveQueue(queueItems)
+            var updated = queueItems[index]
+            updated.lastPosition = position
+            updated.duration = originalDuration
+            if finished { updated.watched = true }
+            if updated != queueItems[index] {
+                queueItems[index] = updated
+                HistoryStore.saveQueue(queueItems)
+            }
         }
         if let index = recentItems.firstIndex(where: { $0.path == selectedURL.path }) {
+            guard
+                finished || recentItems[index].lastPosition != storedPosition
+                    || recentItems[index].duration != originalDuration
+            else { return }
             recentItems[index].lastPosition = storedPosition
             recentItems[index].duration = originalDuration
             recentItems[index].lastOpened = Date()
