@@ -453,7 +453,6 @@
 "Apple Vision reconoce esta pista en el Mac. AirCiller guarda el texto en caché como WebVTT seleccionable, con los mismos tiempos y posiciones aproximadas. El vídeo no se modifica." = "Apple Vision reads this track on your Mac. AirCiller caches the text as selectable WebVTT with the original timing and approximate positions. The video stays unchanged.";
 "En WebVTT, AirCiller conserva posición, alineación y formato básico. En MP4 HDR y con karaoke, movimiento, rotación o dibujos ASS, el estilo se simplifica." = "In WebVTT, AirCiller preserves position, alignment, and basic formatting. In HDR MP4 and with karaoke, motion, rotation, or ASS drawings, styling is simplified.";
 "Subtítulos en caché" = "Cached Subtitles";
-"Espacio usado" = "Space Used";
 "%@ de %@" = "%@ of %@";
 "Límite" = "Limit";
 "Vaciar caché de subtítulos" = "Clear Subtitle Cache";
@@ -462,7 +461,7 @@
 "Películas en caché" = "Cached Movies";
 "Desactivada" = "Off";
 "Vaciar caché de películas" = "Clear Movie Cache";
-"AirCiller los elimina al detener la reproducción. Si la app se cerró de forma inesperada, puedes borrarlos aquí." = "AirCiller removes these files when playback stops. If the app quit unexpectedly, you can remove them here.";
+"Al detener la reproducción, AirCiller los elimina automáticamente." = "AirCiller removes these files when playback stops.";
 "No se pudo leer el tamaño de la caché de películas." = "The movie cache size could not be read.";
 "El límite se ha guardado, pero no se pudo completar la limpieza de la caché." = "The limit was saved, but cache cleanup could not be completed.";
 "No se pudo vaciar la caché de películas. Vuelve a intentarlo." = "The movie cache could not be cleared. Try again.";
@@ -872,8 +871,7 @@
 "Solo se prueba el idioma alternativo si no hay una pista válida en el principal." = "AirCiller tries the fallback language if no track matches in the preferred language.";
 "Estas preferencias se aplican al abrir otro vídeo." = "These preferences take effect the next time you open a video.";
 "AirCiller pide permiso para convertir el audio. El permiso solo cubre la misma conversión al avanzar por la playlist y termina al detener la sesión o elegir otro vídeo." = "AirCiller asks before converting audio. Your permission covers the same conversion as the playlist advances, until you stop or choose another video.";
-"Con las mismas pistas, AirCiller puede reutilizar la copia preparada. Si falta espacio, retira primero las menos recientes." = "AirCiller can reuse a prepared copy with the same tracks. When space runs low, it removes the least recently used copies first.";
-"Las copias que superan el límite no se guardan." = "Copies larger than the limit aren’t saved.";
+"AirCiller reutiliza las copias con las mismas pistas. Las que superan el límite no se guardan." = "AirCiller reuses copies with the same tracks. Copies larger than the limit aren’t saved.";
 "Incluye los subtítulos descargados y los que ha reconocido el Mac. Los originales se conservan." = "This includes downloaded subtitles and text recognized on this Mac. The original files stay in place.";
 "El tamaño y la posición dependen de los ajustes del receptor." = "Size and position depend on the receiver’s settings.";
 "Abrir vídeo o carpeta" = "Open Video or Folder";

@@ -2,7 +2,7 @@ import Foundation
 
 @main
 struct StorageRecoverySmokeTest {
-    static func main() throws {
+    static func main() async throws {
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent("AirCiller-Storage-Recovery-\(UUID())")
         try manager.createDirectory(at: root, withIntermediateDirectories: true)
@@ -55,8 +55,35 @@ struct StorageRecoverySmokeTest {
         try verifySubtitleCache(in: root)
         try verifyCleanupBoundaries(in: root)
         try verifyLiveSession(in: root)
+        try await verifyLaunchMaintenance(in: root)
         verifyPreparedCacheState()
         verifyCleanupAvailability()
+    }
+
+    private static func verifyLaunchMaintenance(in root: URL) async throws {
+        let manager = FileManager.default
+        let folder = root.appendingPathComponent("Launch")
+        let subtitles = folder.appendingPathComponent("Subtitles")
+        try manager.createDirectory(at: subtitles, withIntermediateDirectories: true)
+        try Data([1, 2]).write(to: subtitles.appendingPathComponent("recent.vtt"))
+        let maintenance = AirCillerStorage.Maintenance(temporaryRoot: folder, subtitles: subtitles)
+        let stale = try fixtureDirectory(in: folder, name: "AirCiller-\(UUID())")
+        async let cleanup: Void = maintenance.cleanAtLaunch()
+        let session = try AirCillerStorage.SessionDirectory(in: folder)
+        let file = session.url.appendingPathComponent("live.m4s")
+        try Data([3, 4, 5]).write(to: file)
+        await cleanup
+        try await maintenance.clearTemporaryMedia(excluding: nil)
+        let initial = await maintenance.measure(excluding: nil)
+        precondition(initial == AirCillerStorageSnapshot(subtitleCacheBytes: 2, preparedMediaBytes: 0))
+        precondition(!manager.fileExists(atPath: stale.path))
+        try await maintenance.clearSubtitles()
+        let cleared = await maintenance.measure(excluding: nil)
+        precondition(cleared.subtitleCacheBytes == 0)
+        withExtendedLifetime(session) {
+            precondition(manager.fileExists(atPath: file.path))
+        }
+        print("Startup and Settings cleanup protect new playback and refresh usage: OK")
     }
 
     private static func verifyLiveSession(in root: URL) throws {

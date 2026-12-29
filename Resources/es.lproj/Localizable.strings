@@ -455,7 +455,6 @@
 "Apple Vision reconoce esta pista en el Mac. AirCiller guarda el texto en caché como WebVTT seleccionable, con los mismos tiempos y posiciones aproximadas. El vídeo no se modifica." = "Apple Vision reconoce esta pista en el Mac. AirCiller guarda el texto en caché como WebVTT seleccionable, con los mismos tiempos y posiciones aproximadas. El vídeo no se modifica.";
 "En WebVTT, AirCiller conserva posición, alineación y formato básico. En MP4 HDR y con karaoke, movimiento, rotación o dibujos ASS, el estilo se simplifica." = "En WebVTT, AirCiller conserva posición, alineación y formato básico. En MP4 HDR y con karaoke, movimiento, rotación o dibujos ASS, el estilo se simplifica.";
 "Subtítulos en caché" = "Subtítulos en caché";
-"Espacio usado" = "Espacio usado";
 "%@ de %@" = "%@ de %@";
 "Límite" = "Límite";
 "Vaciar caché de subtítulos" = "Vaciar caché de subtítulos";
@@ -464,7 +463,7 @@
 "Películas en caché" = "Películas en caché";
 "Desactivada" = "Desactivada";
 "Vaciar caché de películas" = "Vaciar caché de películas";
-"AirCiller los elimina al detener la reproducción. Si la app se cerró de forma inesperada, puedes borrarlos aquí." = "AirCiller los elimina al detener la reproducción. Si la app se cerró de forma inesperada, puedes borrarlos aquí.";
+"Al detener la reproducción, AirCiller los elimina automáticamente." = "Al detener la reproducción, AirCiller los elimina automáticamente.";
 "No se pudo leer el tamaño de la caché de películas." = "No se pudo leer el tamaño de la caché de películas.";
 "El límite se ha guardado, pero no se pudo completar la limpieza de la caché." = "El límite se ha guardado, pero no se pudo completar la limpieza de la caché.";
 "No se pudo vaciar la caché de películas. Vuelve a intentarlo." = "No se pudo vaciar la caché de películas. Vuelve a intentarlo.";
@@ -872,8 +871,7 @@
 "Solo se prueba el idioma alternativo si no hay una pista válida en el principal." = "Solo se prueba el idioma alternativo si no hay una pista válida en el principal.";
 "Estas preferencias se aplican al abrir otro vídeo." = "Estas preferencias se aplican al abrir otro vídeo.";
 "AirCiller pide permiso para convertir el audio. El permiso solo cubre la misma conversión al avanzar por la playlist y termina al detener la sesión o elegir otro vídeo." = "AirCiller pide permiso para convertir el audio. El permiso solo cubre la misma conversión al avanzar por la playlist y termina al detener la sesión o elegir otro vídeo.";
-"Con las mismas pistas, AirCiller puede reutilizar la copia preparada. Si falta espacio, retira primero las menos recientes." = "Con las mismas pistas, AirCiller puede reutilizar la copia preparada. Si falta espacio, retira primero las menos recientes.";
-"Las copias que superan el límite no se guardan." = "Las copias que superan el límite no se guardan.";
+"AirCiller reutiliza las copias con las mismas pistas. Las que superan el límite no se guardan." = "AirCiller reutiliza las copias con las mismas pistas. Las que superan el límite no se guardan.";
 "Incluye los subtítulos descargados y los que ha reconocido el Mac. Los originales se conservan." = "Incluye los subtítulos descargados y los que ha reconocido el Mac. Los originales se conservan.";
 "El tamaño y la posición dependen de los ajustes del receptor." = "El tamaño y la posición dependen de los ajustes del receptor.";
 "Abrir vídeo o carpeta" = "Abrir vídeo o carpeta";

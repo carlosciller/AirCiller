@@ -386,7 +386,7 @@ final class StreamCoordinator {
         refreshLibraryRecovery()
         seasonFolders = HistoryStore.recoveringSeasons(queue: queueItems, stored: seasonFolders)
         #if !AIRCILLER_PLAYBACK_CHECKS && !AIRCILLER_UI_CHECKS
-            Self.cleanupStaleBuffers()
+            Task(priority: .utility) { await AirCillerStorage.maintenance.cleanAtLaunch() }
         #endif
         player.allowsExternalPlayback = true
         player.automaticallyWaitsToMinimizeStalling = true
@@ -3473,10 +3473,5 @@ final class StreamCoordinator {
             "Para conservar el vídeo sin recodificar hacen falta aproximadamente %@ libres; ahora hay %@. AirCiller no borrará ni reducirá nada silenciosamente.",
             formatter.string(fromByteCount: required),
             formatter.string(fromByteCount: free))
-    }
-
-    nonisolated private static func cleanupStaleBuffers() {
-        try? AirCillerStorage.clearPreparedMedia()
-        _ = try? AirCillerStorage.pruneSubtitleCache()
     }
 }

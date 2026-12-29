@@ -8,6 +8,45 @@ struct AirCillerStorageSnapshot: Equatable, Sendable {
 }
 
 enum AirCillerStorage {
+    // Serialize launch cleanup and Settings operations away from the main
+    // actor. Session leases protect media even if Play starts during a sweep.
+    static let maintenance = Maintenance()
+
+    actor Maintenance {
+        private let temporaryRoot: URL
+        private let subtitleRoot: URL?
+
+        init(temporaryRoot: URL = FileManager.default.temporaryDirectory, subtitles: URL? = nil) {
+            self.temporaryRoot = temporaryRoot
+            subtitleRoot = subtitles
+        }
+
+        private func subtitles() throws -> URL {
+            try subtitleRoot ?? subtitleCacheDirectory()
+        }
+
+        func cleanAtLaunch() {
+            try? clearTemporaryMedia(excluding: nil)
+            try? trimSubtitles()
+        }
+
+        func measure(excluding active: URL?) -> AirCillerStorageSnapshot {
+            AirCillerStorage.snapshot(subtitles: try? subtitles(), temporaryRoot: temporaryRoot, excluding: active)
+        }
+
+        func trimSubtitles() throws {
+            _ = try pruneFiles(in: subtitles(), limitBytes: subtitleCacheLimitBytes)
+        }
+
+        func clearSubtitles() throws {
+            try clearSubtitleCache(in: subtitles())
+        }
+
+        func clearTemporaryMedia(excluding active: URL?) throws {
+            try clearPreparedMedia(in: temporaryRoot, excluding: active)
+        }
+    }
+
     static let subtitleCacheLimitOptionsMB = [128, 256, 512, 1_024, 2_048]
     static let defaultSubtitleCacheLimitMB = 512
     static let preparedMediaCacheLimitOptionsGiB = [0, 4, 8, 16, 32, 64]
@@ -56,13 +95,12 @@ enum AirCillerStorage {
         Int64(subtitleCacheLimitMB) * 1_024 * 1_024
     }
 
-    static func setSubtitleCacheLimitMB(_ value: Int) throws {
+    static func saveSubtitleCacheLimitMB(_ value: Int) {
         let safeValue =
             subtitleCacheLimitOptionsMB.contains(value)
             ? value
             : defaultSubtitleCacheLimitMB
         UserDefaults.standard.set(safeValue, forKey: subtitleCacheLimitKey)
-        _ = try pruneSubtitleCache()
     }
 
     static func subtitleCacheDirectory() throws -> URL {
@@ -85,13 +123,6 @@ enum AirCillerStorage {
             .appendingPathComponent("SubtitleOCR", isDirectory: true)
         _ = try subtitleDirectoryExists(directory)
         return directory
-    }
-
-    static func snapshot(excluding activeDirectory: URL? = nil) -> AirCillerStorageSnapshot {
-        return snapshot(
-            subtitles: try? subtitleCacheDirectory(),
-            temporaryRoot: FileManager.default.temporaryDirectory,
-            excluding: activeDirectory)
     }
 
     static func snapshot(
@@ -117,10 +148,6 @@ enum AirCillerStorage {
     static func pruneSubtitleCache() throws -> Int64 {
         let directory = try subtitleCacheDirectory()
         return try pruneFiles(in: directory, limitBytes: subtitleCacheLimitBytes)
-    }
-
-    static func clearSubtitleCache() throws {
-        try clearSubtitleCache(in: subtitleCacheDirectory())
     }
 
     static func clearSubtitleCache(in directory: URL) throws {
@@ -213,7 +240,7 @@ enum AirCillerStorage {
         let excludedPath = activeDirectory?.resolvingSymlinksInPath().standardizedFileURL.path
         let values = try FileManager.default.contentsOfDirectory(
             at: root,
-            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            includingPropertiesForKeys: [],
             options: [.skipsHiddenFiles]
         )
         var firstError: (any Error)?

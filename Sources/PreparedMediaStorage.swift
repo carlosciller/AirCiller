@@ -6,8 +6,8 @@ extension AirCillerStorage {
     static let preparedMediaCache = PreparedMediaCache(
         rootDirectory: preparedMediaCacheDirectory(), limitBytes: preparedMediaCacheLimitBytes)
 
-    static func setPreparedMediaCacheLimitGiB(_ value: Int) async throws {
+    static func setPreparedMediaCacheLimitGiB(_ value: Int, cache: PreparedMediaCache) async throws {
         let limit = savePreparedMediaCacheLimitGiB(value)
-        try await preparedMediaCache.setLimitBytes(Int64(limit) * 1_024 * 1_024 * 1_024)
+        try await cache.setLimitBytes(Int64(limit) * 1_024 * 1_024 * 1_024)
     }
 }
