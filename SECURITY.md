@@ -2,18 +2,26 @@
 
 ## Reporting a vulnerability
 
-Please use GitHub's private **[Report a vulnerability](https://github.com/carlosciller/AirCiller/security/advisories/new)** form. It lets you describe the issue to the maintainer without exposing it in a public issue.
+[Report a vulnerability privately on GitHub](https://github.com/carlosciller/AirCiller/security/advisories/new).
+Tell the maintainer which version you used, what happened, how to reproduce
+it with test data and what might be at risk. If the form is unavailable,
+wait and try again. Never describe a vulnerability in a public issue.
 
-If that form is unavailable, open a public issue containing only a request for private contact. Do not include the vulnerability, credentials, network details, filenames, or personal data.
-
-Security fixes target the latest published release. Older versions may be asked to update before a report can be reproduced.
+Security fixes target the latest published version. If you use an older
+version, the maintainer may ask you to check whether the problem still
+occurs after updating.
 
 ## Data that must not be attached
 
-- Pairing codes or AirPlay credentials.
-- Keychain exports.
-- Names or addresses of devices on a home network.
-- Full paths containing usernames or titles of private files.
-- Movies, audio, or subtitles protected by third-party rights.
+Check logs, screenshots and diagnostic reports before sharing them.
+Remove personal details even when you use the private form.
 
-Review and anonymize logs before sharing them. If a credential may have been exposed, delete it from the Keychain and authorize the Apple TV again.
+- Leave out pairing codes, passwords, API keys and Keychain exports.
+- Replace device names, network addresses, usernames, file paths and
+  private titles with examples.
+- Don’t attach movies, audio or subtitles protected by third-party rights.
+
+If you shared a secret by mistake, revoke it with the service that issued
+it. For AirPlay, review access on the receiver. Resetting authorization
+in AirCiller removes only this Mac’s saved entry for the selected receiver.
+[What AirCiller stores and sends](PRIVACY.md)
