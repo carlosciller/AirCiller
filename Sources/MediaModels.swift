@@ -646,10 +646,11 @@ struct RecentMediaItem: Codable, Identifiable, Hashable {
     var duration: Double
 
     var url: URL { URL(filePath: path, directoryHint: .notDirectory) }
-    var readableTitle: String {
-        guard title == url.deletingPathExtension().lastPathComponent else { return title }
-        return MovieTitle(stem: title)?.label ?? title
+    var movieTitle: MovieTitle? {
+        guard title == url.deletingPathExtension().lastPathComponent else { return nil }
+        return MovieTitle(stem: title)
     }
+    var readableTitle: String { movieTitle?.label ?? title }
 }
 
 struct SeasonFolder: Codable, Identifiable, Hashable, Sendable {
@@ -695,13 +696,30 @@ struct MovieTitle {
     let release: ReleaseLabels
     var label: String { year.map { "\(name) (\($0))" } ?? name }
 
+    func libraryDetail(measured: MediaProbe?) -> String? {
+        let resolution = measured.flatMap { info -> String? in
+            guard info.height != nil else { return nil }
+            return MediaPresentation.resolutionLabel(width: info.width, height: info.height)
+        }
+        return release.playlistDetail(year: year, measuredResolution: resolution) ?? year
+    }
+
+    // Narrow sidebars drop whole fields, never part of a source or a separator.
+    static func detailVariants(_ detail: String) -> [String] {
+        let fields = detail.components(separatedBy: " · ")
+        return (1...fields.count).reversed().map { fields.prefix($0).joined(separator: " · ") }
+    }
+
     private static let resolution = #"(?:(?:480|576|720|1080|2160|4320)[pi]|4K)"#
     private static let tag =
         #"(?:Blu[. -]?Ray|BDRip|(?:[A-Z0-9]{2,5}[. _-])?WEB(?:[- .]?DL|Rip)|HDTV|REMUX|UHD|HEVC|[xh][. ]?26[45]|HDR(?:10)?|DV)"#
+    // A bare WEB is only a source hint next to a resolution. Never infer WEB-DL.
     private static let technical = try? NSRegularExpression(
-        pattern: #"[. _]+\#(resolution)[. _-]+\#(tag)(?:[. _-]|$)"#, options: .caseInsensitive)
+        pattern: #"[. _]+[(\[]?\#(resolution)(?:[. _-]+4K)?[. _-]+(?:\#(tag)|WEB|DCP)(?=[. _)\]-]|$)"#,
+        options: .caseInsensitive)
     private static let dated = try? NSRegularExpression(
-        pattern: #"[._ ]+((?:18|19|20)[0-9]{2})(?:[._ ]+(?:\#(resolution)|\#(tag)(?:[. _-].*)?))?$"#,
+        pattern: #"[._ ]+(?:\(([0-9]{4})\)|([0-9]{4}))(?:[._ ]+Criterion(?:[. _]Collection)?)?"#
+            + #"(?:[._ ]+(?:\#(resolution)|\#(tag)(?:[. _-].*)?))?$"#,
         options: .caseInsensitive)
     private static let edition = try? NSRegularExpression(
         pattern: #"[. _]+(Director['’]?s[. _]Cut|Extended(?:[. _](?:Edition|Cut))?"#
@@ -726,7 +744,7 @@ struct MovieTitle {
         var end = prefix.length
         var date: String?
         if let match = Self.dated?.firstMatch(in: stem, range: prefix),
-            let digits = Range(match.range(at: 1), in: stem),
+            let digits = Range(match.range(at: 1), in: stem) ?? Range(match.range(at: 2), in: stem),
             let value = Int(stem[digits]), (1888...Self.nextYear).contains(value),
             suffix != nil || digits.upperBound != stem.endIndex || stem[stem.index(before: digits.lowerBound)] != " "
         {
@@ -784,6 +802,7 @@ struct ReleaseLabels {
     let source: String?
     let group: String?
     let resolution: String?
+    let edition: String?
 
     private static let groupSuffix = try? NSRegularExpression(pattern: #"-([A-Za-z][A-Za-z0-9]{1,23})$"#)
 
@@ -798,14 +817,17 @@ struct ReleaseLabels {
         } else {
             group = nil
         }
-        let tokens = tags.uppercased().split { ". _-".contains($0) }
+        let tokens = tags.uppercased().split { ". _-()[]".contains($0) }
+        edition = tokens.contains("CRITERION") ? "Criterion" : nil
         let words = tokens.joined(separator: " ")
         let base: String? =
             if tokens.contains("BLURAY") || words.contains("BLU RAY") { "Blu-ray" } else if tokens.contains("BDRIP") {
                 "BDRip"
             } else if tokens.contains("WEBDL") || words.contains("WEB DL") {
                 "WEB-DL"
-            } else if tokens.contains("WEBRIP") { "WEBRip" } else if tokens.contains("HDTV") { "HDTV" } else { nil }
+            } else if tokens.contains("WEBRIP") { "WEBRip" } else if tokens.contains("WEB") {
+                "WEB"
+            } else if tokens.contains("HDTV") { "HDTV" } else if tokens.contains("DCP") { "DCP" } else { nil }
         source = tokens.contains("REMUX") ? [base, "REMUX"].compactMap { $0 }.joined(separator: " ") : base
         resolution =
             tokens.compactMap { token -> String? in
@@ -826,9 +848,10 @@ struct ReleaseLabels {
     ]
 
     func playlistDetail(year: String?, measuredResolution: String?) -> String? {
-        guard source != nil || resolution != nil else { return nil }
+        guard source != nil || resolution != nil || edition != nil else { return nil }
         let shortSource = source?.hasSuffix("REMUX") == true ? "REMUX" : source
-        return [year, measuredResolution ?? resolution, shortSource].compactMap { $0 }.joined(separator: " · ")
+        return [year, measuredResolution ?? resolution, edition ?? shortSource].compactMap { $0 }.joined(
+            separator: " · ")
     }
 }
 

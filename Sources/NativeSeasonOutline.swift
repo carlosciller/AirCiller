@@ -1,6 +1,11 @@
 import AppKit
 import SwiftUI
 
+@MainActor func copyOriginalFilename(_ filename: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(filename, forType: .string)
+}
+
 @MainActor
 struct NativeSeasonOutline: NSViewRepresentable {
     let streamCoordinator: StreamCoordinator
@@ -18,7 +23,7 @@ struct NativeSeasonOutline: NSViewRepresentable {
         outline.outlineTableColumn = column
         outline.headerView = nil
         outline.backgroundColor = .clear
-        outline.rowHeight = 52
+        outline.rowHeight = 48
         outline.usesAutomaticRowHeights = false
         outline.indentationPerLevel = 16
         outline.selectionHighlightStyle = .regular
@@ -248,7 +253,6 @@ struct NativeSeasonOutline: NSViewRepresentable {
                     queued: movie, recent: lastRecent.first { $0.id == movie.id }, analysis: lastAnalysis)
                 let title = movie.movieTitle
                 cell.title.stringValue = title?.label ?? movie.displayTitle
-                cell.title.toolTip = movie.url.lastPathComponent
                 cell.title.setAccessibilityHelp(movie.url.lastPathComponent)
                 if lastUnavailable.contains(movie.path) {
                     cell.showStatus("exclamationmark.triangle", text: L10n.text("No disponible"))
@@ -256,28 +260,21 @@ struct NativeSeasonOutline: NSViewRepresentable {
                     cell.showPlayback(playing: lastPlaying)
                 } else if movie.watched == true {
                     cell.showStatus("checkmark.circle", text: L10n.text("Visto"))
-                } else if progress.displayPosition > 0 {
-                    cell.showStatus(
-                        "play.circle",
-                        text: L10n.format("Continuar en %@", TimeFormatting.duration(progress.displayPosition)))
                 } else {
-                    let length = progress.duration > 0 ? TimeFormatting.duration(progress.duration) : nil
                     let measured = lastAnalysis?.path == movie.path ? owner.probeInfo : nil
-                    let resolution = measured.flatMap { info -> String? in
-                        guard info.height != nil else { return nil }
-                        return MediaPresentation.resolutionLabel(width: info.width, height: info.height)
-                    }
-                    if let title,
-                        let detail = title.release.playlistDetail(year: title.year, measuredResolution: resolution)
-                    {
-                        cell.title.stringValue = title.name
-                        cell.showStatus("film", text: detail)
-                        cell.subtitle.toolTip = [movie.url.lastPathComponent, length].compactMap { $0 }
-                            .joined(separator: "\n")
+                    let detail = title?.libraryDetail(measured: measured)
+                    if let title { cell.title.stringValue = title.name }
+                    if let detail { cell.fitDetail(detail) }
+                    if progress.displayPosition > 0 {
+                        let time = TimeFormatting.duration(progress.displayPosition)
+                        let resume = L10n.format("Continuar en %@", time)
+                        cell.showStatus("play.circle", text: detail ?? resume)
+                        if detail != nil { cell.showPosition(time, label: resume) }
                     } else {
-                        cell.showStatus(movie.seasonID == nil ? "film" : "tv", text: length)
+                        let length = progress.duration > 0 ? TimeFormatting.duration(progress.duration) : nil
+                        cell.showStatus(movie.seasonID == nil ? "film" : "tv", text: detail ?? length)
+                        cell.symbol.setAccessibilityLabel(L10n.text("Pendiente"))
                     }
-                    cell.symbol.setAccessibilityLabel(L10n.text("Pendiente"))
                 }
                 cell.setAccessibilityCustomActions([
                     NSAccessibilityCustomAction(name: L10n.text("Quitar de la playlist")) { [weak self] in
@@ -360,6 +357,7 @@ struct NativeSeasonOutline: NSViewRepresentable {
                 add("Reproducir", #selector(play), enabled: !alreadyPlaying)
                 add("Reproducir desde el inicio", #selector(restart))
                 add("Localizar archivo…", #selector(locate))
+                add("Copiar nombre de archivo", #selector(copyName))
                 add("Editar nombre mostrado…", #selector(editTitle), enabled: !owner.isImportingLibrary)
                 if movie.watched == true {
                     add("Marcar como pendiente", #selector(markPending))
@@ -417,6 +415,10 @@ struct NativeSeasonOutline: NSViewRepresentable {
         }
         @objc private func locate(_ sender: NSMenuItem) {
             if let movie = target(of: sender)?.movie { owner.locateLibraryFile(movie.url) }
+        }
+        @objc private func copyName(_ sender: NSMenuItem) {
+            guard let movie = target(of: sender)?.movie else { return }
+            copyOriginalFilename(movie.url.lastPathComponent)
         }
         @objc private func editTitle(_ sender: NSMenuItem) {
             guard let node = target(of: sender), let movie = node.movie, let window = outline?.window else { return }
@@ -588,9 +590,44 @@ private final class Node: NSObject {
 
 @MainActor
 private final class SeasonCell: NSTableCellView {
-    let title = NSTextField(wrappingLabelWithString: "")
+    let title = NSTextField(labelWithString: "")
     let subtitle = NSTextField(labelWithString: "")
     let symbol = NSImageView()
+    private var detailChoices: [(text: String, width: CGFloat)] = []
+    private var positionWidth: CGFloat = 0
+
+    func fitDetail(_ detail: String) {
+        let font = subtitle.font ?? NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        detailChoices = MovieTitle.detailVariants(detail).map {
+            ($0, ceil(($0 as NSString).size(withAttributes: [.font: font]).width))
+        }
+        subtitle.setAccessibilityLabel(detail)
+    }
+
+    override func layout() {
+        super.layout()
+        guard let shortest = detailChoices.last else { return }
+        let available = title.bounds.width - positionWidth
+        let choice = detailChoices.first { $0.width <= available } ?? shortest
+        if subtitle.stringValue != choice.text { subtitle.stringValue = choice.text }
+    }
+
+    func showPosition(_ time: String, label: String) {
+        let position = NSTextField(labelWithString: time)
+        position.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        position.textColor = .secondaryLabelColor
+        position.setAccessibilityLabel(label)
+        position.toolTip = label
+        positionWidth = position.intrinsicContentSize.width + 6
+        position.translatesAutoresizingMaskIntoConstraints = false
+        position.setContentCompressionResistancePriority(.required, for: .horizontal)
+        addSubview(position)
+        NSLayoutConstraint.activate([
+            position.trailingAnchor.constraint(equalTo: title.trailingAnchor),
+            position.firstBaselineAnchor.constraint(equalTo: subtitle.firstBaselineAnchor),
+            subtitle.trailingAnchor.constraint(lessThanOrEqualTo: position.leadingAnchor, constant: -6),
+        ])
+    }
 
     func showStatus(_ name: String, text: String?) {
         symbol.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
@@ -612,11 +649,8 @@ private final class SeasonCell: NSTableCellView {
         super.init(frame: frame)
         title.font = .systemFont(ofSize: NSFont.systemFontSize)
         title.textColor = .labelColor
-        title.maximumNumberOfLines = 2
-        title.cell?.usesSingleLineMode = false
-        title.isSelectable = false
-        title.lineBreakMode = .byWordWrapping
-        title.cell?.truncatesLastVisibleLine = true
+        title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         subtitle.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         subtitle.textColor = .secondaryLabelColor
         subtitle.lineBreakMode = .byTruncatingTail
