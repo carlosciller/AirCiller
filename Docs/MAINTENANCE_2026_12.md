@@ -1,11 +1,11 @@
 # Reliability review after 0.20.3
 
-29 December 2026. Source `bb6d8d3` against `81b5252`. Apple silicon,
-macOS 27.3, Swift 6.4.4. Nothing here changes the shipped version or
-establishes Apple TV output.
+The [0.20.4 outcome](#outcome-for-0204) records the later Apple TV checks
+and installation. The local review below is from 29 December 2026, source
+`bb6d8d3` against `81b5252`, on Apple silicon with macOS 27.3 and Swift 6.4.4.
 
 Shared session ownership and AirPlay event handling changed, so both
-routes need a new receiver check. Cache validation, HLS subtitle output
+routes needed a new receiver check. Cache validation, HLS subtitle output
 and bitmap reuse have focused cases. The library, settings and build
 changes can be assessed locally. The strict check completed with warnings
 as errors, the signed local bundle passed deep signature verification and
@@ -122,6 +122,8 @@ alter the packagers, stream selection, helper or locked runtimes.
 
 ## What remains before release
 
+The following list was the plan for 0.20.4. See the [outcome](#outcome-for-0204) below.
+
 1. Use [the control cases](PLAYBACK_CHECKS.md#current-coverage) for
    `directHDR` and `hlsSubtitles`. Observe pause, resume, the seek burst,
    Stop, replay and cleanup. Use one known bitmap track and verify reuse
@@ -134,3 +136,22 @@ alter the packagers, stream selection, helper or locked runtimes.
 3. Check CI for the exact revision and follow the distribution procedure
    for the actual signed package. No local result here certifies an
    installed update, a physical audio setup or a full movie.
+
+## Outcome for 0.20.4
+
+The 30 December checks covered HLS with DVD subtitles and direct HDR with
+Blu-ray subtitles. Digital capture showed motion, non-silent audio and
+captions. Stop, replay and cleanup passed. Cold and cached recognition gave
+the same text. The playlist advanced once to the second item.
+
+An external pause interrupted the first end-of-track check. The next run
+ended naturally. Its initial pattern check was inconclusive. Comparing the
+same ten captured frames against the synthetic reference showed the expected
+final caption in all four frames from 58.333 to 59.917 seconds and in none
+of the six earlier frames. This was a second reading of the same capture,
+not another playback run.
+
+[Main CI](https://github.com/carlosciller/AirCiller/actions/runs/52812054354)
+and [tag CI](https://github.com/carlosciller/AirCiller/actions/runs/52812242530)
+passed. The signed update from 0.20.3 to 0.20.4 installed and relaunched.
+These samples don’t establish full movie playback or physical speaker output.
