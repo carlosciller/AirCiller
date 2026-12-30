@@ -529,7 +529,7 @@ struct LibrarySidebar: View {
                     ForEach(coordinator.recentItems) { item in
                         recentRow(item)
                             .tag(item.id)
-                            .help(item.url.lastPathComponent)
+                            .accessibilityHint(item.url.lastPathComponent)
                     }
                 }
                 .listStyle(.sidebar)
@@ -540,6 +540,7 @@ struct LibrarySidebar: View {
                             coordinator.playRecentFromBeginning(item)
                         }
                         Button("Localizar archivo…") { coordinator.locateLibraryFile(item.url) }
+                        Button("Copiar nombre de archivo") { copyOriginalFilename(item.url.lastPathComponent) }
                         Divider()
                         Button("Quitar de Recientes", role: .destructive) { coordinator.removeRecent(item) }
                     }
@@ -562,26 +563,48 @@ struct LibrarySidebar: View {
     }
 
     private func recentRow(_ item: RecentMediaItem) -> some View {
-        let title = item.readableTitle
         let queued = coordinator.queueItems.first { $0.id == item.id }
+        let movie = queued != nil ? queued?.movieTitle : item.movieTitle
+        let measured = coordinator.libraryAnalysis?.path == item.path ? coordinator.probeInfo : nil
+        let detail = movie?.libraryDetail(measured: measured)
+        let unavailable = coordinator.unavailableLibraryPaths.contains(item.path)
+        let active = coordinator.isStreaming && coordinator.selectedURL?.path == item.path
+        let showDetail = !unavailable && !active && queued?.watched != true
+        let title = (showDetail ? movie?.name : movie?.label) ?? queued?.displayTitle ?? item.title
         let progress = LibraryProgress(queued: queued, recent: item, analysis: coordinator.libraryAnalysis)
         let duration = progress.duration
         let start = progress.displayPosition
         return VStack(alignment: .leading, spacing: 3) {
             Text(verbatim: title.softWrappedFilename)
                 .font(.body)
-                .lineLimit(2)
+                .lineLimit(1)
                 .accessibilityLabel(title)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Group {
-                if coordinator.unavailableLibraryPaths.contains(item.path) {
+                if unavailable {
                     Label("Archivo no disponible", systemImage: "exclamationmark.triangle")
-                } else if coordinator.isStreaming && coordinator.selectedURL?.path == item.path {
+                } else if active {
                     Label(
                         L10n.text(coordinator.isPlaying ? "En reproducción" : "En pausa"),
                         systemImage: coordinator.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
                 } else if queued?.watched == true {
                     Label("Visto", systemImage: "checkmark.circle")
+                } else if let detail {
+                    HStack(spacing: 6) {
+                        ViewThatFits(in: .horizontal) {
+                            ForEach(MovieTitle.detailVariants(detail), id: \.self) { variant in
+                                Text(verbatim: variant).lineLimit(1)
+                            }
+                        }
+                        .accessibilityLabel(detail)
+                        if start > 0 {
+                            Spacer(minLength: 0)
+                            let time = TimeFormatting.duration(start)
+                            Label(time, systemImage: "play.circle")
+                                .fixedSize()
+                                .accessibilityLabel(L10n.format("Continuar en %@", time))
+                        }
+                    }
                 } else if start > 0 {
                     HStack(spacing: 8) {
                         Text(L10n.format("Continuar en %@", TimeFormatting.duration(start)))
@@ -1295,11 +1318,6 @@ struct AirPlayPairingView: View {
 
 extension Color {
     static let airCillerYellow = Color(nsColor: .systemYellow)
-}
-
-@MainActor private func copyOriginalFilename(_ filename: String) {
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(filename, forType: .string)
 }
 
 extension View {

@@ -14,6 +14,17 @@ struct ContentView: View {
     @WindowState private var scrub = TimelineScrub()
     @FocusState private var focusedControl: SessionPresentation.Control?
 
+    // Hide an empty inspector without changing the user's choice for the next file.
+    private var tracksPresented: Binding<Bool> {
+        Binding(
+            get: { coordinator.selectedURL != nil && showingTracks },
+            set: { if coordinator.selectedURL != nil { showingTracks = $0 } })
+    }
+
+    private var tracksButtonTitle: String {
+        L10n.text(tracksPresented.wrappedValue ? "Ocultar audio y subtítulos" : "Mostrar audio y subtítulos")
+    }
+
     var body: some View {
         NavigationSplitView {
             LibrarySidebar(coordinator: coordinator)
@@ -21,7 +32,7 @@ struct ContentView: View {
         } detail: {
             mainContent
                 .background(.background)
-                .inspector(isPresented: $showingTracks) {
+                .inspector(isPresented: tracksPresented) {
                     // Keep the inspector's scrolling editor inside the split
                     // viewport; its intrinsic height must not resize every column.
                     GeometryReader { viewport in
@@ -83,11 +94,10 @@ struct ContentView: View {
                                 presentTracks()
                             }
                         } label: {
-                            Label(
-                                L10n.text(showingTracks ? "Ocultar audio y subtítulos" : "Mostrar audio y subtítulos"),
-                                systemImage: "sidebar.right")
+                            Label(tracksButtonTitle, systemImage: "sidebar.right")
                         }
-                        .help(L10n.text(showingTracks ? "Ocultar audio y subtítulos" : "Mostrar audio y subtítulos"))
+                        .help(tracksButtonTitle)
+                        .disabled(coordinator.selectedURL == nil)
                     }
                 }
         }

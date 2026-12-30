@@ -2,6 +2,32 @@ import Foundation
 
 enum EpisodePresentationCheck {
     private static func checkMovieTitles() {
+        let web = MovieTitle(stem: "Last.Train.2022.2160p.4K.WEB.x265.10bit.AAC5.1-[AB.CD - AB.EF]")
+        precondition(web?.label == "Last Train (2022)")
+        precondition(web?.libraryDetail(measured: nil) == "2022 · 4K · WEB")
+        precondition(web?.release.group == nil)
+        precondition(MovieTitle.detailVariants("2022 · 4K · WEB") == ["2022 · 4K · WEB", "2022 · 4K", "2022"])
+        precondition(MovieTitle.detailVariants("Criterion") == ["Criterion"])
+        precondition(MovieTitle(stem: "Last.Train.2022.1080p.DCP.x264")?.release.source == "DCP")
+        let bracketed = MovieTitle(stem: "Last Train (2022) (1080p BluRay x265 10bit Example)")
+        precondition(bracketed?.label == web?.label)
+        precondition(bracketed?.libraryDetail(measured: nil) == "2022 · Full HD · Blu-ray")
+        for variant in [
+            "Last.Train.2022.Criterion.1080p.BluRay.x265-Group",
+            "Last Train (2022) Criterion (1080p BluRay x265)",
+            "Last Train (2022) Criterion Collection 1080p BluRay",
+        ] {
+            let edition = MovieTitle(stem: variant)
+            precondition(edition?.label == web?.label && edition?.release.source == "Blu-ray")
+            precondition(edition?.libraryDetail(measured: nil) == "2022 · Full HD · Criterion")
+        }
+        precondition(MovieTitle(stem: "Last Train 2022 Criterion")?.libraryDetail(measured: nil) == "2022 · Criterion")
+        precondition(MovieTitle(stem: "The.Criterion.2020.4K.BluRay")?.release.edition == nil)
+        precondition(MovieTitle(stem: "The.Web.2020")?.release.source == nil)
+        precondition(MovieTitle(stem: "Last.Train.2022.2160p.4K.WEB-DL.H265")?.release.source == "WEB-DL")
+        precondition(MovieTitle(stem: "Last Train (2022)")?.label == "Last Train (2022)")
+        precondition(MovieTitle(stem: "Film 2049") == nil)
+        precondition(MovieTitle(stem: "Last.Train.S02E01.2022.2160p.4K.WEB.x265") == nil)
         let stem = "The.Last.Train.to.San.Sebastián.2026.1080p.WEB-DL.H264.AAC2.0-Example"
         let movie = MovieTitle(stem: stem)
         precondition(movie?.name == "The Last Train to San Sebastián" && movie?.year == "2026")

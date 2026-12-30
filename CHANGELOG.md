@@ -2,6 +2,20 @@
 
 Changes you can see or use. The [testing record](TESTING.md) keeps engineering and hardware-validation details.
 
+## 0.20.5 (30 December 2026)
+
+Playlist and Recents now separate more movie titles from the technical
+details in their filenames. A name like `Last.Train.2022.2160p.4K.WEB.x265`
+appears as **Last Train**, with **2022 · 4K · WEB** underneath.
+
+- The second line keeps the year and format visible alongside the resume
+  time. When the filename identifies a Criterion edition, that label takes
+  the place of the source in the list.
+- Right-click a title and choose **Copy Filename** for the original name,
+  including its extension. Your files stay as they are.
+- **Audio & Subtitles** stays out of the way until you open a video.
+  If you hide the panel, it stays hidden when you switch movies.
+
 ## 0.20.4 (30 December 2026)
 
 Playlist now shows the year, resolution and source for recognizable
