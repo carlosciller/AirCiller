@@ -1,11 +1,11 @@
 # Reliability review after 0.20.3
 
-29 December 2026. Source `bb6d8d3` against `81b5252`. Apple silicon,
-macOS 27.3, Swift 6.4.4. Nothing here changes the shipped version or
-establishes Apple TV output.
+The [0.20.4 outcome](#outcome-for-0204) records the later Apple TV checks
+and installation. The local review below is from 29 December 2026, source
+`bb6d8d3` against `81b5252`, on Apple silicon with macOS 27.3 and Swift 6.4.4.
 
 Shared session ownership and AirPlay event handling changed, so both
-routes need a new receiver check. Cache validation, HLS subtitle output
+routes needed a new receiver check. Cache validation, HLS subtitle output
 and bitmap reuse have focused cases. The library, settings and build
 changes can be assessed locally. The strict check completed with warnings
 as errors, the signed local bundle passed deep signature verification and

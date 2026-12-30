@@ -2,9 +2,10 @@
 
 [Download the latest release](https://github.com/carlosciller/AirCiller/releases/latest) · [Check current compatibility](COMPATIBILITY.md) · [How we test playback](TESTING.md)
 
-Each entry describes that version at the time it shipped. For the original
-downloads, follow the version link below each entry. We revised the wording
-on 30 December 2026. Release dates, downloads and signed update notes are unchanged.
+Each entry describes that version when it shipped. Dates use the publication
+day in Madrid. Follow the version link below each entry for its downloads.
+On 30 December 2026 we revised the wording and corrected the date listed
+for 0.19.5. GitHub publication dates, downloads and signed update notes are unchanged.
 
 ## 0.20.5 (30 December 2026)
 
@@ -89,7 +90,7 @@ Other Macs and DVD subtitles (VobSub) keep the previous behavior. Recognition se
 
 [Release 0.19.6](https://github.com/carlosciller/AirCiller/releases/tag/v0.19.6)
 
-## 0.19.5 (22 November 2026)
+## 0.19.5 (23 November 2026)
 
 If AirCiller can’t find your Apple TV, try the search again without pressing **Play** a second time. Choose a receiver in the playback panel if several appear.
 
