@@ -1,9 +1,14 @@
 # Playback compatibility
 
-AirCiller sends local video to an AirPlay receiver. If you have a choice of
-files, start with H.264 or HEVC video and an AAC, AC-3 or E-AC-3 soundtrack.
-A file extension alone can’t tell you whether it will play. The tracks inside
-the file, receiver, display, audio equipment and local network all matter.
+If you can choose between files, start with **H.264 or HEVC video** and
+**AAC, AC-3 or E-AC-3 audio**. A filename can suggest a format, but the
+tracks inside the file determine how AirCiller prepares it. The receiver,
+display, speakers and network also affect what you see and hear.
+
+[Check a format](#check-a-format) · [Choose audio](#choosing-the-soundtrack) ·
+[Add subtitles](#subtitle-appearance) · [Find a missing movie](#if-a-drive-goes-offline)
+
+## Check a format
 
 If AirCiller reports **Unsupported Video Format**, check the video track.
 An MKV can contain HEVC or AV1. AirCiller can send HEVC, but it can’t
@@ -25,7 +30,7 @@ for changes in a particular build.
 | TrueHD with supported 24-bit precision, rate and channel layout | Explicit lossless conversion to FLAC on HLS, with manual audio timing at zero; Atmos objects are not retained |
 | DTS, including DTS-HD MA | Pick a compatible original track in the same language if offered. Playing the DTS track requires explicit conversion; lossless DTS-HD MA is unavailable |
 | SRT, WebVTT, ASS/SSA and embedded MP4 text | Selectable text with adjustable timing |
-| Embedded Blu-ray PGS and DVD VobSub, external `.sup` and `.idx`/`.sub` pairs | Local Apple Vision OCR produces selectable text; preparation takes longer and recognition can be imperfect |
+| Embedded Blu-ray PGS and DVD VobSub, external `.sup` and `.idx`/`.sub` pairs | Your Mac reads the images as selectable text. First use takes longer and may introduce errors |
 
 FLAC is supported as a movie soundtrack, not as a standalone music-file player. The current packager cannot retain some channel-mask overrides, such as a rear-channel `5.1` layout that becomes `5.1(side)` in fMP4. AirCiller explains the limitation and requires another track or explicit conversion approval. The [FLAC validation record](Docs/FLAC_AUDIO.md) lists tested cases and remaining limits.
 
@@ -64,21 +69,21 @@ video, stop playback and reopen it.
 
 ## Subtitle appearance
 
-HLS retains basic ASS/SSA formatting, alignment and positioning in WebVTT. Karaoke, animation, drawings and elaborate effects are simplified. The direct HDR MP4 route uses simpler styling. Apple TV controls the final presentation.
-
-OCR preserves timing and approximate position, but does not reproduce the original bitmap or guarantee perfect text. Nothing is burned into the video.
-
-Missing bitmap-subtitle language labels can be identified locally from the recognized text. Declared languages are preserved. Short or uncertain text stays undetermined and may not enable automatically on Apple TV.
-
-Add an external subtitle in Audio & Subtitles, or put it next to the movie.
+Add an external subtitle in **Audio & Subtitles**, or put it next to the movie.
 For `Film.mkv`, try `Film.es.vtt`, `Film.en.sdh.srt` or `Film.ja.ass`. When
 `Film 2.mp4` is in the same folder, `Film 2.es.srt` belongs to the sequel.
-For a different name, use Subtitle Options > Add File…
+For a different name, use **Subtitle Options > Add File…**
 
-If the source disappears before Play or Apply, restore the subtitle or
+If a subtitle goes missing before you play the movie or apply changes, restore the subtitle or
 select another track. For a download removed from the cache, download it
 again. You can also choose Off. AirCiller won’t silently switch to a
 different language or remove the subtitles to get past a missing file.
+
+**What you’ll see.** HLS streaming retains basic ASS/SSA formatting, alignment and positioning in WebVTT. Karaoke, animation, drawings and elaborate effects are simplified. The direct HDR MP4 route uses simpler styling. Apple TV controls the final presentation.
+
+Local text recognition (OCR) keeps timing and approximate position, but does not reproduce the original bitmap or guarantee perfect text. Nothing is burned into the video.
+
+Missing bitmap-subtitle language labels can be identified locally from the recognized text. Declared languages are preserved. Short or uncertain text stays undetermined and may not enable automatically on Apple TV.
 
 VobSub needs a matching `.idx` and `.sub` in the same folder. Pick either
 file to add all populated tracks. If you replace the index, add it again.
@@ -101,9 +106,16 @@ still unverified. Dolby Vision and HLS use their existing checks.
 
 ## Audio conversion and synchronization
 
-Keep Original remains the default; conversion requires an explicit choice.
+**Keep Original** is the default. Converting to FLAC keeps supported audio
+samples but changes the format. You need HLS streaming and a manual audio
+adjustment of zero. HDR with subtitles uses direct MP4, so you can’t choose
+FLAC conversion in that case.
 
-- **TrueHD to FLAC:** HLS only, with manual audio timing at zero. The track must
+- **PCM to FLAC:** choose a 16- or 24-bit integer PCM or Blu-ray LPCM
+  track with a known mono, stereo, `5.1(side)` or `7.1` layout. Rear-channel
+  5.1, unknown layouts and 20-bit LPCM aren’t supported.
+
+- **TrueHD to FLAC:** the track must
   declare 24-bit precision, a matching mono, stereo, `5.1(side)` or `7.1` layout,
   and a native sample rate of 44.1, 48, 88.2, 96, 176.4 or 192 kHz. Unknown
   precision or speaker labels and other rates are rejected; 16-bit TrueHD is

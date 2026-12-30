@@ -1,50 +1,83 @@
 # Privacy
 
-AirCiller has no AirCiller account, telemetry, analytics, advertising, or cloud library. It can check GitHub for signed app updates and can use OpenSubtitles.com when you explicitly ask it to find a subtitle.
+You can watch a movie without an AirCiller account. AirCiller has no ads,
+analytics, telemetry or cloud library. It doesn’t send your library,
+diagnostics or credentials to the maintainer.
 
-## Data processed on the Mac
+## What does Apple TV receive?
 
-- Playlist, season membership and expansion, watched status, recent items, playback position, and file paths are stored in the app's local preferences. Folder scans run only when requested; there is no background library index.
-- AirPlay credentials are stored in the macOS Keychain.
-- PGS and VobSub subtitle OCR runs through Apple Vision. Its WebVTT result may remain in a local cache to avoid repeating recognition.
-- OpenSubtitles API and account credentials are stored in the macOS Keychain. Downloaded subtitles remain in the local subtitle cache until you clear it.
-- Session-specific VOD playlists and tracks are created in temporary storage and removed when the session ends or during later cleanup.
-- Finalized HLS video and audio can remain in the local prepared-media cache for reuse. Settings > Storage shows its size and provides a limit, Off and Clear controls. The default retention limit is 16 GiB. Older entries can be removed when another movie needs disk space. Direct HDR MP4 preparations are not retained by this cache. Cache removal never removes original movies.
+During playback, Apple TV reads the movie and selected tracks from a
+temporary server on your Mac. AirCiller uses a random session path and
+closes the server when playback stops. This local HTTP connection is
+unencrypted. Use a network you trust. AirCiller doesn’t publish the stream
+on the Internet.
 
-## Internet services
+## What stays on the Mac?
 
-- Update checks request signed release metadata from GitHub. AirCiller asks before installing an update.
-- OpenSubtitles searches happen only after you choose **Find on OpenSubtitles**. The first request contains the movie file fingerprint, file size, and requested language. If there is no exact match, AirCiller sends the search text shown in the search field. The movie itself is never uploaded.
-- If you configure an OpenSubtitles account, AirCiller sends its username and password directly to OpenSubtitles over HTTPS to obtain a temporary login token. The token stays in memory and is discarded when the app closes.
-- AirCiller downloads only the subtitle you select. OpenSubtitles applies its own account and download limits.
+- **Library:** local preferences remember file paths, Playlist order,
+  seasons, expanded folders, watched status, Recents and saved positions.
+  AirCiller scans a folder when you add it. There’s no background index.
+- **Credentials:** macOS Keychain stores AirPlay credentials and any
+  OpenSubtitles API key and account credentials you save.
+- **Subtitles:** Apple Vision reads Blu-ray PGS and DVD VobSub images
+  locally. AirCiller can keep the resulting WebVTT text and downloaded
+  subtitles for reuse. Use **Settings > Storage > Clear Subtitle Cache**
+  to remove saved copies.
+- **Movies:** completed HLS and direct MP4 preparations share a storage
+  limit. A prepared copy may include selected tracks. Session playlists
+  and other temporary files are removed at the end of playback or during
+  later cleanup.
 
-## Local network
+## Free up space
 
-During playback, AirCiller opens a temporary HTTP server on the local network so the Apple TV can read the file or VOD. The URL contains a random session path, and the server closes when playback stops. AirPlay requires this local transport without TLS; it is not exposed to the Internet and does not act as a permanent server.
+Stop playback and open **Settings > Storage > Cached Movies**. New
+installations start at **8 GB**. If you already chose a limit, AirCiller
+keeps it. Older copies make room for newer ones. Temporary playback files
+can take extra space beyond this limit.
+
+Choose **Clear Movie Cache** to remove prepared copies or **Off** to stop
+keeping them. Clearing a cache leaves your original files and Playlist
+alone. You may need to prepare a movie or recognize subtitles again.
+
+## When does AirCiller use the Internet?
+
+**Updates.** AirCiller checks GitHub for signed release information.
+You confirm installation. See **Settings > Updates** for automatic checks.
+
+**OpenSubtitles.** Choose **Find on OpenSubtitles…** to search. The
+first request includes a file fingerprint, file size and language. If
+there’s no exact match, AirCiller sends the text in the search field.
+It never uploads the movie. Only the subtitle you select is downloaded.
+Account and download limits come from OpenSubtitles.
+
+If you configure an account, AirCiller sends your username and password
+directly to OpenSubtitles over HTTPS for a temporary login token. The
+token stays in memory and is discarded when you quit.
 
 ## Optional private control through ChatGPT
 
-This integration requires separate provisioning and explicit activation. It is
-not enabled by downloading AirCiller. When enabled, ChatGPT and a private relay
-process requested commands and the necessary library titles, track metadata,
-playback position and errors. That information therefore reaches OpenAI through
-the connected private plugin. Movies, audio, subtitle contents, local file paths
-and AirPlay credentials are not sent through it.
+Downloading AirCiller doesn’t enable this connection. Without it, AirCiller
+sends no library metadata to OpenAI. If you set it up and enable it, your
+private relay and the connected ChatGPT plugin process commands, relevant
+titles, track details, progress and errors. That information reaches OpenAI.
+Movies, audio, subtitle contents, file paths and AirPlay credentials don’t
+pass through the plugin.
 
-AirCiller makes outbound authenticated requests to the relay; no new listener
-opens on the playback Mac. A separately installed lifecycle agent can open or
-normally close the fixed AirCiller app while the Mac is awake and the user is
-logged in. Disabling Private control disables both playback and lifecycle
-commands. It does not require uploading the library or running a background
-media index. See [configuration and removal](Docs/PRIVATE_REMOTE_CONTROL.md).
+The Mac makes authenticated outbound requests to the relay. This opens no
+new listening port on the Mac. A separately installed agent can open or
+close AirCiller while you’re logged in and the Mac is awake, even with
+the screen locked. It can’t unlock or wake the Mac. Turning off private
+control disables both playback and app commands.
+[Set up or remove private control](Docs/PRIVATE_REMOTE_CONTROL.md)
 
-## Logs
+## Before you share diagnostics
 
-The macOS unified log may contain technical state, but filenames, receivers, addresses, and URIs are marked private. Before sharing diagnostics, review and remove any remaining personal data.
+AirCiller exports a local report only when you ask. It doesn’t send it
+automatically. The report distinguishes a playback plan from tracks already
+prepared on the Mac. Neither tells you what your TV displayed or your
+speakers played. HLS timings and cache reuse measurements exclude movie
+paths, titles, receiver identities and credentials.
 
-An exported local diagnostic distinguishes the planned route from a package already prepared on the Mac. The prepared route and track formats describe that package, not the sound or picture at the receiver. The report can also include HLS preparation timings and cache-hit status. These measurements contain no movie path/title, receiver identity or credentials. They are only exported when requested and are not transmitted automatically.
-
-AirCiller does not send your library, diagnostics or credentials to its maintainer.
-Without private control, it sends no library metadata to OpenAI. Data exchanged
-with GitHub, OpenSubtitles and an explicitly enabled private plugin is limited to
-the actions described above.
+The macOS log marks filenames, receivers, addresses and stream locations
+as private. Review any log, report or screenshot yourself before sharing.
+[Report a security issue privately](SECURITY.md)
