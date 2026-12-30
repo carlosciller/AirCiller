@@ -522,6 +522,44 @@ struct MediaProbe: Sendable {
     let audioTracks: [AudioTrack]
     let subtitleTracks: [SubtitleTrack]
     let chapters: [MediaChapter]
+    // Packet diagnostics only. Playback and subtitle clocks are independent.
+    var packetTimeOrigin: Double = 0
+    // ffprobe's demuxer name. Used for display only, not for route selection.
+    var formatName: String? = nil
+
+    func containerLabel(for url: URL) -> String? {
+        guard let formatName, !formatName.isEmpty else { return nil }
+        // A single demuxer covers several related formats. Only use the
+        // extension to narrow a family the probe actually recognized.
+        let ext = url.pathExtension.lowercased()
+        switch formatName.split(separator: ",").first {
+        case "matroska": return ext == "webm" ? "WebM" : "MKV"
+        case "mov":
+            switch ext {
+            case "mov": return "MOV"
+            case "m4v": return "M4V"
+            case "mp4": return "MP4"
+            default: return "MOV / MP4"
+            }
+        case "mpegts": return "MPEG-TS"
+        case "avi": return "AVI"
+        default: return formatName
+        }
+    }
+
+    var videoLabel: String { videoCodec.lowercased() == "h264" ? "H.264" : videoCodec.uppercased() }
+
+    var sizeLabel: String? {
+        guard let fileSize, fileSize > 0 else { return nil }
+        return fileSize.formatted(.byteCount(style: .file).locale(L10n.locale))
+    }
+
+    var bitrateLabel: String? {
+        guard let bitRate, bitRate > 0 else { return nil }
+        return bitRate >= 1_000_000
+            ? String(format: "%.1f Mb/s", locale: L10n.locale, Double(bitRate) / 1_000_000)
+            : String(format: "%.1f kb/s", locale: L10n.locale, Double(bitRate) / 1_000)
+    }
 
     var isHDR: Bool {
         isDolbyVision || ["smpte2084", "arib-std-b67"].contains(colorTransfer?.lowercased() ?? "")
@@ -608,6 +646,10 @@ struct RecentMediaItem: Codable, Identifiable, Hashable {
     var duration: Double
 
     var url: URL { URL(filePath: path, directoryHint: .notDirectory) }
+    var readableTitle: String {
+        guard title == url.deletingPathExtension().lastPathComponent else { return title }
+        return MovieTitle(stem: title)?.label ?? title
+    }
 }
 
 struct SeasonFolder: Codable, Identifiable, Hashable, Sendable {
@@ -632,11 +674,161 @@ struct QueueMediaItem: Codable, Identifiable, Hashable, Sendable {
         guard seasonID != nil, title == url.deletingPathExtension().lastPathComponent else { return title }
         return EpisodePresentation.title(from: title) ?? title
     }
+    var movieTitle: MovieTitle? {
+        guard seasonID == nil, displayTitleOverride == nil, title == url.deletingPathExtension().lastPathComponent
+        else { return nil }
+        return MovieTitle(stem: title)
+    }
+    var readableTitle: String { movieTitle?.label ?? displayTitle }
     var progress: Double {
         guard let duration, duration.isFinite, duration > 0,
             let lastPosition, lastPosition.isFinite
         else { return 0 }
         return min(max(lastPosition / duration, 0), 1)
+    }
+}
+
+/// Display only: release tags never determine playback, format or library identity.
+struct MovieTitle {
+    let name: String
+    let year: String?
+    let release: ReleaseLabels
+    var label: String { year.map { "\(name) (\($0))" } ?? name }
+
+    private static let resolution = #"(?:(?:480|576|720|1080|2160|4320)[pi]|4K)"#
+    private static let tag =
+        #"(?:Blu[. -]?Ray|BDRip|(?:[A-Z0-9]{2,5}[. _-])?WEB(?:[- .]?DL|Rip)|HDTV|REMUX|UHD|HEVC|[xh][. ]?26[45]|HDR(?:10)?|DV)"#
+    private static let technical = try? NSRegularExpression(
+        pattern: #"[. _]+\#(resolution)[. _-]+\#(tag)(?:[. _-]|$)"#, options: .caseInsensitive)
+    private static let dated = try? NSRegularExpression(
+        pattern: #"[._ ]+((?:18|19|20)[0-9]{2})(?:[._ ]+(?:\#(resolution)|\#(tag)(?:[. _-].*)?))?$"#,
+        options: .caseInsensitive)
+    private static let edition = try? NSRegularExpression(
+        pattern: #"[. _]+(Director['’]?s[. _]Cut|Extended(?:[. _](?:Edition|Cut))?"#
+            + #"|Final[. _]Cut|Theatrical[. _]Cut|Unrated|Remastered)(?=[. _-]|$)"#,
+        options: .caseInsensitive)
+    private static let episode = try? NSRegularExpression(
+        pattern: #"(?:^|[. _-])(?:S[0-9]{1,3}E[0-9]+|[0-9]{1,2}x[0-9]+)"#, options: .caseInsensitive)
+    private static let nextYear = Calendar(identifier: .gregorian).component(.year, from: Date()) + 1
+
+    init?(stem: String) {
+        let range = NSRange(stem.startIndex..., in: stem)
+        guard Self.episode?.firstMatch(in: stem, range: range) == nil else { return nil }
+        let suffix = Self.technical?.firstMatch(in: stem, range: range)
+        let edition = suffix.flatMap { tags in
+            Self.edition?.firstMatch(in: stem, range: range).flatMap { match in
+                NSMaxRange(match.range) == tags.range.location || match.range.location > tags.range.location
+                    ? match : nil
+            }
+        }
+        let prefix = NSRange(
+            location: 0, length: min(suffix?.range.location ?? range.length, edition?.range.location ?? range.length))
+        var end = prefix.length
+        var date: String?
+        if let match = Self.dated?.firstMatch(in: stem, range: prefix),
+            let digits = Range(match.range(at: 1), in: stem),
+            let value = Int(stem[digits]), (1888...Self.nextYear).contains(value),
+            suffix != nil || digits.upperBound != stem.endIndex || stem[stem.index(before: digits.lowerBound)] != " "
+        {
+            end = match.range.location
+            date = String(stem[digits])
+        }
+        guard let titleRange = Range(NSRange(location: 0, length: end), in: stem) else { return nil }
+        let raw = stem[titleRange]
+        guard raw.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
+        if suffix == nil && date == nil {
+            // With no tags require several words, not just an isolated full stop.
+            let parts = raw.split(whereSeparator: { $0 == "." || $0 == "_" })
+            guard parts.count >= 3, parts.allSatisfy({ $0.allSatisfy(\.isLetter) }) else { return nil }
+        }
+        year = date
+        release = ReleaseLabels(suffix: stem[raw.endIndex...])
+        if let edition, let cut = Range(edition.range(at: 1), in: stem) {
+            name = "\(Self.readable(raw)) · \(Self.readable(stem[cut]))"
+        } else {
+            name = Self.readable(raw)
+        }
+    }
+
+    private static func readable(_ title: Substring) -> String {
+        let text = title.replacingOccurrences(of: "_", with: " ")
+        guard !title.contains(" ") else { return text }
+        // Keep decimal points and the punctuation in initials such as L.A.
+        let parts = text.components(separatedBy: ".")
+        var result = parts[0]
+        var inInitials = false
+        for i in parts.indices.dropFirst() {
+            let previous = parts[i - 1]
+            let next = parts[i]
+            if previous.last?.isNumber == true && next.first?.isNumber == true {
+                result += "."
+                inInitials = false
+            } else if previous.count == 1 && previous.first?.isUppercase == true
+                && next.count == 1 && next.first?.isUppercase == true
+            {
+                result += "."
+                inInitials = true
+            } else {
+                result += inInitials ? ". " : " "
+                inInitials = false
+            }
+            result += next
+        }
+        return result
+    }
+}
+
+/// Hints from the recognized release suffix only. Never scan the film title
+/// for words such as "Web" or interpret the group as a detected codec.
+struct ReleaseLabels {
+    let source: String?
+    let group: String?
+    let resolution: String?
+
+    private static let groupSuffix = try? NSRegularExpression(pattern: #"-([A-Za-z][A-Za-z0-9]{1,23})$"#)
+
+    init(suffix: Substring) {
+        var tags = String(suffix)
+        if let match = Self.groupSuffix?.firstMatch(in: tags, range: NSRange(tags.startIndex..., in: tags)),
+            let token = Range(match.range(at: 1), in: tags),
+            !Self.technicalTokens.contains(tags[token].uppercased())
+        {
+            group = String(tags[token])
+            tags.removeSubrange(tags.index(before: token.lowerBound)...)
+        } else {
+            group = nil
+        }
+        let tokens = tags.uppercased().split { ". _-".contains($0) }
+        let words = tokens.joined(separator: " ")
+        let base: String? =
+            if tokens.contains("BLURAY") || words.contains("BLU RAY") { "Blu-ray" } else if tokens.contains("BDRIP") {
+                "BDRip"
+            } else if tokens.contains("WEBDL") || words.contains("WEB DL") {
+                "WEB-DL"
+            } else if tokens.contains("WEBRIP") { "WEBRip" } else if tokens.contains("HDTV") { "HDTV" } else { nil }
+        source = tokens.contains("REMUX") ? [base, "REMUX"].compactMap { $0 }.joined(separator: " ") : base
+        resolution =
+            tokens.compactMap { token -> String? in
+                switch token {
+                case "2160P", "4K": "4K"
+                case "4320P": "8K"
+                case "1080P": "Full HD"
+                case "480P", "576P", "720P", "1080I": token.lowercased()
+                default: nil
+                }
+            }.first
+    }
+
+    private static let technicalTokens: Set<String> = [
+        "DL", "RAY", "HD", "MA", "REMUX", "RIP", "HDR", "HDR10", "DV", "HEVC", "AVC", "AAC", "UHD",
+        "BLURAY", "BDRIP", "WEBRIP", "WEBDL", "HDTV", "WEB", "H264", "H265", "X264", "X265", "FLAC",
+        "DTS", "AC3", "EAC3", "ATMOS", "TRUEHD", "EXTENDED", "UNRATED", "REMASTERED",
+    ]
+
+    func playlistDetail(year: String?, measuredResolution: String?) -> String? {
+        guard source != nil || resolution != nil else { return nil }
+        let shortSource = source?.hasSuffix("REMUX") == true ? "REMUX" : source
+        return [year, measuredResolution ?? resolution, shortSource].compactMap { $0 }.joined(separator: " · ")
     }
 }
 

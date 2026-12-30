@@ -40,10 +40,51 @@ enum DirectStartupCancellationCheck {
         try await expectCancellation { try await task.value }
         try require(coordinator.isStreaming, "Cancellation must be rejected even while the session ID still matches")
         coordinator.stop()
+        try await retirementAfterCancellation()
         try await directPlayerSelection()
         try terminalPlayerCleanup()
         try pairingCancellation()
         print("Direct startup: cancelled and superseded continuations rejected at player checkpoints: OK")
+    }
+
+    @MainActor private static func retirementAfterCancellation() async throws {
+        let coordinator = StreamCoordinator(libraryRecovery: nil)
+        let entered = Suspension()
+        let finishing = Suspension()
+        let old = try AirCillerStorage.SessionDirectory()
+        let next = try AirCillerStorage.SessionDirectory()
+        let file = old.url.appendingPathComponent("clip")
+        try Data([1]).write(to: file)
+        let manager = FileManager.default
+        let work = Task { @MainActor in
+            entered.release()
+            await finishing.wait()
+        }
+        defer { finishing.release() }
+        coordinator.beginSyntheticPlaybackSessionForChecks(directory: old, work: work)
+        await entered.wait()
+        coordinator.stop()
+        coordinator.stop()
+        coordinator.beginSyntheticPlaybackSessionForChecks(directory: next)
+        await Task.yield()
+        try require(work.isCancelled, "Stop must signal the active producer immediately")
+        try require(manager.fileExists(atPath: file.path), "Stop deleted a session before its producer returned")
+        finishing.release()
+        await work.value
+        try await waitForRemoval(old.url)
+        try require(
+            coordinator.isStreaming && coordinator.activePreparedDirectory == next.url
+                && manager.fileExists(atPath: next.url.path), "A retiring session removed its replacement")
+        coordinator.stop()
+        try await waitForRemoval(next.url)
+    }
+
+    @MainActor private static func waitForRemoval(_ url: URL) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while FileManager.default.fileExists(atPath: url.path) {
+            guard ContinuousClock.now < deadline else { throw Failure(message: "Session cleanup did not finish") }
+            try await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     @MainActor private static func directPlayerSelection() async throws {

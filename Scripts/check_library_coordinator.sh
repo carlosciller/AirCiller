@@ -38,6 +38,7 @@ for excluded_name in AirCillerApp MainWindowView OpenSubtitlesViews SettingsView
 done
 
 xcrun swiftc \
+  -j 4 \
   -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
   -target arm64-apple-macosx14.0 \
   -module-cache-path "$module_cache" \

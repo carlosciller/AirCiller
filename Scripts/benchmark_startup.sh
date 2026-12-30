@@ -34,9 +34,7 @@ if [[ "$fixture_encoder" != /* || ! -x "$fixture_encoder" ]]; then
   exit 2
 fi
 benchmark_root="$project_dir/.build/startup-benchmark"
-mkdir -p "$benchmark_root"
-run_dir="$(mktemp -d "$benchmark_root/run.XXXXXX")"
-python3 "$project_dir/Scripts/test_storage.py" register "$run_dir"
+run_dir="$(python3 "$project_dir/Scripts/test_storage.py" benchmark startup)"
 baseline_dir="$run_dir/baseline-sources"
 mkdir -p "$baseline_dir"
 "$fixture_encoder" -version > "$run_dir/fixture-encoder.txt"
@@ -75,7 +73,7 @@ fi
 common_arguments=(
   -sdk "$(xcrun --sdk macosx --show-sdk-path)"
   -target arm64-apple-macosx14.0 -module-cache-path "$benchmark_root/module-cache"
-  -O -parse-as-library -swift-version 6 -warn-concurrency -strict-concurrency=complete -warnings-as-errors
+  -D AIRCILLER_STANDALONE_TESTS -O -parse-as-library -swift-version 6 -warn-concurrency -strict-concurrency=complete -warnings-as-errors
 )
 # Bundle-relative resolution prevents the old subtitle extractor from using a
 # host-installed FFmpeg. These CLI bundles are never opened or installed.

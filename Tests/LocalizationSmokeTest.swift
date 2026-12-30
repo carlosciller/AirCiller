@@ -53,6 +53,8 @@ struct LocalizationSmokeTest {
             ("%lld visto", 1, "1 watched", "1 visto"),
             ("%lld archivo añadido", 1, "1 file added", "1 archivo añadido"),
             ("%lld archivos añadidos", 0, "0 files added", "0 archivos añadidos"),
+            ("%lld elemento revisado", 1, "1 item checked", "1 elemento revisado"),
+            ("%lld elementos revisados", 490, "490 items checked", "490 elementos revisados"),
             ("%lld ubicación no disponible", 1, "1 location unavailable", "1 ubicación no disponible"),
         ] {
             try expect(

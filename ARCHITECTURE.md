@@ -20,7 +20,11 @@ analysis, preparation or playback session. See
 [library behavior](Docs/LIBRARY_SEASONS.md).
 
 1. `MediaProbeService` uses `ffprobe` to inspect the container, video, audio,
-   subtitles and chapters.
+   subtitles and chapters. Each selected JSON response is limited to 16 MiB,
+   independently of movie size. An oversized response stops the probe; the
+   parser never decodes a truncated tail. For transport streams, bandwidth
+   diagnostics subtract the container start time before grouping packets
+   into six-second windows. This leaves playback and subtitle timing alone.
 2. `StreamCoordinator` selects a preparation path and enforces the chosen audio
    policy without modifying the original file. Required audio conversion is an
    explicit user choice.
@@ -112,9 +116,23 @@ and timeline-metadata copies; shared media fragments stay immutable. Selected
 subtitles are finalized for the session, not stored as part of the base package.
 
 Cache identity includes the source, selected audio/output, adjustment and pinned
-engine/preparation policy. Invalid or obsolete packages are not reused. The
-preparation task cancels and joins its child work before its caller can remove
-the session directory or start a replacement. Storage controls remain local.
+engine/preparation policy. Invalid or obsolete packages are not reused.
+Stop detaches the player and server immediately. A replacement gets a new
+directory while cancelled preparation joins its children. Only then can a
+serial utility queue remove the old session, off the main thread. Exit gives
+queued removals up to two seconds, without waiting on the main actor for a
+producer that could itself need that actor to finish.
+The session owner locks its temporary directory before making it visible to
+cleanup. The regular and test apps share a temporary root. Both skip locked
+sessions without waiting; a process exit releases the lock, so the next
+cleanup can reclaim abandoned files. Older versions do not take locks. While
+another copy of either app is running, cleanup skips legacy session names.
+The directories below the system cache location must be real directories,
+including their app-owned parent. Bitmap OCR reuses only complete captions
+from a regular file with a single link, at least as recent as its source data,
+including both parts of a DVD subtitle pair. If storage is unavailable, the
+current session keeps the recognized text in memory. An explicit subtitle
+download still has to save a real file before it can be selected.
 See the [startup record](Docs/STARTUP_OPTIMIZATION.md) for the original cache
 design and the audio/timing records for subsequent policy changes.
 

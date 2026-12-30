@@ -69,10 +69,10 @@ struct MediaDemandAnalysis: Sendable {
         let fixedAudio = max(0, fixedAudioBitsPerSecond ?? 0)
         return StreamDemandProfile(
             averageBitsPerSecond: Double(totalBytes) * 8 / duration + fixedAudio,
-            peakBitsPerSecond: peak + fixedAudio,
-            peakTime: peakTime,
+            peakBitsPerSecond: peak > 0 ? peak + fixedAudio : nil,
+            peakTime: peak > 0 ? peakTime : nil,
             windowDuration: windowDuration,
-            isMeasured: true
+            isMeasured: peak > 0
         )
     }
 }
@@ -81,67 +81,36 @@ enum StreamDemandAnalyzer {
     static let windowDuration = 6.0
 
     static func analyze(
-        url: URL, duration: Double, ffprobeURL: URL? = nil,
+        url: URL, duration: Double, packetTimeOrigin: Double = 0, ffprobeURL: URL? = nil,
         onStarted: (@Sendable (Process) -> Void)? = nil
     ) async throws -> MediaDemandAnalysis {
-        do {
-            guard let ffprobeURL = ffprobeURL ?? Executables.find("ffprobe") else {
-                throw AirCillerError.ffprobeMissing
-            }
-
-            let process = Process()
-            process.executableURL = ffprobeURL
-            process.arguments = [
-                "-v", "error",
-                "-show_packets",
-                "-show_entries", "packet=stream_index,pts_time,dts_time,size",
-                "-of", "csv=p=0",
-                url.path,
-            ]
-
-            let output = Pipe()
-            let errors = Pipe()
-            let packetAccumulator = PacketDemandAccumulator(
-                duration: duration,
-                windowDuration: windowDuration
-            )
-            let errorBuffer = ProcessDataBuffer(maximumBytes: 64_000)
-            output.fileHandleForReading.readabilityHandler = { handle in
-                packetAccumulator.append(handle.availableData)
-            }
-            errors.fileHandleForReading.readabilityHandler = { handle in
-                errorBuffer.append(handle.availableData)
-            }
-            process.standardOutput = output
-            process.standardError = errors
-            defer {
-                output.fileHandleForReading.readabilityHandler = nil
-                errors.fileHandleForReading.readabilityHandler = nil
-                try? output.fileHandleForReading.close()
-                try? errors.fileHandleForReading.close()
-                try? output.fileHandleForWriting.close()
-                try? errors.fileHandleForWriting.close()
-            }
-            let status = try await CancellableProcess(process).run {
-                try? output.fileHandleForWriting.close()
-                try? errors.fileHandleForWriting.close()
-                onStarted?(process)
-            }
-            output.fileHandleForReading.readabilityHandler = nil
-            errors.fileHandleForReading.readabilityHandler = nil
-            packetAccumulator.append(output.fileHandleForReading.readDataToEndOfFile())
-            errorBuffer.append(errors.fileHandleForReading.readDataToEndOfFile())
-            try Task.checkCancellation()
-
-            guard status == 0 else {
-                let message = String(data: errorBuffer.snapshot, encoding: .utf8) ?? "ffprobe error"
-                throw AirCillerError.probeFailed(
-                    message.trimmingCharacters(in: .whitespacesAndNewlines)
-                )
-            }
-
-            return packetAccumulator.snapshot
+        guard let ffprobeURL = ffprobeURL ?? Executables.find("ffprobe") else {
+            throw AirCillerError.ffprobeMissing
         }
+
+        let arguments = [
+            "-v", "error",
+            "-show_packets",
+            "-show_entries", "packet=stream_index,pts_time,dts_time,size",
+            "-of", "csv=p=0",
+            url.path,
+        ]
+
+        let packetAccumulator = PacketDemandAccumulator(
+            duration: duration, windowDuration: windowDuration, packetTimeOrigin: packetTimeOrigin)
+        let result = try await CapturedProcess.run(
+            executable: ffprobeURL, arguments: arguments, maximumErrorBytes: 64_000,
+            outputPolicy: .stream(packetAccumulator.append), onStarted: onStarted)
+        try Task.checkCancellation()
+
+        guard result.status == 0 else {
+            let message = String(data: result.errorOutput, encoding: .utf8) ?? "ffprobe error"
+            throw AirCillerError.probeFailed(
+                message.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        }
+
+        return packetAccumulator.snapshot
     }
 
     static func packagedHLSProfile(
@@ -172,13 +141,8 @@ enum StreamDemandAnalyzer {
         var totalDuration = 0.0
         var peak = 0.0
         var peakTime = 0.0
-        for (index, video) in videoSegments.enumerated() {
-            let videoBytes = video.isGap ? 0 : try fileSize(outputDirectory.appendingPathComponent(video.fileName))
-            let audioBytes =
-                index < audioSegments.count && !audioSegments[index].isGap
-                ? try fileSize(outputDirectory.appendingPathComponent(audioSegments[index].fileName))
-                : 0
-            let bytes = videoBytes + audioBytes
+        for video in videoSegments {
+            let bytes = try video.mediaBytes(in: outputDirectory)
             totalBytes += bytes
             totalDuration += video.duration
             let rate = bytes * 8 / max(video.duration, 0.001)
@@ -206,7 +170,7 @@ enum StreamDemandAnalyzer {
         var events: [(time: Double, delta: Double)] = []
         var totalBytes = 0.0
         for segment in segments where !segment.isGap {
-            let bytes = try fileSize(directory.appendingPathComponent(segment.fileName))
+            let bytes = try segment.mediaBytes(in: directory)
             let rate = bytes / segment.duration
             totalBytes += bytes
             events.append((segment.startTime, rate))
@@ -306,16 +270,20 @@ enum StreamDemandAnalyzer {
 }
 
 final class PacketDemandAccumulator: @unchecked Sendable {
+    private static let maximumHeaderBytes = 256
     private let lock = NSLock()
     private let duration: Double
     private let windowDuration: Double
+    private let packetTimeOrigin: Double
     private var pending = [UInt8]()
+    private var skippingRemainder = false
     private var bytesByStreamAndWindow: [Int: [Int: Int64]] = [:]
     private var totalBytesByStream: [Int: Int64] = [:]
 
-    init(duration: Double, windowDuration: Double) {
+    init(duration: Double, windowDuration: Double, packetTimeOrigin: Double = 0) {
         self.duration = duration
         self.windowDuration = windowDuration
+        self.packetTimeOrigin = packetTimeOrigin
     }
 
     func append(_ data: Data) {
@@ -327,10 +295,18 @@ final class PacketDemandAccumulator: @unchecked Sendable {
         pending.append(contentsOf: data)
         var start = 0
         for end in offset..<pending.count where pending[end] == UInt8(ascii: "\n") {
-            process(pending[start..<end])
+            if !skippingRemainder { process(pending[start..<end]) }
+            skippingRemainder = false
             start = end + 1
         }
         if start > 0 { pending.removeFirst(start) }
+        // The four numeric CSV fields fit in a short prefix. Side data
+        // after them can span many pipe reads; never buffer a whole packet.
+        if !skippingRemainder, pending.count > Self.maximumHeaderBytes {
+            process(pending[...])
+            skippingRemainder = true
+        }
+        if skippingRemainder { pending.removeAll(keepingCapacity: true) }
         lock.unlock()
     }
 
@@ -350,15 +326,29 @@ final class PacketDemandAccumulator: @unchecked Sendable {
         return analysis
     }
 
-    private func process(_ line: ArraySlice<UInt8>) {
-        // ffprobe can append side data after size. Decode only the numeric fields.
-        let columns = line.split(separator: UInt8(ascii: ","), maxSplits: 4, omittingEmptySubsequences: false)
-        guard columns.count >= 4 else { return }
-        func field(_ index: Int) -> String { String(decoding: columns[index], as: UTF8.self) }
-        guard let streamIndex = Int(field(0)), let size = Int64(field(3)) else { return }
-        let presentationTime = Double(field(1)) ?? Double(field(2))
-        guard let presentationTime, presentationTime.isFinite, presentationTime >= 0,
-            size >= 0, streamIndex >= 0,
+    private func process(_ record: ArraySlice<UInt8>) {
+        // Read four numeric fields without allocating an array per packet.
+        // ffprobe can append arbitrary side data after size.
+        let line = record.prefix(Self.maximumHeaderBytes)
+        let comma = UInt8(ascii: ",")
+        guard let indexEnd = line.firstIndex(of: comma),
+            let ptsEnd = line[(indexEnd + 1)...].firstIndex(of: comma),
+            let dtsEnd = line[(ptsEnd + 1)...].firstIndex(of: comma)
+        else { return }
+        let bytes = line[(dtsEnd + 1)...]
+        let end = bytes.firstIndex(of: comma) ?? bytes.endIndex
+        guard end != bytes.endIndex || line.endIndex == record.endIndex else { return }
+        func field(_ slice: ArraySlice<UInt8>) -> String { String(decoding: slice, as: UTF8.self) }
+        guard let streamIndex = Int(field(line[..<indexEnd])), streamIndex >= 0,
+            let size = Int64(field(bytes[..<end])), size >= 0,
+            let time = Double(field(line[(indexEnd + 1)..<ptsEnd])) ?? Double(field(line[(ptsEnd + 1)..<dtsEnd])),
+            time.isFinite
+        else { return }
+        // ffprobe prints seconds to six decimal places. Subtract the same
+        // container origin for every track and preserve exact window edges.
+        let presentationTime =
+            packetTimeOrigin == 0 ? time : ((time - packetTimeOrigin) * 1_000_000).rounded() / 1_000_000
+        guard presentationTime >= 0,
             let window = Int(exactly: floor(presentationTime / windowDuration))
         else { return }
         let (windowBytes, windowOverflow) = (bytesByStreamAndWindow[streamIndex]?[window] ?? 0)

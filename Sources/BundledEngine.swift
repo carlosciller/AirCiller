@@ -6,6 +6,29 @@ enum BundledEngine {
     static let ffprobeRelativePath = "Engine/ffmpeg/bin/ffprobe"
     static let airPlayPythonRelativePath = "Engine/airplay/python/bin/python3"
 
+    struct AirPlayInstallation {
+        let script: URL
+        let vendor: URL
+        let artwork: URL
+        let python: URL
+    }
+
+    static func airPlayInstallation(resources: URL? = Bundle.main.resourceURL) -> AirPlayInstallation? {
+        guard let resources, let python = airPlayPython(resources: resources) else { return nil }
+        let script = resources.appendingPathComponent("AirCillerAirPlay.py")
+        let vendor = resources.appendingPathComponent("VendorPython", isDirectory: true)
+        let artwork = resources.appendingPathComponent("AirCillerArtwork.png")
+        guard hasType(script, .typeRegular), hasType(vendor, .typeDirectory), hasType(artwork, .typeRegular) else {
+            return nil
+        }
+        return AirPlayInstallation(script: script, vendor: vendor, artwork: artwork, python: python)
+    }
+
+    private static func hasType(_ url: URL, _ type: FileAttributeType, fileManager: FileManager = .default) -> Bool {
+        let attributes = try? fileManager.attributesOfItem(atPath: url.path)
+        return attributes?[.type] as? FileAttributeType == type
+    }
+
     static var isRequired: Bool {
         isRequired(infoDictionary: Bundle.main.infoDictionary)
     }
@@ -58,6 +81,22 @@ enum BundledEngine {
     ) -> URL? {
         guard let resources else { return nil }
         let url = resources.appendingPathComponent(relativePath)
-        return fileManager.isExecutableFile(atPath: url.path) ? url : nil
+        guard fileManager.isExecutableFile(atPath: url.path) else { return nil }
+        let resolved = url.resolvingSymlinksInPath()
+        var root = resources.resolvingSymlinksInPath()
+        var path = relativePath
+        #if AIRCILLER_STANDALONE_TESTS
+            // CLI benchmarks share the verified Engine directory, never a
+            // host binary. Keep the same checks inside that pinned tree.
+            if relativePath.hasPrefix("Engine/ffmpeg/") {
+                root = root.appendingPathComponent("Engine").resolvingSymlinksInPath()
+                path = String(relativePath.dropFirst("Engine/".count))
+            }
+        #endif
+        let directory = root.appendingPathComponent(path).deletingLastPathComponent()
+        guard resolved.deletingLastPathComponent().path == directory.path,
+            hasType(resolved, .typeRegular, fileManager: fileManager)
+        else { return nil }
+        return url
     }
 }

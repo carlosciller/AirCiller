@@ -171,7 +171,14 @@ struct LibraryRecovery {
             let validation = (value as? Data).map { HistoryStore.validation($0, key: key) } ?? .unreadable
             if validation == .valid {
                 do {
-                    try archive.checkpoint(raw, collection: collection)
+                    try archive.checkpoint(raw, collection: collection) {
+                        // Only the validated, still-current preference can prove
+                        // a repair made outside the app. An empty fallback can't.
+                        guard defaults.data(forKey: key) == raw,
+                            let rows = try? JSONSerialization.jsonObject(with: raw) as? [Any]
+                        else { return false }
+                        return !rows.isEmpty
+                    }
                     return nil
                 } catch {
                     return Issue(

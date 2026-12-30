@@ -1,7 +1,58 @@
 import Foundation
 
 enum EpisodePresentationCheck {
+    private static func checkMovieTitles() {
+        let stem = "The.Last.Train.to.San.Sebastián.2026.1080p.WEB-DL.H264.AAC2.0-Example"
+        let movie = MovieTitle(stem: stem)
+        precondition(movie?.name == "The Last Train to San Sebastián" && movie?.year == "2026")
+        precondition(movie?.release.source == "WEB-DL" && movie?.release.group == "Example")
+        precondition(movie?.release.playlistDetail(year: "2026", measuredResolution: nil) == "2026 · Full HD · WEB-DL")
+        let disc = MovieTitle(stem: "The.Last.Train.to.San.Sebastián.2026.2160p.UHD.BluRay.REMUX.HEVC-Another")
+        precondition(disc?.label == movie?.label && disc?.release.source == "Blu-ray REMUX")
+        precondition(disc?.release.playlistDetail(year: "2026", measuredResolution: nil) == "2026 · 4K · REMUX")
+        precondition(disc?.release.playlistDetail(year: "2026", measuredResolution: "720p") == "2026 · 720p · REMUX")
+        for tag in ["WEB-DL", "Blu-ray", "BluRay.DTS-HD", "AMZN.WEB-DL.H264", "WEB-DL-x264"] {
+            let release = MovieTitle(stem: "Example.2020.1080p." + tag)?.release
+            precondition(release?.source != nil && release?.group == nil)
+        }
+        let plain = MovieTitle(stem: "The.WEBRip.Story.2010")
+        precondition(
+            plain?.release.source == nil && plain?.release.playlistDetail(year: "2010", measuredResolution: nil) == nil)
+        precondition(MovieTitle(stem: "Before_Dawn_1998_2160p_WEBRip")?.label == "Before Dawn (1998)")
+        precondition(MovieTitle(stem: "2001.A.Space.Odyssey.1968.1080p.BluRay")?.name == "2001 A Space Odyssey")
+        precondition(MovieTitle(stem: "Blade.Runner.2049.2160p.HEVC")?.name == "Blade Runner 2049")
+        precondition(MovieTitle(stem: "Été.2.0.1080p.x264")?.name == "Été 2.0")
+        precondition(MovieTitle(stem: "Dr. Strangelove (1964) 720p BluRay")?.label == "Dr. Strangelove (1964)")
+        precondition(MovieTitle(stem: "L.A.Confidential.1997.1080p.BluRay")?.name == "L.A. Confidential")
+        precondition(MovieTitle(stem: "Broken.Flowers.2005")?.label == "Broken Flowers (2005)")
+        precondition(MovieTitle(stem: "The.Only.Living.Pickpocket")?.label == "The Only Living Pickpocket")
+        precondition(MovieTitle(stem: "Dune.2021.2160p")?.label == "Dune (2021)")
+        precondition(MovieTitle(stem: "Dune.1984.BluRay.x264")?.label == "Dune (1984)")
+        precondition(MovieTitle(stem: "Dune.2021.2160p.AMZN.WEB-DL.DDP5.1")?.label == "Dune (2021)")
+        precondition(MovieTitle(stem: "An.Extended.Story.2022.1080p.BluRay")?.name == "An Extended Story")
+        for variant in ["Film.2003.Director's.Cut.1080p.BluRay", "Film.2003.1080p.BluRay.Director's.Cut"] {
+            precondition(MovieTitle(stem: variant)?.label == "Film · Director's Cut (2003)")
+        }
+        for ambiguous in ["My.Name", "A film 1080p", "Movie.2024.1080p.Unknown", "Show.1x02.Name.720p.HDTV"] {
+            precondition(MovieTitle(stem: ambiguous) == nil)
+        }
+        var item = QueueMediaItem(path: "/library/\(stem).mkv", title: stem)
+        let recent = RecentMediaItem(
+            path: item.path, title: stem, lastOpened: Date(), lastPosition: 0, duration: 10)
+        precondition(item.readableTitle == "The Last Train to San Sebastián (2026)")
+        precondition(LibraryPreview.queued(item).title == LibraryPreview.recent(recent).title)
+        precondition(item.displayTitle == stem && item.url.lastPathComponent == stem + ".mkv")
+        item.displayTitleOverride = "My.Title.2023.1080p.HDTV"
+        precondition(item.movieTitle == nil)
+        precondition(item.readableTitle == item.displayTitleOverride)
+        item.displayTitleOverride = nil
+        item.seasonID = "/library"
+        precondition(item.movieTitle == nil)
+        precondition(item.readableTitle == stem)
+    }
+
     @MainActor static func run() throws {
+        checkMovieTitles()
         let filename = "Example.Show.S01E01.Let.You.Down.1080p.BluRay.Remux.DTS-HD.MA.5.1.mkv"
         let base = URL(fileURLWithPath: filename).deletingPathExtension().lastPathComponent
         precondition(EpisodePresentation.title(from: base) == "S01E01 · Let You Down")
@@ -37,6 +88,7 @@ enum EpisodePresentationCheck {
         var standalone = original
         standalone.seasonID = nil
         precondition(standalone.displayTitle == base)
+        precondition(standalone.readableTitle == base)
         precondition(EpisodePresentation.sessionTitle(for: original.url, in: [standalone]) == nil)
         standalone.title = "Previously chosen title"
         standalone.seasonID = original.seasonID

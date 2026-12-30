@@ -6,7 +6,6 @@ remux/cache/metadata only, not HDR injection, local AVPlayer or receiver startup
 """
 from pathlib import Path
 import sys
-import tempfile
 
 sys.dont_write_bytecode = True
 from benchmark_bitmap_preparation import ENGINE, PROJECT, run
@@ -14,8 +13,7 @@ import test_storage
 
 
 def campaign():
-    root = Path(tempfile.mkdtemp(prefix="run.", dir=PROJECT / ".build/performance"))
-    test_storage.register_run(PROJECT, root)
+    root = test_storage.new_benchmark(PROJECT)
     library = len(sys.argv) == 3 and sys.argv[1] == "--library"
     movie = Path(sys.argv[2]).resolve(strict=True) if library else root / "source.mkv"
     if library and (not movie.is_file() or movie.stat().st_size > 12 * 1024**3):
@@ -26,7 +24,7 @@ def campaign():
         run([Path(sys.argv[1]).resolve(strict=True), "-v", "error", "-f", "lavfi", "-i",
              "testsrc2=duration=20:size=1280x720:rate=24", "-f", "lavfi", "-i", "sine=frequency=880",
              "-t", "20", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-c:a", "aac", movie])
-    names = ["Localization", "AirCillerError", "ProcessDataBuffer", "CancellableProcess", "BundledEngine",
+    names = ["Localization", "AirCillerError", "ProcessDataBuffer", "CancellableProcess", "CapturedProcess", "BundledEngine",
              "MediaModels", "MediaFileTypes", "MediaProbeService", "ExternalVobSub", "HLSAudioTimelineInfo", "PreparedMediaCache",
              "DirectPreparationCache", "VODCommandBuilder"]
     tool = root / "benchmark"

@@ -13,10 +13,12 @@ struct HLSSubtitlePreparationSmokeTest {
         defer { try? FileManager.default.removeItem(at: root) }
 
         try verifySeekRefresh(root: root)
+        try verifyMalformedCueTiming(root: root)
         try await verifyTextPreparation(root: root, ffmpeg: ffmpeg)
         try verifyBitmapDuration(root: root)
         try verifyIncompletePlaylist(root: root)
         try await verifyCancellation(root: root)
+        try await verifyUnavailableSubtitle(root: root, ffmpeg: ffmpeg)
         try await verifyFailureCleanup(root: root)
         print(
             "HLS subtitle staging: text/ASS timing, exact VOD boundaries, bitmap duration, cancellation and cleanup: OK"
@@ -63,6 +65,10 @@ struct HLSSubtitlePreparationSmokeTest {
             guard starts == starts.sorted() else { throw Failure.seekRefresh }
         }
 
+        // A retry must replace the file rather than truncate any existing links.
+        let previous = root.appendingPathComponent("previous-subtitles.vtt")
+        try FileManager.default.linkItem(
+            at: directory.appendingPathComponent("subtitles-00000000.vtt"), to: previous)
         // In-cue timestamps have their own presentation semantics; leave them intact.
         let timed = HLSSubtitleContent(
             track: content.track,
@@ -71,9 +77,24 @@ struct HLSSubtitlePreparationSmokeTest {
         try SubtitleService.finalizeHLSContent(
             timed, delay: 0, videoPlaylistURL: playlist, outputDirectory: directory)
         guard
+            try String(contentsOf: previous, encoding: .utf8) == first,
             try read(directory, "subtitles-00000000.vtt").contains(
                 "00:00:01.000 --> 00:00:11.000\nBefore <00:00:04.000>after")
         else { throw Failure.seekRefresh }
+    }
+
+    private static func verifyMalformedCueTiming(root: URL) throws {
+        let directory = try makeDirectory(root, "bad-time")
+        let playlist = try makePlaylist(directory)
+        let content = HLSSubtitleContent(
+            track: makeTrack(codec: "webvtt", source: root.appendingPathComponent("bad-time.vtt")),
+            webVTT: "WEBVTT\n\n00:00:00.500 --> 100000000000000000:00:00.000\nSkip <00:00:02.000>this\n\n"
+                + "00:00:04.000 --> 00:00:04.500\nKeep this\n",
+            bitmapDuration: nil)
+        try SubtitleService.finalizeHLSContent(
+            content, delay: 0, videoPlaylistURL: playlist, outputDirectory: directory)
+        let first = try read(directory, "subtitles-00000000.vtt")
+        guard first.contains("Keep this"), !first.contains("Skip") else { throw Failure.malformedCue }
     }
 
     private static func verifyTextPreparation(root: URL, ffmpeg: URL) async throws {
@@ -237,6 +258,11 @@ struct HLSSubtitlePreparationSmokeTest {
             "#EXTM3U\n#EXTINF:6,\nvideo.m4s\n",
             "#EXTM3U\n#EXTINF:nan,\nvideo.m4s\n#EXT-X-ENDLIST\n",
             "#EXTM3U\n#EXTINF:-1,\nvideo.m4s\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXTINF:1e90,\nvideo.m4s\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXTINF:6,\nvideo.m4s\n#EXTINF:6,\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXTINF:6,\n#EXTINF:1,\nvideo.m4s\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXTINF:6,\nvideo.m4s\nother.m4s\n#EXT-X-ENDLIST\n",
+            "#EXTM3U\n#EXTINF:6,\n../unrelated.m4s\n#EXT-X-ENDLIST\n",
         ] {
             try invalid.write(to: playlist, atomically: true, encoding: .utf8)
             do {
@@ -250,23 +276,54 @@ struct HLSSubtitlePreparationSmokeTest {
         }
     }
 
+    private static func verifyUnavailableSubtitle(root: URL, ffmpeg: URL) async throws {
+        let directory = try makeDirectory(root, "unavailable")
+        let absent = directory.appendingPathComponent("private-name.srt")
+        do {
+            _ = try await SubtitleService.materializeHLSContent(
+                track: makeTrack(codec: "subrip", source: absent), videoURL: absent, videoDuration: 12,
+                outputDirectory: directory, ffmpegURL: ffmpeg)
+            throw Failure.acceptedFailedExtraction
+        } catch AirCillerError.subtitlePreparationFailed(let message) {
+            guard !message.contains(absent.lastPathComponent), !message.contains(root.path),
+                message
+                    == L10n.text("el archivo de subtítulos ya no se puede leer. Vuelve a añadirlo o elige otra pista.")
+            else {
+                throw Failure.exposedSourcePath
+            }
+        }
+        guard try rawFiles(in: directory).isEmpty else { throw Failure.retainedTemporaryFile }
+    }
+
     private static func verifyFailureCleanup(root: URL) async throws {
         let directory = try makeDirectory(root, "failure")
         let helper = root.appendingPathComponent("failing-extractor")
-        try """
-        #!/bin/sh
-        for argument in "$@"; do output="$argument"; done
-        printf 'partial subtitle' > "$output"
-        exit 1
-        """.write(to: helper, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
-        do {
-            _ = try await SubtitleService.materializeHLSContent(
-                track: makeTrack(codec: "subrip", source: helper), videoURL: helper, videoDuration: 12,
-                outputDirectory: directory, ffmpegURL: helper)
-            throw Failure.acceptedFailedExtraction
-        } catch AirCillerError.subtitlePreparationFailed {}
-        guard try rawFiles(in: directory).isEmpty else { throw Failure.retainedTemporaryFile }
+        for (stderr, expected) in [
+            ("", "no se pudo extraer esta pista. Elige otra o añade un archivo de subtítulos."),
+            (
+                "Private filename: No space left on device",
+                "no queda espacio en el Mac. Libera espacio y vuelve a intentarlo."
+            ),
+            ("Private dialogue", "no se pudo extraer esta pista. Elige otra o añade un archivo de subtítulos."),
+        ] {
+            try """
+            #!/bin/sh
+            for argument in "$@"; do output="$argument"; done
+            printf 'partial subtitle' > "$output"
+            printf '%s' '\(stderr)' >&2
+            exit 1
+            """.write(to: helper, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+            do {
+                _ = try await SubtitleService.materializeHLSContent(
+                    track: makeTrack(codec: "subrip", source: helper), videoURL: helper, videoDuration: 12,
+                    outputDirectory: directory, ffmpegURL: helper)
+                throw Failure.acceptedFailedExtraction
+            } catch AirCillerError.subtitlePreparationFailed(let message) {
+                guard message == L10n.text(expected) else { throw Failure.missingFailureReason }
+            }
+            guard try rawFiles(in: directory).isEmpty else { throw Failure.retainedTemporaryFile }
+        }
     }
 
     private static func makeDirectory(_ root: URL, _ name: String) throws -> URL {
@@ -316,9 +373,9 @@ struct HLSSubtitlePreparationSmokeTest {
     private enum Failure: Error {
         case missingPinnedEngine, prematureOutput, negativeDelayOutput, segmentTimeline
         case textGoldenOutput(String)
-        case seekRefresh
+        case seekRefresh, malformedCue
         case assMaterializationOutput, assSegmentOutput, acceptedEstimatedBitmapDuration
-        case acceptedIncompletePlaylist
+        case acceptedIncompletePlaylist, missingFailureReason, exposedSourcePath
         case extractionDidNotStart, ignoredCancellation, retainedTemporaryFile, acceptedFailedExtraction
     }
 }

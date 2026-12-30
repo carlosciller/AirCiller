@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import statistics
 import sys
-import tempfile
 import time
 
 sys.dont_write_bytecode = True
@@ -20,9 +19,7 @@ def campaign():
     attachment_mib = int(sys.argv[2]) if len(sys.argv) > 2 else 24
     if not 0 <= attachment_mib <= 24:
         raise ValueError("Attachment size must be between 0 and 24 MiB")
-    (PROJECT / ".build/performance").mkdir(exist_ok=True)
-    root = Path(tempfile.mkdtemp(prefix="run.", dir=PROJECT / ".build/performance"))
-    test_storage.register_run(PROJECT, root)
+    root = test_storage.new_benchmark(PROJECT)
     font = root / "attachment.bin"
     font.write_bytes(bytes(range(256)) * (attachment_mib * 1024 * 1024 // 256))
     source = root / "attached.mkv"

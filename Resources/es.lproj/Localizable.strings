@@ -219,8 +219,6 @@
 "Orden aceptada · %@" = "Orden aceptada · %@";
 "En pausa en %@" = "En pausa en %@";
 "AirPlay detenido" = "AirPlay detenido";
-"El motor AirPlay se cerró antes de reproducir: %@" = "El motor AirPlay se cerró antes de reproducir: %@";
-"El emparejamiento se cerró: %@" = "El emparejamiento se cerró: %@";
 "El emparejamiento se cerró antes de ser confirmado (código %lld)." = "El emparejamiento se cerró antes de ser confirmado (código %lld).";
 "Verificando credencial HAP" = "Verificando credencial HAP";
 "Credencial HAP aceptada" = "Credencial HAP aceptada";
@@ -248,15 +246,8 @@
 "No se pudo publicar la carátula en Ahora suena; la película seguirá reproduciéndose." = "No se pudo publicar la carátula en Ahora suena; la película seguirá reproduciéndose.";
 "El código de autorización ha caducado. Vuelve a intentarlo para mostrar uno nuevo." = "El código de autorización ha caducado. Vuelve a intentarlo para mostrar uno nuevo.";
 "Este receptor no anuncia vídeo AirPlay 2; AirCiller no utilizará un protocolo antiguo." = "Este receptor no anuncia vídeo AirPlay 2; AirCiller no utilizará un protocolo antiguo.";
-"El Apple TV exige autenticación o emparejamiento para este Mac. Detalle técnico: %@." = "El Apple TV exige autenticación o emparejamiento para este Mac. Detalle técnico: %@.";
-"El Apple TV rechazó el stream de control AirPlay 2 (HTTP %@)." = "El Apple TV rechazó el stream de control AirPlay 2 (HTTP %@).";
-"No se encontró ningún servicio AirPlay en %@." = "No se encontró ningún servicio AirPlay en %@.";
-"Apple TV rechazó el cambio de reproducción (HTTP %@)" = "Apple TV rechazó el cambio de reproducción (HTTP %@)";
-"Apple TV rechazó el salto (HTTP %@)" = "Apple TV rechazó el salto (HTTP %@)";
-"Apple TV devolvió HTTP %@" = "Apple TV devolvió HTTP %@";
-"Apple TV rechazó la orden AirPlay 2 (HTTP %@)" = "Apple TV rechazó la orden AirPlay 2 (HTTP %@)";
-"El Apple TV aceptó el código, pero rechazó la credencial nueva al verificarla: %@" = "El Apple TV aceptó el código, pero rechazó la credencial nueva al verificarla: %@";
-"El Apple TV aceptó el código, pero rechazó la credencial nueva al verificarla." = "El Apple TV aceptó el código, pero rechazó la credencial nueva al verificarla.";
+"El receptor exige autenticación para este Mac." = "El receptor exige autenticación para este Mac.";
+"No se pudo completar la operación de AirPlay. Vuelve a intentarlo." = "No se pudo completar la operación de AirPlay. Vuelve a intentarlo.";
 "El motor AirPlay terminó con el código %lld." = "El motor AirPlay terminó con el código %lld.";
 "Comprobando red…" = "Comprobando red…";
 "Wi‑Fi preparado" = "Wi‑Fi preparado";
@@ -316,6 +307,7 @@
 "Conservando Dolby Vision/HDR y colocando la duración y el índice al principio del MP4." = "Conservando Dolby Vision/HDR y colocando la duración y el índice al principio del MP4.";
 "Comprobando HDR y subtítulos…" = "Comprobando HDR y subtítulos…";
 "Verificando duración, vídeo, audio y pista de texto dentro del MP4." = "Verificando duración, vídeo, audio y pista de texto dentro del MP4.";
+"Los metadatos superan el límite de análisis de %lld MiB." = "Los metadatos superan el límite de análisis de %lld MiB.";
 "El MP4 preparado no conserva los metadatos Dolby Vision." = "El MP4 preparado no conserva los metadatos Dolby Vision.";
 "El MP4 preparado no conserva los metadatos HDR." = "El MP4 preparado no conserva los metadatos HDR.";
 "El MP4 preparado dura %@, no %@." = "El MP4 preparado dura %@, no %@.";
@@ -352,7 +344,10 @@
 "Para preparar esta película hacen falta aproximadamente %@ libres; ahora hay %@. AirCiller no modificará ni recodificará el archivo original." = "Para preparar esta película hacen falta aproximadamente %@ libres; ahora hay %@. AirCiller no modificará ni recodificará el archivo original.";
 "No se encuentra FFmpeg. Instálalo con Homebrew para usar AirCiller." = "No se encuentra FFmpeg. Instálalo con Homebrew para usar AirCiller.";
 "No se encuentra ffprobe. Se instala junto con FFmpeg." = "No se encuentra ffprobe. Se instala junto con FFmpeg.";
-"No se pudo leer el archivo: %@" = "No se pudo leer el archivo: %@";
+"Comprueba que el archivo siga en su ubicación y que la unidad esté conectada." = "Comprueba que el archivo siga en su ubicación y que la unidad esté conectada.";
+"No tienes permiso para leer este archivo. Revisa sus permisos en el Finder." = "No tienes permiso para leer este archivo. Revisa sus permisos en el Finder.";
+"No se reconoce el formato. Comprueba si terminó la descarga o la copia." = "No se reconoce el formato. Comprueba si terminó la descarga o la copia.";
+"No se pudo leer el archivo. Comprueba que esté disponible y vuelve a intentarlo." = "No se pudo leer el archivo. Comprueba que esté disponible y vuelve a intentarlo.";
 "El archivo no contiene ninguna pista de vídeo." = "El archivo no contiene ninguna pista de vídeo.";
 "El motor se detuvo antes de completar la película." = "El motor se detuvo antes de completar la película.";
 "El motor se detuvo: %@" = "El motor se detuvo: %@";
@@ -376,24 +371,27 @@
 "La lista de vídeo no está cerrada como VOD." = "La lista de vídeo no está cerrada como VOD.";
 "La duración preparada (%@) no coincide con el archivo (%@)." = "La duración preparada (%@) no coincide con el archivo (%@).";
 "Falta la cabecera multimedia del vídeo." = "Falta la cabecera multimedia del vídeo.";
-"Falta el segmento de vídeo %@." = "Falta el segmento de vídeo %@.";
+"El segmento %@ falta o está dañado. Vuelve a preparar la película." = "El segmento %@ falta o está dañado. Vuelve a preparar la película.";
 "Falta la lista maestra del VOD." = "Falta la lista maestra del VOD.";
 "La lista de audio no está cerrada como VOD." = "La lista de audio no está cerrada como VOD.";
 "La pista de audio no cubre la duración completa de la película." = "La pista de audio no cubre la duración completa de la película.";
 "Vídeo y audio no terminan en el mismo instante." = "Vídeo y audio no terminan en el mismo instante.";
 "Falta la cabecera multimedia del audio." = "Falta la cabecera multimedia del audio.";
-"Falta el segmento de audio %@." = "Falta el segmento de audio %@.";
+"La lista contiene una referencia de archivo no válida." = "La lista contiene una referencia de archivo no válida.";
 "La pista de subtítulos no está cerrada como VOD." = "La pista de subtítulos no está cerrada como VOD.";
 "Los subtítulos no cubren todos los segmentos de la película." = "Los subtítulos no cubren todos los segmentos de la película.";
 "Los subtítulos no están alineados con el vídeo." = "Los subtítulos no están alineados con el vídeo.";
 "Un segmento WebVTT no contiene su mapa temporal." = "Un segmento WebVTT no contiene su mapa temporal.";
-"No se pudo medir el segmento %@." = "No se pudo medir el segmento %@.";
-"La rendition no tiene una duración válida." = "La rendition no tiene una duración válida.";
+"La pista no tiene una duración válida." = "La pista no tiene una duración válida.";
+"La tasa de bits del vídeo o del audio no es válida." = "La tasa de bits del vídeo o del audio no es válida.";
 "No se pudo alinear el final de vídeo y audio." = "No se pudo alinear el final de vídeo y audio.";
-"La corrección temporal de la última rendition no es válida." = "La corrección temporal de la última rendition no es válida.";
+"No se pudo ajustar la duración final de la pista." = "No se pudo ajustar la duración final de la pista.";
 "El vídeo no permite crear la pista de navegación rápida que exige Apple TV." = "El vídeo no permite crear la pista de navegación rápida que exige Apple TV.";
 "No se encontró la pista de subtítulos elegida." = "No se encontró la pista de subtítulos elegida.";
-"FFmpeg no pudo preparar los subtítulos." = "FFmpeg no pudo preparar los subtítulos.";
+"el archivo de subtítulos ya no se puede leer. Vuelve a añadirlo o elige otra pista." = "el archivo de subtítulos ya no se puede leer. Vuelve a añadirlo o elige otra pista.";
+"no se puede leer la película. Comprueba su ubicación y vuelve a abrirla." = "no se puede leer la película. Comprueba su ubicación y vuelve a abrirla.";
+"no queda espacio en el Mac. Libera espacio y vuelve a intentarlo." = "no queda espacio en el Mac. Libera espacio y vuelve a intentarlo.";
+"no se pudo extraer esta pista. Elige otra o añade un archivo de subtítulos." = "no se pudo extraer esta pista. Elige otra o añade un archivo de subtítulos.";
 "Capítulo %lld" = "Capítulo %lld";
 "No se encontró una dirección de red local. Conecta el Mac y el Apple TV a la misma red." = "No se encontró una dirección de red local. Conecta el Mac y el Apple TV a la misma red.";
 "El servidor local se canceló antes de iniciarse." = "El servidor local se canceló antes de iniciarse.";
@@ -402,7 +400,7 @@
 "No hay segmentos para medir el caudal del stream." = "No hay segmentos para medir el caudal del stream.";
 "No se pudo medir %@." = "No se pudo medir %@.";
 "AirCiller está preparando o enviando una película al Apple TV." = "AirCiller está preparando o enviando una película al Apple TV.";
-"La rendition no contiene segmentos para calcular su ancho de banda." = "La rendition no contiene segmentos para calcular su ancho de banda.";
+"La pista no contiene segmentos para calcular la tasa de bits." = "La pista no contiene segmentos para calcular la tasa de bits.";
 
 /* Native playlist menu */
 "Mover arriba" = "Mover arriba";
@@ -455,7 +453,6 @@
 "Apple Vision reconoce esta pista en el Mac. AirCiller guarda el texto en caché como WebVTT seleccionable, con los mismos tiempos y posiciones aproximadas. El vídeo no se modifica." = "Apple Vision reconoce esta pista en el Mac. AirCiller guarda el texto en caché como WebVTT seleccionable, con los mismos tiempos y posiciones aproximadas. El vídeo no se modifica.";
 "En WebVTT, AirCiller conserva posición, alineación y formato básico. En MP4 HDR y con karaoke, movimiento, rotación o dibujos ASS, el estilo se simplifica." = "En WebVTT, AirCiller conserva posición, alineación y formato básico. En MP4 HDR y con karaoke, movimiento, rotación o dibujos ASS, el estilo se simplifica.";
 "Subtítulos en caché" = "Subtítulos en caché";
-"Espacio usado" = "Espacio usado";
 "%@ de %@" = "%@ de %@";
 "Límite" = "Límite";
 "Vaciar caché de subtítulos" = "Vaciar caché de subtítulos";
@@ -464,7 +461,7 @@
 "Películas en caché" = "Películas en caché";
 "Desactivada" = "Desactivada";
 "Vaciar caché de películas" = "Vaciar caché de películas";
-"AirCiller los elimina al detener la reproducción. Si la app se cerró de forma inesperada, puedes borrarlos aquí." = "AirCiller los elimina al detener la reproducción. Si la app se cerró de forma inesperada, puedes borrarlos aquí.";
+"Al detener la reproducción, AirCiller los elimina automáticamente." = "Al detener la reproducción, AirCiller los elimina automáticamente.";
 "No se pudo leer el tamaño de la caché de películas." = "No se pudo leer el tamaño de la caché de películas.";
 "El límite se ha guardado, pero no se pudo completar la limpieza de la caché." = "El límite se ha guardado, pero no se pudo completar la limpieza de la caché.";
 "No se pudo vaciar la caché de películas. Vuelve a intentarlo." = "No se pudo vaciar la caché de películas. Vuelve a intentarlo.";
@@ -657,6 +654,7 @@
 "Importación cancelada" = "Importación cancelada";
 "Añadiendo archivos…" = "Añadiendo archivos…";
 "%lld archivos añadidos" = "%lld archivos añadidos";
+"%lld elemento revisado" = "%lld elemento revisado";
 "%lld elementos revisados" = "%lld elementos revisados";
 "%@: formato no compatible" = "%@: formato no compatible";
 "Detalles de importación" = "Detalles de importación";
@@ -745,6 +743,12 @@
 "Texto seleccionable en MP4" = "Texto seleccionable en MP4";
 "WebVTT seleccionable" = "WebVTT seleccionable";
 "Archivo y pistas" = "Archivo y pistas";
+"Contenedor" = "Contenedor";
+"Bitrate" = "Bitrate";
+"Tamaño" = "Tamaño";
+"Fuente" = "Fuente";
+"Grupo de release" = "Grupo de release";
+"Según el nombre de archivo" = "Según el nombre de archivo";
 "Preparación elegida" = "Preparación elegida";
 "Preparación completada en este Mac" = "Preparación completada en este Mac";
 "Paquete" = "Paquete";
@@ -857,6 +861,7 @@
 "No se pudo conectar con %@. Comprueba que está en la misma red." = "No se pudo conectar con %@. Comprueba que está en la misma red.";
 "%@ aceptó el código, pero no confirmó el acceso. No se guardó la nueva autorización." = "%@ aceptó el código, pero no confirmó el acceso. No se guardó la nueva autorización.";
 "%@ no confirmó el emparejamiento. Inténtalo de nuevo o elige otro destino." = "%@ no confirmó el emparejamiento. Inténtalo de nuevo o elige otro destino.";
+"%@ rechazó la orden. Pulsa Reproducir para volver a conectar." = "%@ rechazó la orden. Pulsa Reproducir para volver a conectar.";
 "Se perdió el control de %@. Comprueba la conexión y vuelve a reproducir." = "Se perdió el control de %@. Comprueba la conexión y vuelve a reproducir.";
 "%@ está preparando la reproducción…" = "%@ está preparando la reproducción…";
 "El receptor no indicó el motivo. Vuelve a intentarlo o elige otro destino." = "El receptor no indicó el motivo. Vuelve a intentarlo o elige otro destino.";
@@ -871,8 +876,7 @@
 "Solo se prueba el idioma alternativo si no hay una pista válida en el principal." = "Solo se prueba el idioma alternativo si no hay una pista válida en el principal.";
 "Estas preferencias se aplican al abrir otro vídeo." = "Estas preferencias se aplican al abrir otro vídeo.";
 "AirCiller pide permiso para convertir el audio. El permiso solo cubre la misma conversión al avanzar por la playlist y termina al detener la sesión o elegir otro vídeo." = "AirCiller pide permiso para convertir el audio. El permiso solo cubre la misma conversión al avanzar por la playlist y termina al detener la sesión o elegir otro vídeo.";
-"Con las mismas pistas, AirCiller puede reutilizar la copia preparada. Si falta espacio, retira primero las menos recientes." = "Con las mismas pistas, AirCiller puede reutilizar la copia preparada. Si falta espacio, retira primero las menos recientes.";
-"Las copias que superan el límite no se guardan." = "Las copias que superan el límite no se guardan.";
+"AirCiller reutiliza las copias con las mismas pistas. Las que superan el límite no se guardan." = "AirCiller reutiliza las copias con las mismas pistas. Las que superan el límite no se guardan.";
 "Incluye los subtítulos descargados y los que ha reconocido el Mac. Los originales se conservan." = "Incluye los subtítulos descargados y los que ha reconocido el Mac. Los originales se conservan.";
 "El tamaño y la posición dependen de los ajustes del receptor." = "El tamaño y la posición dependen de los ajustes del receptor.";
 "Abrir vídeo o carpeta" = "Abrir vídeo o carpeta";

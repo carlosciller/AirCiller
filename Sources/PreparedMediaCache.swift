@@ -181,10 +181,10 @@ actor PreparedMediaCache {
             var stagedNames: [String] = []
             for file in files {
                 try Task.checkCancellation()
-                let source = entry.appendingPathComponent(file.name)
+                let source = entry.appendingPathComponent(file.name, isDirectory: false)
                 let metadata = Self.isPlaylist(file.name)
                 let staged = key.directFile || metadata
-                let target = (staged ? temporary : directory).appendingPathComponent(file.name)
+                let target = (staged ? temporary : directory).appendingPathComponent(file.name, isDirectory: false)
                 if metadata {
                     try FileManager.default.copyItem(at: source, to: target)
                 } else {
@@ -197,8 +197,9 @@ actor PreparedMediaCache {
             guard key.isCurrent else { throw CacheError.changedSource }
             for name in stagedNames {
                 try Task.checkCancellation()
-                let target = directory.appendingPathComponent(name)
-                try FileManager.default.moveItem(at: temporary.appendingPathComponent(name), to: target)
+                let target = directory.appendingPathComponent(name, isDirectory: false)
+                let source = temporary.appendingPathComponent(name, isDirectory: false)
+                try FileManager.default.moveItem(at: source, to: target)
                 created.append(target)
             }
             try Task.checkCancellation()
@@ -233,7 +234,7 @@ actor PreparedMediaCache {
             var bytes: Int64 = 0
             for name in names.sorted() {
                 try Task.checkCancellation()
-                let file = directory.appendingPathComponent(name)
+                let file = directory.appendingPathComponent(name, isDirectory: false)
                 let attributes = try Self.regularFile(file)
                 guard attributes.st_size > 0, attributes.st_size <= limitBytes - bytes else { return false }
                 bytes += attributes.st_size
@@ -266,8 +267,8 @@ actor PreparedMediaCache {
             staging = temporary
             for file in files {
                 try Task.checkCancellation()
-                let source = directory.appendingPathComponent(file.name)
-                let target = temporary.appendingPathComponent(file.name)
+                let source = directory.appendingPathComponent(file.name, isDirectory: false)
+                let target = temporary.appendingPathComponent(file.name, isDirectory: false)
                 if Self.isPlaylist(file.name) {
                     try FileManager.default.copyItem(at: source, to: target)
                 } else {
@@ -435,7 +436,7 @@ actor PreparedMediaCache {
         for file in manifest.files {
             try Task.checkCancellation()
             guard Self.isCachedName(file.name, key: key), names.insert(file.name).inserted,
-                file.size > 0, try Self.matches(file, url: entry.appendingPathComponent(file.name))
+                file.size > 0, try Self.matches(file, url: entry.appendingPathComponent(file.name, isDirectory: false))
             else { throw CacheError.invalidManifest }
         }
         guard try cachedNames(in: entry, key: key) == names else {
@@ -474,7 +475,7 @@ actor PreparedMediaCache {
 
     private func playlistNames(in directory: URL, rendition: String, adjusted: Bool) throws -> Set<String> {
         let name = "\(rendition).m3u8"
-        let data = try Self.readPlaylist(directory.appendingPathComponent(name))
+        let data = try Self.readPlaylist(directory.appendingPathComponent(name, isDirectory: false))
         guard let text = String(data: data, encoding: .utf8) else { throw CacheError.invalidPlaylist }
         let lines = text.split(whereSeparator: \.isNewline).map(String.init)
         guard lines.first == "#EXTM3U", lines.last == "#EXT-X-ENDLIST",
@@ -540,8 +541,15 @@ actor PreparedMediaCache {
     }
 
     private func ensureRoot(create: Bool) throws {
+        let parent = rootDirectory.deletingLastPathComponent()
+        if create && !Self.itemExists(parent) {
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        }
+        // Check the app-owned directory before creating PreparedHLS beneath it.
+        // Checking the leaf alone can admit media through a linked parent.
+        try Self.requireDirectory(parent)
         if create && !Self.itemExists(rootDirectory) {
-            try FileManager.default.createDirectory(at: rootDirectory, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: rootDirectory, withIntermediateDirectories: false)
         }
         try Self.requireDirectory(rootDirectory)
     }
@@ -553,7 +561,7 @@ actor PreparedMediaCache {
     private func removeEntry(_ entry: URL) throws {
         // Standardize both paths now: before a cache exists, Foundation can keep
         // /private/var; once created, the same URL can standardize to /var.
-        try Self.requireDirectory(rootDirectory)
+        try ensureRoot(create: false)
         guard entry.deletingLastPathComponent().standardizedFileURL.path == rootDirectory.standardizedFileURL.path,
             Self.isEntryName(entry.lastPathComponent)
         else { throw CacheError.invalidDirectory }

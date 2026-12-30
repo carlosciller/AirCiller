@@ -212,9 +212,12 @@ struct ContentView: View {
                 .foregroundStyle(coordinator.hasError ? Color.orange : Color.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             let filename = coordinator.selectedURL?.lastPathComponent ?? ""
+            let stem = coordinator.selectedURL?.deletingPathExtension().lastPathComponent ?? ""
+            let unavailable = coordinator.unavailableSessionItem
+            let movie = unavailable == nil ? MovieTitle(stem: stem) : nil
             let title =
-                coordinator.unavailableSessionItem?.displayTitle
-                ?? coordinator.selectedURL?.deletingPathExtension().lastPathComponent ?? ""
+                unavailable?.readableTitle
+                ?? (coordinator.probeInfo == nil ? movie?.label : movie?.name) ?? stem
             Group {
                 if let episode = coordinator.sessionEpisode {
                     VStack(alignment: .leading, spacing: 3) {
@@ -230,17 +233,28 @@ struct ContentView: View {
                     Text.selectableFilename(title)
                         .font(.title.weight(.semibold))
                         .lineLimit(3)
-                        .truncationMode(.middle)
+                        .truncationMode(movie == nil ? .middle : .tail)
                         .accessibilityLabel(filename)
                 }
             }
             .help(filename)
+            .copyFilenameMenu(filename)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
-            if coordinator.probeInfo != nil {
-                Text(sessionMetadata)
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let probe = coordinator.probeInfo {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: sessionMetadata(year: movie?.year))
+                        .font(.callout)
+                    let format = [
+                        coordinator.selectedURL.flatMap { probe.containerLabel(for: $0) },
+                        movie?.release.source, probe.videoLabel, probe.sizeLabel,
+                    ].compactMap { $0 }.joined(separator: " · ")
+                    Text(verbatim: format)
+                        .font(.subheadline)
+                        .help(filename)
+                }
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
             if coordinator.selectedAudio != nil,
                 coordinator.audioOutputMode != .original || coordinator.selectedAudio?.canPassThrough == false
@@ -280,10 +294,11 @@ struct ContentView: View {
             && coordinator.discoveryStartTime == nil
     }
 
-    private var sessionMetadata: String {
+    private func sessionMetadata(year: String?) -> String {
         var parts = coordinator.mediaBadges
             .filter { ["resolution", "dynamic-range"].contains($0.id) }
             .map { L10n.text($0.value) }
+        if let year { parts.insert(year, at: 0) }
         if let audio = coordinator.selectedAudio {
             parts.append(audio.sessionSummary(outputMode: coordinator.audioOutputMode))
         } else {
@@ -666,6 +681,7 @@ struct ContentView: View {
                 .truncationMode(.middle)
                 .fixedSize(horizontal: false, vertical: true)
                 .help(filename)
+                .copyFilenameMenu(filename)
                 .accessibilityLabel(preview.title)
                 .accessibilityValue(filename)
         }

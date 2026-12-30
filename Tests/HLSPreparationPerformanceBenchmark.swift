@@ -322,7 +322,8 @@ struct HLSPreparationPerformanceBenchmark {
                     else { throw Failure("No compatible original audio track") }
                     let demandMonitor = try ResourceMonitor()
                     let demandStart = ContinuousClock.now
-                    _ = try await StreamDemandAnalyzer.analyze(url: input, duration: probe.duration)
+                    _ = try await StreamDemandAnalyzer.analyze(
+                        url: input, duration: probe.duration, packetTimeOrigin: probe.packetTimeOrigin)
                     let demandSeconds = seconds(demandStart.duration(to: .now))
                     let demandResources = try await demandMonitor.finish()
                     let served = directory.appendingPathComponent("served-\(repetition)-\(mode)")

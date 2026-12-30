@@ -3,6 +3,17 @@ import Foundation
 @main
 struct BitmapTimelineSmokeTest {
     static func main() async throws {
+        let canvas = URL(fileURLWithPath: "/synthetic/AirCiller-Canvas-Probe.mkv")
+        if CommandLine.arguments.last == canvas.path,
+            CommandLine.arguments.contains("stream=width,height")
+        {
+            // More than the pipe can buffer. Waiting for exit before reading
+            // this valid ffprobe document would leave both processes waiting.
+            FileHandle.standardOutput.write(Data(repeating: 32, count: 512 * 1_024))
+            print(#"{"programs":[{"streams":[{"width":16,"height":9}]}],"streams":[{"width":1280,"height":720}]}"#)
+            return
+        }
+        try await verifyLargeCanvasResponse(canvas)
         for origin in ["3601.400", "1.4", "0", "-0.5"] {
             let data = Data(
                 "{\"format\":{\"format_name\":\"mpegts\"},\"streams\":[{\"start_time\":\"\(origin)\"}]}".utf8)
@@ -128,6 +139,8 @@ struct BitmapTimelineSmokeTest {
             let cached = directory.appendingPathComponent(
                 PGSSubtitleConverter.cacheFileName(track: track, videoURL: movie, videoDuration: 100))
             try vtt.write(to: cached, atomically: true, encoding: .utf8)
+            let futureDate = Date().addingTimeInterval(600)
+            try FileManager.default.setAttributes([.modificationDate: futureDate], ofItemAtPath: cached.path)
             // The source is intentionally not media. Any attempt to re-render
             // rather than reuse the prepared track fails this check.
             for _ in 0..<2 {
@@ -137,6 +150,19 @@ struct BitmapTimelineSmokeTest {
                     throw Failure.cacheDuration
                 }
             }
+            let refreshed = try FileManager.default.attributesOfItem(atPath: cached.path)
+            guard let touched = refreshed[.modificationDate] as? Date, touched < futureDate else {
+                throw Failure.timeline
+            }
+            let movieAttributes = try FileManager.default.attributesOfItem(atPath: movie.path)
+            guard let modified = movieAttributes[.modificationDate] as? Date else { throw Failure.timeline }
+            try Data([2]).write(to: movie, options: .atomic)
+            try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: movie.path)
+            do {
+                _ = try await PGSSubtitleConverter.convert(
+                    track: track, videoURL: movie, videoDuration: 100, cacheDirectory: directory)
+                throw Failure.replacedSource
+            } catch is AirCillerError {}
             // The one-byte movie cannot be decoded. A damaged entry must fall
             // through to extraction, never return previously recognized text.
             for damaged in [
@@ -160,6 +186,28 @@ struct BitmapTimelineSmokeTest {
             let result = try await PGSSubtitleConverter.convert(
                 track: track, videoURL: movie, videoDuration: 100, cacheDirectory: directory)
             guard result.usedCache, result.webVTT == legacy else { throw Failure.cacheDuration }
+            // A linked cache entry must not expose another file's captions or
+            // refresh that file's timestamp, even if it is valid OCR output.
+            let original = directory.appendingPathComponent("\(codec)-original.vtt")
+            try FileManager.default.moveItem(at: cached, to: original)
+            let saved = Date(timeIntervalSinceNow: 300).timeIntervalSince1970.rounded()
+            let untouched = Date(timeIntervalSince1970: saved)
+            try FileManager.default.setAttributes([.modificationDate: untouched], ofItemAtPath: original.path)
+            for symbolic in [true, false] {
+                if symbolic {
+                    try FileManager.default.createSymbolicLink(at: cached, withDestinationURL: original)
+                } else {
+                    try FileManager.default.linkItem(at: original, to: cached)
+                }
+                do {
+                    _ = try await PGSSubtitleConverter.convert(
+                        track: track, videoURL: movie, videoDuration: 100, cacheDirectory: directory)
+                    throw Failure.linkedCacheHit
+                } catch is AirCillerError {}
+                let attributes = try FileManager.default.attributesOfItem(atPath: original.path)
+                guard attributes[.modificationDate] as? Date == untouched else { throw Failure.linkedCacheHit }
+                try FileManager.default.removeItem(at: cached)
+            }
             for invalid in [0, -1, Double.infinity, Double.nan] {
                 do {
                     _ = try await PGSSubtitleConverter.convert(
@@ -276,6 +324,24 @@ struct BitmapTimelineSmokeTest {
         try Data([0, 0, 1, 0xBA, 0, 0, 0, 0, 1]).write(to: sub)
         let second = key()
         guard first != second else { throw Failure.timeline }
+        let modified = Date(timeIntervalSince1970: 1_000)
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: sub.path)
+        let cached = directory.appendingPathComponent(key())
+        let cue =
+            "WEBVTT\n\nNOTE AirCiller Bitmap OCR v3; cues=1; confidence=0.9500\n\n"
+            + "00:00:05.000 --> 00:00:06.000\nCaption\n"
+        try cue.write(to: cached, atomically: true, encoding: .utf8)
+        let hit = try await PGSSubtitleConverter.convert(
+            track: tracks[0], videoURL: movie, videoDuration: 120, cacheDirectory: directory)
+        guard hit.usedCache, hit.webVTT == cue else { throw Failure.timeline }
+        try Data([0, 0, 1, 0xBA, 0, 0, 0, 0, 2]).write(to: sub, options: .atomic)
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: sub.path)
+        guard cached.lastPathComponent == key() else { throw Failure.timeline }
+        do {
+            _ = try await PGSSubtitleConverter.convert(
+                track: tracks[0], videoURL: movie, videoDuration: 120, cacheDirectory: directory)
+            throw Failure.replacedSource
+        } catch is AirCillerError {}
         try (header + entries + "# changed palette source\n").write(to: idx, atomically: true, encoding: .utf8)
         guard second != key() else { throw Failure.timeline }
         let spaced = (header + entries).replacingOccurrences(of: "id: en, index: 7", with: "id:  en,  index: 7  ")
@@ -360,5 +426,24 @@ struct BitmapTimelineSmokeTest {
         }
     }
 
-    private enum Failure: Error { case timeline, acceptedUnknownOrigin, terminalBitmap, cacheDuration, invalidCacheHit }
+    private static func verifyLargeCanvasResponse(_ movie: URL) async throws {
+        guard let executable = Bundle.main.executableURL else { throw Failure.timeline }
+        let probe = Task {
+            try await PGSSubtitleConverter.detectedStreamSize(
+                ffprobeURL: executable, videoURL: movie, streamSpecifier: "2")
+        }
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(5))
+            probe.cancel()
+        }
+        defer { timeout.cancel() }
+        let size = try await probe.value
+        guard size == (1280, 720) else { throw Failure.timeline }
+        print("Bitmap dimensions: complete large response and root stream size: OK")
+    }
+
+    private enum Failure: Error {
+        case timeline, acceptedUnknownOrigin, terminalBitmap, cacheDuration, invalidCacheHit, linkedCacheHit,
+            replacedSource
+    }
 }

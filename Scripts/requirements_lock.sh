@@ -3,7 +3,7 @@ set -euo pipefail
 
 project_dir="${0:A:h:h}"
 build_dir="$project_dir/.build"
-python_version="3.13.15"
+source "$project_dir/Scripts/development_tools.zsh"
 pip_version="26.2.2"
 pip_tools_version="7.6.1"
 tools_root="$build_dir/dependencies/requirements-tools-python-$python_version-pip-$pip_version-pip-tools-$pip_tools_version"
@@ -17,34 +17,35 @@ case "$mode" in
     ;;
 esac
 
-if [[ -n "${AIRCILLER_PYTHON:-}" ]]; then
-  python_path="$AIRCILLER_PYTHON"
-elif [[ -x /opt/homebrew/opt/python@3.13/bin/python3.13 ]]; then
-  python_path="/opt/homebrew/opt/python@3.13/bin/python3.13"
-elif [[ -x /opt/homebrew/bin/python3.13 ]]; then
-  python_path="/opt/homebrew/bin/python3.13"
-elif [[ -x /usr/local/opt/python@3.13/bin/python3.13 ]]; then
-  python_path="/usr/local/opt/python@3.13/bin/python3.13"
-elif command -v python3.13 >/dev/null 2>&1; then
-  python_path="$(command -v python3.13)"
-elif command -v python3 >/dev/null 2>&1; then
-  python_path="$(command -v python3)"
-else
-  echo "Python 3.13 is required to compile requirements.lock." >&2
-  exit 2
-fi
-
-if [[ "$($python_path -c 'import platform; print(platform.python_version())')" != "$python_version" ]]; then
-  echo "requirements.lock must be compiled with Python $python_version: $($python_path --version 2>&1)" >&2
+python_path="${AIRCILLER_PYTHON:-}"
+if [[ -n "$python_path" ]] && ! matches_version "$python_path" "Python $python_version"; then
+  echo "AIRCILLER_PYTHON must point to Python $python_version." >&2
   exit 2
 fi
 
 mkdir -p "$build_dir/dependencies"
-if [[ ! -x "$tools_root/bin/python" ]]; then
+if [[ ! -e "$tools_root" && ! -L "$tools_root" ]]; then
+  if [[ -z "$python_path" ]]; then
+    for candidate in "${commands[python3.13]:-}" "${commands[python3]:-}" \
+      /opt/homebrew/opt/python@3.13/bin/python3.13 /usr/local/opt/python@3.13/bin/python3.13; do
+      if matches_version "$candidate" "Python $python_version"; then
+        python_path="$candidate"
+        break
+      fi
+    done
+  fi
+  if [[ -z "$python_path" && -z "${CI:-}" ]] &&
+     matches_sha256 "$engine_path/airplay/python/bin/python3" "$engine_python_sha256"; then
+    python_path="$engine_path/airplay/python/bin/python3"
+  fi
+  if [[ -z "$python_path" ]]; then
+    echo "Set AIRCILLER_PYTHON to Python $python_version to create the requirements compiler." >&2
+    exit 2
+  fi
   staged_tools="$(mktemp -d "$build_dir/dependencies/requirements-tools.staged.XXXXXX")"
-  "$python_path" -m venv --without-pip "$staged_tools"
+  "$python_path" -I -B -m venv --without-pip "$staged_tools"
   "$staged_tools/bin/python" -I -B "$project_dir/Scripts/build_pip.py" --install-self
-  "$staged_tools/bin/python" -m pip install \
+  "$staged_tools/bin/python" -I -B -m pip install \
     --disable-pip-version-check \
     "pip==$pip_version" \
     "pip-tools==$pip_tools_version" \
@@ -57,11 +58,15 @@ if [[ ! -x "$tools_root/bin/python" ]]; then
   mv "$staged_tools" "$tools_root"
 fi
 
-if [[ "$($tools_root/bin/python -m pip --version)" != "pip $pip_version "* ]]; then
+if ! matches_version "$tools_root/bin/python" "Python $python_version"; then
+  echo "The requirements compiler needs Python $python_version. Inspect $tools_root before rebuilding it." >&2
+  exit 3
+fi
+if [[ "$("$tools_root/bin/python" -I -B -m pip --version)" != "pip $pip_version "* ]]; then
   echo "The requirements compiler has an unexpected pip version." >&2
   exit 3
 fi
-if [[ "$($tools_root/bin/python -m piptools compile --version)" != "python -m piptools, version $pip_tools_version" ]]; then
+if [[ "$("$tools_root/bin/python" -I -B -m piptools compile --version)" != "python -m piptools, version $pip_tools_version" ]]; then
   echo "The requirements compiler has an unexpected pip-tools version." >&2
   exit 3
 fi
@@ -83,7 +88,7 @@ fi
 (
   cd "$project_dir"
   CUSTOM_COMPILE_COMMAND="./Scripts/requirements_lock.sh update" \
-    "$tools_root/bin/python" -m piptools compile \
+    "$tools_root/bin/python" -I -B -m piptools compile \
     "${compile_arguments[@]}" \
     requirements.in
 )

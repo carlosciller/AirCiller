@@ -203,6 +203,22 @@ the relaunched version separately from playback acceptance.
 
 <a id="12-reproducible-performance-fixtures"></a>
 
+## Local media round trip
+
+After a change to package validation, subtitle segmentation or cache reuse,
+run `./Scripts/check_local_media.sh /absolute/path/to/ffmpeg` when the affected
+case needs real media. This is an optional local check. The development FFmpeg
+must have lavfi, libx264 and libx265. It generates two 48-second inputs. The
+bundled tools do the probing, preparation and stream comparison.
+
+The check requires a cache miss followed by a hit, matching file inventories
+and bytes, intact source files, and unchanged coded picture and audio payloads.
+It checks the first, boundary and final captions on HLS (H.264/AAC) and selects
+an English track with AVFoundation on direct MP4 (HEVC PQ/E-AC-3 5.1).
+The [storage guard](CONTRIBUTING.md) retains the reports under
+`.build/performance/` and retires the generated media. A pass says nothing
+about device discovery, receiver playback, Dolby Vision or Atmos.
+
 ## Reproducible performance fixtures
 
 Run `./Scripts/benchmark_performance.sh` for optimized, synthetic measurements of ASS conversion and bounded process output. It reports all seven samples and their median, checks stable conversion and buffer output, and saves generated WebVTT alongside timings under `.build/performance/`. It does not use private media or install the app.
@@ -244,6 +260,7 @@ the initial wrapper failure and why no production optimization was adopted.
 Read the record relevant to the change, not every previous run. Each records its
 own candidate, failures, observations and remaining limits.
 
+- [Reliability and local media checks after 0.20.3](Docs/MAINTENANCE_2026_12.md)
 - [Library and playback review, December 2026](Docs/LIBRARY_REVIEW_2026_12.md)
 - [0.20.0 interface and library review](Docs/INTERFACE_0.20.0.md)
 - [Interrupted seek and library downgrade checks](Docs/INTERRUPTED_SEEK_AND_LIBRARY_ROLLBACK.md)

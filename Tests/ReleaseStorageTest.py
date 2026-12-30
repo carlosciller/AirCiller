@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import plistlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -105,6 +106,95 @@ class ReleaseStorageTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             storage.finish(self.root, self.app, retire=True)
         self.assertTrue(self.old.exists())
+
+    def test_interrupted_retirement_reverifies_before_resuming(self):
+        receipt = self.current.with_suffix(".published.json")
+        unlink = Path.unlink
+
+        def interrupt_after_one(item, *args, **kwargs):
+            unlink(item, *args, **kwargs)
+            if item in (self.current, self.old):
+                raise InterruptedError("Interrupted after retiring one archive")
+
+        with patch.object(Path, "unlink", interrupt_after_one), self.assertRaises(InterruptedError):
+            storage.finish(self.root, self.app, retire=True)
+        self.assertTrue(self.current.exists())
+        self.assertFalse(self.old.exists())
+        saved = receipt.read_bytes()
+        with patch.dict(self.releases["v0.20.2"], draft=True), self.assertRaises(ValueError):
+            storage.finish(self.root, self.app, retire=True)
+        self.assertTrue(self.current.exists())
+        storage.finish(self.root, self.app, retire=True)
+        self.assertFalse(self.current.exists())
+        self.assertEqual(receipt.read_bytes(), saved)
+
+    def test_receipt_collision_cannot_authorize_retirement(self):
+        receipt = self.current.with_suffix(".published.json")
+        for contents in ("{", "[]", '[{"name": "another archive"}]'):
+            receipt.write_text(contents)
+            with self.assertRaises(ValueError):
+                storage.finish(self.root, self.app, retire=True)
+            self.assertEqual(receipt.read_text(), contents)
+        receipt.unlink()
+        receipt.symlink_to(self.old)
+        with self.assertRaises(ValueError):
+            storage.finish(self.root, self.app, retire=True)
+        self.assertTrue(self.current.exists() and self.old.exists())
+
+    def test_preexisting_exact_receipt_still_requires_a_matching_installation(self):
+        receipt = self.current.with_suffix(".published.json")
+        records = [storage.public_copy(item) for item in (self.current, self.old)]
+        storage.write_receipt(receipt, records)
+        self.executable.write_bytes(b"other")
+        with self.assertRaises(ValueError):
+            storage.finish(self.root, self.app, retire=True)
+        self.assertTrue(self.current.exists() and self.old.exists())
+        self.executable.write_bytes(b"synthetic executable")
+        storage.finish(self.root, self.app, retire=True)
+        self.assertFalse(self.old.exists() or self.current.exists())
+
+    def extraction(self):
+        cache = self.root.parent.resolve() / "Sparkle_generate_appcast"
+        folder = cache / storage.public_copy(self.current)["sha256"]
+        shutil.copytree(self.app / "Contents/MacOS", folder / "AirCiller.app/Contents/MacOS")
+        return cache, folder
+
+    def test_only_the_matching_closed_extraction_is_retired(self):
+        cache, folder = self.extraction()
+        unrelated = cache / ("f" * 64)
+        unrelated.mkdir()
+        with patch.object(subprocess, "run") as process:
+            process.return_value = subprocess.CompletedProcess([], 1, b"", b"")
+            storage.finish(self.root, self.app, sparkle_cache=cache)
+            self.assertTrue(folder.exists())
+            process.return_value = subprocess.CompletedProcess([], 0, b"123\n", b"")
+            with self.assertRaises(ValueError):
+                storage.finish(self.root, self.app, retire=True, sparkle_cache=cache)
+            self.assertTrue(folder.exists() and self.current.exists() and self.old.exists())
+            process.return_value = subprocess.CompletedProcess([], 1, b"", b"")
+            storage.finish(self.root, self.app, retire=True, sparkle_cache=cache)
+        self.assertFalse(folder.exists())
+        self.assertTrue(unrelated.is_dir() and self.executable.is_file())
+
+    def test_stray_file_changed_binary_and_link_all_block_cleanup(self):
+        cache, folder = self.extraction()
+        binary = folder / "AirCiller.app/Contents/MacOS/AirCiller"
+        extra = folder / "report.txt"
+        extra.write_text("not from the package")
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", b"")):
+            with self.assertRaises(ValueError):
+                storage.finish(self.root, self.app, retire=True, sparkle_cache=cache)
+            self.assertEqual(extra.read_text(), "not from the package")
+            extra.unlink()
+            binary.write_bytes(b"x" * binary.stat().st_size)
+            with self.assertRaises(ValueError):
+                storage.finish(self.root, self.app, retire=True, sparkle_cache=cache)
+            binary.unlink()
+            binary.symlink_to(self.executable)
+            with self.assertRaises(ValueError):
+                storage.finish(self.root, self.app, retire=True, sparkle_cache=cache)
+        self.assertEqual(self.executable.read_bytes(), b"synthetic executable")
+        self.assertTrue(self.old.exists() and self.current.exists())
 
 
 if __name__ == "__main__":

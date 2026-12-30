@@ -5,7 +5,6 @@ from pathlib import Path
 import statistics
 import subprocess
 import sys
-import tempfile
 import time
 
 sys.dont_write_bytecode = True
@@ -24,10 +23,7 @@ def run(args):
 
 
 def campaign():
-    parent = PROJECT / ".build/performance"
-    parent.mkdir(exist_ok=True)
-    root = Path(tempfile.mkdtemp(prefix="run.", dir=parent))
-    test_storage.register_run(PROJECT, root)
+    root = test_storage.new_benchmark(PROJECT)
     fixture = root / "fixture"
     run(["xcrun", "swiftc", "-parse-as-library", "-swift-version", "6", "-strict-concurrency=complete",
          "-warnings-as-errors", "-O", PROJECT / "Tests/BitmapCompressionFixture.swift", "-o", fixture])

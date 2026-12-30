@@ -129,7 +129,19 @@ enum SeasonContinuationCoordinatorCheck {
             model.selectedAudioID = audio.id
             model.selectedSubtitleID = direct ? subtitle.id : nil
             precondition(model.diagnosticPlaybackRoute.hasPrefix(direct ? "direct MP4" : "HLS"))
-            model.beginSyntheticPlaybackSessionForChecks()
+            precondition(model.diagnosticPlaybackRoute.hasSuffix("(planned)"))
+            let prepared = PreparedPlaybackInformation(
+                route: direct ? .directMP4 : .hls, audio: audio, outputMode: .original,
+                subtitle: direct ? subtitle : nil)
+            model.beginSyntheticPlaybackSessionForChecks(preparedInformation: prepared)
+            model.selectedSubtitleID = direct ? nil : subtitle.id
+            model.audioOutputMode = .stereo
+            precondition(model.diagnosticPlaybackRoute == prepared.route.diagnosticName + " (prepared on this Mac)")
+            precondition(model.diagnosticTracks.outputMode == .original)
+            precondition(model.diagnosticTracks.audioCodec == audio.codec)
+            precondition(model.diagnosticTracks.subtitleCodec == (direct ? subtitle.codec : nil))
+            model.selectedSubtitleID = direct ? subtitle.id : nil
+            model.audioOutputMode = .original
             let formerSession = model.remoteControlSessionID
             model.airPlay.onPlaybackEnded?()
             precondition(model.hasError && model.unavailableSessionItem == next && model.selectedURL == next.url)
@@ -138,6 +150,7 @@ enum SeasonContinuationCoordinatorCheck {
             precondition(!model.isStreaming && !model.playbackPowerIsActiveForChecks && !model.isAnalyzing)
             precondition(model.remoteControlSessionID != formerSession && !model.commandAvailability.canTogglePlayback)
             precondition(model.audioTracks.isEmpty && model.subtitleTracks.isEmpty && model.probeInfo == nil)
+            precondition(model.diagnosticPlaybackRoute == "not prepared" && model.diagnosticTracks.audioCodec == nil)
             precondition(model.queueItems.first?.watched == true && model.queueItems.last == next)
             precondition(model.currentTime == next.lastPosition && model.recentItems.map(\.id) == [first.id])
             model.reanalyzeSelection(first.url)

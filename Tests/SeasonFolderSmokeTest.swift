@@ -97,6 +97,15 @@ struct SeasonFolderSmokeTest {
             (["T2/T2 Trainspotting.mkv", "S1/Drama.mp4"], []),
             (["Series/E01 - Pilot.mkv", "Series/E02.mkv"], ["Series/E01 - Pilot.mkv", "Series/E02.mkv"]),
             (["Extra.S01E01.mkv", "Extra.S01E01.Trailer.mp4"], ["Extra.S01E01.mkv"]),
+            (
+                ["Sample.Tides.S01E01.mp4", "Tides.S01E01.mkv", "Tides.S01E02.mkv", "Tráiler - Tides S01E02.mov"],
+                ["Tides.S01E01.mkv", "Tides.S01E02.mkv"]
+            ),
+            (
+                ["Trailer Park.S01E01.mkv", "Trailer Park.S01E02.mkv"],
+                ["Trailer Park.S01E01.mkv", "Trailer Park.S01E02.mkv"]
+            ),
+            (["Bonus.Show.S01E01.mkv", "Show.S01E02.mp4"], []),
             (["One.S01E01.mp4", "Other.S01E02.mp4"], []),
             (["Show.S01E01.mkv", "Show.S02E01.mkv"], []),
             (["S01/01.mkv", "S02/01.mkv", "Extras/Interview.mov"], ["S01/01.mkv", "S02/01.mkv"]),

@@ -23,6 +23,7 @@ struct CapturedProcessSmokeTest {
             try await group.waitForAll()
         }
         try await verifyBoundedOutput()
+        try await verifyInteractiveOutput()
         try verifyPipeFinalization()
         try verifyReadFailure()
 
@@ -64,6 +65,45 @@ struct CapturedProcessSmokeTest {
         print("Captured process: 512 rapid exits, bounded streams, finalization, failures and cancellation: OK")
     }
 
+    @MainActor private static func verifyInteractiveOutput() async throws {
+        let process = Process()
+        let input = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = [
+            "-f", "-c",
+            """
+            printf 'ready\\n'
+            read -t 5 answer || exit 1
+            [[ "$answer" == continue ]] || exit 2
+            /bin/dd if=/dev/zero bs=65536 count=20 >&2 2>/dev/null || exit 3
+            printf 'diagnostics' >&2
+            /bin/dd if=/dev/zero bs=16384 count=3 2>/dev/null || exit 4
+            printf 'ended\\n'
+            exit 7
+            """,
+        ]
+        process.standardInput = input
+        let ready = Data("ready\n".utf8)
+        var received = Data()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            do {
+                try CapturedProcess.startInteractive(process) { chunk in
+                    received.append(chunk)
+                    if received == ready {
+                        try? input.fileHandleForWriting.write(contentsOf: Data("continue\n".utf8))
+                    }
+                } onExit: { status, stderr in
+                    precondition(status == 7, "Helper did not receive its interactive command")
+                    precondition(received == ready + Data(count: 49_152) + Data("ended\n".utf8))
+                    precondition(stderr.count == 1_048_576 && stderr.suffix(11) == Data("diagnostics".utf8))
+                    continuation.resume()
+                }
+            } catch {
+                continuation.resume(throwing: error)
+            }
+        }
+    }
+
     private static func verifyBoundedOutput() async throws {
         let outputChunk = "out-" + String(repeating: "0123456789", count: 12)
         let errorChunk = "err-" + String(repeating: "9876543210", count: 12)
@@ -87,6 +127,27 @@ struct CapturedProcessSmokeTest {
             maximumOutputBytes: 0
         )
         try assertCapture(discarded, output: "", errors: "")
+
+        let document = #"{"n":1}"#
+        let exact = try await CapturedProcess.run(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", #"printf %s "$1"; printf warnings >&2"#, "test", document],
+            maximumOutputBytes: document.utf8.count, maximumErrorBytes: 4, outputPolicy: .complete)
+        try assertCapture(exact, output: document, errors: "ings")
+        for hold in [false, true] {
+            // The final bytes would be a valid but misleading document if
+            // the collector silently kept only the tail.
+            let script = #"printf 'X%s' "$1""# + (hold ? "; exec /bin/sleep 8" : "")
+            let began = ContinuousClock.now
+            do {
+                _ = try await CapturedProcess.run(
+                    executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", script, "test", document],
+                    maximumOutputBytes: document.utf8.count, outputPolicy: .complete)
+                preconditionFailure("An incomplete document reached the caller")
+            } catch is CapturedProcess.OutputTooLarge {
+                precondition(began.duration(to: .now) < .seconds(4), "The overflowing producer was left running")
+            }
+        }
     }
 
     private static func verifyPipeFinalization() throws {

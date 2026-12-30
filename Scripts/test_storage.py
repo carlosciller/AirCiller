@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
@@ -91,6 +92,23 @@ def register_run(project, run):
     write_marker(run, {"schema": 1, "status": "active", "owner": token})
 
 
+def new_benchmark(project, kind="performance"):
+    """Create and register a private run, including on a fresh checkout."""
+    roots = {"performance": ("performance", "run."),
+             "startup": ("startup-benchmark", "run."),
+             "library": ("startup-benchmark", "measurement-library-")}
+    if kind not in roots or not os.environ.get("AIRCILLER_TEST_STORAGE_OWNER"):
+        raise ValueError("Expected a guarded benchmark")
+    folder, prefix = roots[kind]
+    parent = build_directory(project) / folder
+    if parent.is_symlink():
+        raise ValueError("Refusing symbolic-link benchmark directory")
+    parent.mkdir(exist_ok=True)
+    run = Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
+    register_run(project, run)
+    return run
+
+
 def prune(run):
     marker = run / MARKER
     if not marker.is_file() or marker.is_symlink():
@@ -167,13 +185,21 @@ def guarded(project, action, limit=LIMIT_BYTES):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("clean", "run", "register"))
+    parser.add_argument("mode", choices=("clean", "run", "register", "benchmark"))
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     project = Path(__file__).resolve().parent.parent
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if args.mode == "run" and not command:
         parser.error("run requires a command after --")
+    if args.mode == "benchmark":
+        if len(command) != 1:
+            parser.error("benchmark requires exactly one benchmark kind")
+        try:
+            print(new_benchmark(project, command[0]))
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        return 0
     if args.mode == "register":
         if len(command) != 1:
             parser.error("register requires exactly one generated run directory")

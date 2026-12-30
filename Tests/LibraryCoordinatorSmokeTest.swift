@@ -19,6 +19,10 @@ struct LibraryCoordinatorSmokeTest {
             throw Failure(message: "Refusing to overwrite an existing preferences domain")
         }
         defer { defaults.removePersistentDomain(forName: domain) }
+        if CommandLine.arguments.contains("--startup-cancellation-only") {
+            try await DirectStartupCancellationCheck.run()
+            return
+        }
         if CommandLine.arguments.contains("--authorization-reset-only") {
             try await AuthorizationResetCheck.run()
             return
@@ -588,7 +592,14 @@ struct LibraryCoordinatorSmokeTest {
             "one movie plus artwork and subtitles is not a season")
         try await add(url)
         try require(demo.importedFileCount == 0 && demo.libraryImportIssues.isEmpty, "folder then file deduplicates")
+        demo.handleURLs([film, empty, film], analyzeFirst: false)
+        demo.handleURLs([film], analyzeFirst: false)
+        try await finish(demo)
+        try require(
+            demo.inspectedItemCount == 6 && demo.importedFileCount == 0 && demo.libraryImportIssues.count == 1,
+            "The count covers all scans in the batch; deduplicate each drop, not subsequent requests")
         try await add(root.appendingPathComponent("Tides"))
+        try require(demo.inspectedItemCount == 2, "A new batch counts its own folder and episode")
         try require(demo.queueItems.last?.seasonID == season.path, "a one-episode nested season stays grouped")
         for n in [2, 3] {
             try Data().write(to: season.appendingPathComponent("Tides.S01E0\(n).mp4"))

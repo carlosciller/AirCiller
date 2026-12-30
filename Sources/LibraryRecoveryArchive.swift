@@ -92,12 +92,18 @@ struct LibraryRecoveryArchive {
         try write(Record(collection: collection, savedAt: now, payload: payload), slot: .incident)
     }
 
-    func checkpoint(_ payload: Data, collection: Collection, now: Date = Date()) throws {
-        // Never replace the useful checkpoint after a failure, even if a caller
-        // attempts to checkpoint the empty fallback or a subsequent session.
-        if let incident = try read(collection, slot: .incident), incident.resolvedAt == nil { return }
-        if try read(collection, slot: .checkpoint)?.payload == payload { return }
-        try write(Record(collection: collection, savedAt: now, payload: payload), slot: .checkpoint)
+    func checkpoint(
+        _ payload: Data, collection: Collection, now: Date = Date(),
+        confirmsLiveRepair: () -> Bool = { false }
+    ) throws {
+        let incident = try read(collection, slot: .incident)
+        let pending = incident.flatMap { $0.resolvedAt == nil ? $0 : nil }
+        // Never thaw a checkpoint from an in-memory fallback or a failed write.
+        if pending != nil && !confirmsLiveRepair() { return }
+        if try read(collection, slot: .checkpoint)?.payload != payload {
+            try write(Record(collection: collection, savedAt: now, payload: payload), slot: .checkpoint)
+        }
+        if let pending { try markResolved(pending.payload, collection: collection, now: now) }
     }
 
     func markResolved(_ payload: Data, collection: Collection, now: Date = Date()) throws {

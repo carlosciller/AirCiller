@@ -153,6 +153,7 @@ struct StreamDiagnosticsSmokeTest {
             throw NSError(domain: "StreamDiagnosticsSmokeTest.SparseTimestamps", code: 5)
         }
         try splitPacketRecords()
+        try verifyTransportClock()
         let accumulator = PacketDemandAccumulator(duration: 18, windowDuration: 6)
         accumulator.append(Data("0,1e100,N/A,10\n0,nan,N/A,10\n0,0,N/A,-1\n0,0,N/A,600\n".utf8))
         guard accumulator.snapshot.totalBytesByStream == [0: 600] else {
@@ -172,10 +173,33 @@ struct StreamDiagnosticsSmokeTest {
         print("Six-second peak, selected audio, network margin, and preparation ETA: OK")
     }
 
+    private static func verifyTransportClock() throws {
+        // Same video and audio packets on the movie clock and two TS clocks.
+        // An unadjusted clock can put most of a window in the final 27 ms.
+        for origin in [0.0, 1.379, 3601.379, -0.5] {
+            let accumulator = PacketDemandAccumulator(duration: 18.027, windowDuration: 6, packetTimeOrigin: origin)
+            for (stream, time, size) in [(0, 0.0, 600), (1, 5.999999, 300), (0, 6.0, 1200), (1, 17.99, 150)] {
+                accumulator.append(Data("\(stream),\(time + origin),N/A,\(size)\n".utf8))
+            }
+            let result = accumulator.snapshot
+            let profile = result.profile(videoStreamIndex: 0, audioStreamIndex: 1)
+            guard result.bytesByStreamAndWindow == [0: [0: 600, 1: 1200], 1: [0: 300, 2: 150]],
+                profile?.peakBitsPerSecond == 1600, profile?.measuredPeakStart == 6
+            else { throw NSError(domain: "StreamDiagnosticsSmokeTest.TransportClock", code: 17) }
+        }
+        let outlier = PacketDemandAccumulator(duration: 12, windowDuration: 6)
+        outlier.append(Data("0,1800,N/A,600\n".utf8))
+        let profile = outlier.snapshot.profile(videoStreamIndex: 0, audioStreamIndex: nil)
+        guard let profile, !profile.isMeasured, profile.safeTargetBitsPerSecond == nil,
+            profile.measuredPeakStart == nil
+        else { throw NSError(domain: "StreamDiagnosticsSmokeTest.UnknownPeak", code: 18) }
+    }
+
     private static func splitPacketRecords() throws {
         let bytes = Data(
             ("0,5.999,N/A,600\n1,N/A,6.0,40,side data,extra\n\n"
                 + "0,,6.5,30\n0,7,6,broken\n2,6,6,\n1,6.1,6,25\n"
+                + "0,0,0," + String(repeating: "0", count: 400) + "300,side data\n"
                 + "2,12,N/A,83,élément\n0,12.001,12,120").utf8)
         for width in [1, 2, 5, 23, bytes.count] {
             let accumulator = PacketDemandAccumulator(duration: 18, windowDuration: 6)
@@ -187,6 +211,16 @@ struct StreamDiagnosticsSmokeTest {
                 result.bytesByStreamAndWindow == [0: [0: 600, 1: 30, 2: 120], 1: [1: 65], 2: [2: 83]],
                 accumulator.snapshot.totalBytesByStream == result.totalBytesByStream
             else { throw NSError(domain: "StreamDiagnosticsSmokeTest.SplitRecords", code: width) }
+        }
+        let large = PacketDemandAccumulator(duration: 18, windowDuration: 6)
+        large.append(Data("0,1.3,1,123,".utf8))
+        let sideData = Data(repeating: 65, count: 16_384)
+        for _ in 0..<32 { large.append(sideData) }
+        large.append(Data("\n1,0,0,50\n0,0,0,".utf8))
+        large.append(sideData)
+        large.append(Data("0,0,0,800\n0,7,7,27".utf8))
+        guard large.snapshot.totalBytesByStream == [0: 150, 1: 50] else {
+            throw NSError(domain: "StreamDiagnosticsSmokeTest.LongPacket", code: 19)
         }
     }
 

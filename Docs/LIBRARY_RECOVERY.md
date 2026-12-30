@@ -28,6 +28,11 @@ when the app is idle. It reloads the affected lists, including their progress
 and season index, before accepting new edits. An unreadable list still needs
 attention even if another one is back. **Retry** does not locate missing movies.
 
+When AirCiller reads a nonempty, valid list after an external repair, it
+saves that copy before closing the earlier incident. If the list breaks
+again, **Restore Copy** offers the repaired version. An empty fallback or
+a failed checkpoint write cannot close the earlier incident.
+
 Playlist stores episode membership, progress, watched flags and title edits.
 The season index stores folder names and expansion state. If only that index
 is damaged, **Rebuild Seasons** reconstructs the groups from Playlist, using

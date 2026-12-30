@@ -5,17 +5,37 @@ struct PreparedPlaybackInformation: Equatable {
     enum Route: String {
         case directMP4 = "MP4"
         case hls = "HLS/fMP4 VOD"
+
+        var diagnosticName: String { self == .directMP4 ? "direct MP4" : rawValue }
+    }
+
+    // Keep technical fields, never filenames, track labels or subtitle text.
+    struct Tracks: Equatable {
+        let audioCodec: String?
+        let outputMode: AudioOutputMode?
+        let subtitleCodec: String?
+        let subtitleKind: String?
+
+        init(audio: AudioTrack?, outputMode: AudioOutputMode, subtitle: SubtitleTrack?) {
+            audioCodec = audio?.codec
+            self.outputMode = audio == nil ? nil : outputMode
+            subtitleCodec = subtitle?.codec
+            subtitleKind = subtitle.map { track in
+                if track.isDescribedAsForced { return "forced" }
+                return track.isDescribedAsSDH ? "sdh" : "standard"
+            }
+        }
     }
 
     let route: Route
     let audio: String
     let subtitles: String
     private let audioID: String?
-    private let outputMode: AudioOutputMode
+    let tracks: Tracks
     private let bitmapID: String?
 
     func convertedAudioLabel(for id: String?, mode: AudioOutputMode) -> String? {
-        guard id != nil, id == audioID, mode == outputMode, mode != .original else { return nil }
+        guard id != nil, id == audioID, mode == tracks.outputMode, mode != .original else { return nil }
         return audio
     }
 
@@ -26,7 +46,7 @@ struct PreparedPlaybackInformation: Equatable {
     init(route: Route, audio: AudioTrack?, outputMode: AudioOutputMode, subtitle: SubtitleTrack?) {
         self.route = route
         self.audioID = audio?.id
-        self.outputMode = outputMode
+        tracks = Tracks(audio: audio, outputMode: outputMode, subtitle: subtitle)
         self.bitmapID = subtitle?.usesBitmapOCR == true ? subtitle?.id : nil
         if let audio {
             self.audio =

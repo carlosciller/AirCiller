@@ -42,8 +42,8 @@ enum LibraryPreview: Equatable {
 
     var title: String {
         switch self {
-        case .queued(let item): return item.displayTitle
-        case .recent(let item): return item.title
+        case .queued(let item): return item.readableTitle
+        case .recent(let item): return item.readableTitle
         }
     }
 
@@ -168,12 +168,13 @@ final class StreamCoordinator {
     private(set) var libraryImportIssues: [String] = []
     @ObservationIgnored private var libraryImportTask: Task<Void, Never>?
     @ObservationIgnored private var libraryImportID: UUID?
+    @ObservationIgnored private(set) var inspectedItemCount = 0
     private struct FolderImport {
         let url: URL
         let directAdditions: Set<String>
         let queueEdit: Int
     }
-    @ObservationIgnored private var pendingFolders: [FolderImport] = []
+    @ObservationIgnored private var pendingFolders: ArraySlice<FolderImport> = []
     @ObservationIgnored private var queueEdit = 0
     // A removal wins over scans already requested, never over a later drop.
     @ObservationIgnored private var removalsDuringImport: [String: Int] = [:]
@@ -281,9 +282,14 @@ final class StreamCoordinator {
             probedSource = Self.movieSource(url)
             _ = acceptProbe(info)
         }
-        func beginSyntheticPlaybackSessionForChecks(preparedInformation: PreparedPlaybackInformation? = nil) {
+        func beginSyntheticPlaybackSessionForChecks(
+            preparedInformation: PreparedPlaybackInformation? = nil,
+            directory: AirCillerStorage.SessionDirectory? = nil, work: Task<Void, Never>? = nil
+        ) {
             precondition(CommandLine.arguments.contains("--skip-device-scan"))
             activeSessionID = UUID()
+            temporaryDirectory = directory
+            streamTask = work
             recoveryMoviePosition = moviePosition
             playbackPower.begin()
             isStreaming = true
@@ -309,13 +315,11 @@ final class StreamCoordinator {
     @ObservationIgnored private var server: LocalHTTPServer?
     @ObservationIgnored private var ffmpegProcess: Process?
     @ObservationIgnored private var ffmpegLog: ProcessLogBuffer?
-    @ObservationIgnored private var temporaryDirectory: URL?
+    @ObservationIgnored private var temporaryDirectory: AirCillerStorage.SessionDirectory?
     @ObservationIgnored private var startupTrace: PlaybackStartupTrace?
     @ObservationIgnored private var startupSpans: [PlaybackStartupTrace.Stage: PlaybackStartupTrace.SpanToken] = [:]
     @ObservationIgnored private var startupUsedCache = false
-    // While HLS children run, their owning task removes the directory only after
-    // cancellation has joined them. Stop can detach the session immediately.
-    @ObservationIgnored private var preparingHLSDirectory: URL?
+    @ObservationIgnored private let sessionCleanup = AirCillerStorage.SessionCleanup()
 
     var startupDiagnostics: String {
         let http = streamTelemetry.requests.diagnostics
@@ -331,7 +335,7 @@ final class StreamCoordinator {
             + "Base cache hit: \(startupUsedCache)\n" + json + http
     }
 
-    var activePreparedDirectory: URL? { temporaryDirectory }
+    var activePreparedDirectory: URL? { temporaryDirectory?.url }
     #if AIRCILLER_PLAYBACK_CHECKS
         func playbackCheckPrepareBitmap() throws {
             guard airPlay.playbackCheckLocalOnly, let url = selectedURL, let info = probeInfo,
@@ -356,7 +360,7 @@ final class StreamCoordinator {
             server == nil && ffmpegProcess == nil && streamTask == nil && activeSessionID == nil
                 && player.currentItem == nil && !airPlay.isSessionActive
                 && !isPreparing && !isStreaming && !isPlaying
-                && !isWaitingToStart
+                && !isWaitingToStart && sessionCleanup.isIdle
         }
     #endif
     @ObservationIgnored private var streamTask: Task<Void, Never>?
@@ -371,6 +375,9 @@ final class StreamCoordinator {
     @ObservationIgnored private var pendingStartTime: Double = 0
     @ObservationIgnored private var lastHistorySave = -TimeInterval.infinity
     @ObservationIgnored private var removedCurrentRecent = false
+    // A watched row previews a restart at zero. Inspecting its tracks is
+    // not a request to discard the saved point if it is marked pending.
+    @ObservationIgnored private var watchedPreviewBookmark: Double?
     @ObservationIgnored private weak var removedPlayback: RemovedPlayback?
     @ObservationIgnored private var activeSessionID: UUID?
     var timelineSessionID: UUID? { isStreaming ? activeSessionID : nil }
@@ -385,7 +392,7 @@ final class StreamCoordinator {
         refreshLibraryRecovery()
         seasonFolders = HistoryStore.recoveringSeasons(queue: queueItems, stored: seasonFolders)
         #if !AIRCILLER_PLAYBACK_CHECKS && !AIRCILLER_UI_CHECKS
-            Self.cleanupStaleBuffers()
+            Task(priority: .utility) { await AirCillerStorage.maintenance.cleanAtLaunch() }
         #endif
         player.allowsExternalPlayback = true
         player.automaticallyWaitsToMinimizeStalling = true
@@ -559,6 +566,7 @@ final class StreamCoordinator {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.stop(resetStatus: false)
+                self?.sessionCleanup.finishReadyRemovals()
             }
         }
 
@@ -630,10 +638,17 @@ final class StreamCoordinator {
     }
 
     var diagnosticPlaybackRoute: String {
-        guard probeInfo != nil else { return "not prepared" }
-        return probeInfo?.isHDR == true && selectedSubtitle != nil
-            ? "direct MP4 (HDR with selectable subtitle)"
-            : "HLS/fMP4 VOD"
+        if let receipt = preparedPlaybackInformation {
+            return "\(receipt.route.diagnosticName) (prepared on this Mac)"
+        }
+        guard let probeInfo else { return "not prepared" }
+        let route: PreparedPlaybackInformation.Route = probeInfo.isHDR && selectedSubtitle != nil ? .directMP4 : .hls
+        return "\(route.diagnosticName) (planned)"
+    }
+
+    var diagnosticTracks: PreparedPlaybackInformation.Tracks {
+        preparedPlaybackInformation?.tracks
+            ?? .init(audio: selectedAudio, outputMode: audioOutputMode, subtitle: selectedSubtitle)
     }
 
     var mediaBadges: [MediaBadge] {
@@ -782,10 +797,7 @@ final class StreamCoordinator {
         let audioStreamIndex: Int?
         let fixedAudioBitsPerSecond: Double?
         switch audioOutputMode {
-        case .losslessFLAC:
-            audioStreamIndex = selectedAudio?.streamIndex
-            fixedAudioBitsPerSecond = nil
-        case .original:
+        case .losslessFLAC, .original:
             audioStreamIndex = selectedAudio?.streamIndex
             fixedAudioBitsPerSecond = nil
         case .compatible:
@@ -964,6 +976,7 @@ final class StreamCoordinator {
         if !isImportingLibrary {
             libraryImportIssues.removeAll()
             importedFileCount = 0
+            inspectedItemCount = 0
         }
         var videos: [URL] = []
         var folders: [URL] = []
@@ -1069,6 +1082,13 @@ final class StreamCoordinator {
         finishImportReceipt(cancelled: true)
     }
 
+    private func reportImportProgress(_ count: Int, for importID: UUID) {
+        guard libraryImportID == importID, count > inspectedItemCount else { return }
+        inspectedItemCount = count
+        libraryImportMessage = L10n.format(
+            count == 1 ? "%lld elemento revisado" : "%lld elementos revisados", Int64(count))
+    }
+
     private func importLibraryFolders() {
         let importID = UUID()
         libraryImportID = importID
@@ -1081,6 +1101,7 @@ final class StreamCoordinator {
                 if self.libraryImportID == importID {
                     self.libraryImportID = nil
                     self.libraryImportTask = nil
+                    self.pendingFolders = []
                     self.removalsDuringImport.removeAll()
                     self.isImportingLibrary = false
                 }
@@ -1089,11 +1110,11 @@ final class StreamCoordinator {
                 guard !Task.isCancelled, self.libraryImportID == importID else { return }
                 let folder = self.pendingFolders.removeFirst()
                 let url = folder.url
+                let offset = self.inspectedItemCount
                 let worker = Task.detached(priority: .userInitiated) {
                     try SeasonFolderImporter.scan(url) { [weak self] count in
                         Task { @MainActor [weak self] in
-                            guard let self, self.libraryImportID == importID else { return }
-                            self.libraryImportMessage = L10n.format("%lld elementos revisados", Int64(count))
+                            self?.reportImportProgress(offset + count, for: importID)
                         }
                     }
                 }
@@ -1105,6 +1126,8 @@ final class StreamCoordinator {
                     }
                     try Task.checkCancellation()
                     guard self.libraryImportID == importID else { return }
+                    // The worker can finish before its last progress callback.
+                    self.reportImportProgress(offset + result.inspectedFiles, for: importID)
                     if !self.unavailableLibraryPaths.isEmpty {
                         self.unavailableLibraryPaths.subtract(result.movies.lazy.map(\.path))
                     }
@@ -1152,6 +1175,12 @@ final class StreamCoordinator {
             // An unset flag from an older library is distinct from an absent key.
             previous.updateValue(items[index].watched, forKey: id)
             items[index].watched = value
+            if watchedPreviewBookmark != nil, id == selectedURL?.path {
+                let progress = LibraryProgress(
+                    queued: items[index], recent: recentItems.first { $0.id == id }, analysis: libraryAnalysis
+                )
+                currentTime = isAnalyzing ? progress.savedPosition : progress.displayPosition
+            }
         }
         guard !previous.isEmpty else { return }
         libraryUndoManager?.registerUndo(withTarget: self) { [previous] coordinator in
@@ -1328,16 +1357,17 @@ final class StreamCoordinator {
 
     // A missing successor must not leave the completed movie's tracks and
     // Play command attached to the new error. Do not mark the successor as opened.
-    private func selectUnpreparedMovie(_ url: URL, startingAt requestedStart: Double? = nil) {
+    private func selectUnpreparedMovie(_ url: URL, startingAt requestedStart: Double? = nil, preview: Bool = false) {
         removedPlayback = nil
         selectedURL = url
         removedCurrentRecent = false
         clearAnalysis()
         let queued = queueItems.first(where: { $0.path == url.path })
-        currentTime =
-            requestedStart
-            ?? LibraryProgress.resumePosition(
-                queued: queued, recent: recentItems.first(where: { $0.path == url.path }))
+        let recent = recentItems.first { $0.path == url.path }
+        watchedPreviewBookmark =
+            preview && requestedStart == nil && queued?.watched == true
+            ? queued?.lastPosition ?? recent?.lastPosition : nil
+        currentTime = requestedStart ?? LibraryProgress.resumePosition(queued: queued, recent: recent)
     }
 
     func loadVideo(
@@ -1352,7 +1382,7 @@ final class StreamCoordinator {
         mediaAnalysisTasks.cancelAll()
         if autoStart { transitionPower.begin() }
         stop(resetStatus: false, preservingPlaylist: continuingPlaylist, preservingTransition: autoStart)
-        selectUnpreparedMovie(url, startingAt: requestedStart)
+        selectUnpreparedMovie(url, startingAt: requestedStart, preview: !autoStart)
         hasError = false
         status = "Analizando la película…"
         detail = "Comprobando duración, Dolby Vision, HDR, audio, subtítulos y capítulos."
@@ -1446,6 +1476,7 @@ final class StreamCoordinator {
 
     private func start(at requestedTime: Double, request: PlaybackRequest) {
         guard discoveryStartTime == nil else { return }
+        watchedPreviewBookmark = nil
         playbackRequest = request
         remoteReceiverObservation = nil
         cancelAuthorizationPreflight()
@@ -1471,8 +1502,7 @@ final class StreamCoordinator {
                 guard let self else { return }
                 do {
                     let analysis = try await StreamDemandAnalyzer.analyze(
-                        url: url,
-                        duration: probe.duration
+                        url: url, duration: probe.duration, packetTimeOrigin: probe.packetTimeOrigin
                     )
                     try Task.checkCancellation()
                     guard self.selectedURL == url else { return }
@@ -1877,6 +1907,7 @@ final class StreamCoordinator {
 
     func seek(to time: Double) {
         guard commandAvailability.canSeek, time.isFinite else { return }
+        watchedPreviewBookmark = nil
         let target = min(max(time, 0), max(duration - 0.5, 0))
         currentTime = target
         if isStreaming {
@@ -1979,6 +2010,7 @@ final class StreamCoordinator {
                 // A first Play during the initial probe promotes it to autoplay.
                 // Subsequent clicks must not restart that same probe.
                 if activeAnalysis?.autoStart == false {
+                    watchedPreviewBookmark = nil
                     transitionPower.begin()
                     playbackRequest = PlaybackRequest()
                     activeAnalysis?.autoStart = true
@@ -1997,6 +2029,7 @@ final class StreamCoordinator {
         if selectedURL == url, probeInfo != nil, let probedSource, Self.movieSource(url) == probedSource {
             // Restart ends session permission, not the inspector's choices for this file.
             if action == .restart { stop() }
+            watchedPreviewBookmark = nil
             let watched = queueItems.first(where: { $0.path == url.path })?.watched == true
             let resume = position ?? (watched ? 0 : moviePosition)
             currentTime = LibraryProgress.restartsAtBeginning(resume, duration: movieDuration) ? 0 : resume
@@ -2079,7 +2112,7 @@ final class StreamCoordinator {
     }
 
     private func rememberRemovedPlayback() {
-        guard let removedPlayback, movieDuration > 0 else { return }
+        guard let removedPlayback, watchedPreviewBookmark == nil, movieDuration > 0 else { return }
         removedPlayback.position = bookmarkPosition
         removedPlayback.duration = movieDuration
     }
@@ -2436,19 +2469,10 @@ final class StreamCoordinator {
 
         streamTask = Task { [weak self] in
             guard let self else { return }
-            var sessionDirectory: URL?
-            var sessionServer: LocalHTTPServer?
-            var sessionProcess: Process?
+            defer { if self.activeSessionID == sessionID { self.streamTask = nil } }
             do {
                 await cancelledDemand?.value
-                try Task.checkCancellation()
-                guard self.activeSessionID == sessionID else { throw CancellationError() }
-                let directory = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("AirCiller-\(UUID().uuidString)", isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                sessionDirectory = directory
-                guard self.activeSessionID == sessionID else { throw CancellationError() }
-                self.temporaryDirectory = directory
+                let directory = try self.createSessionDirectory(for: sessionID).url
 
                 var preparedSubtitle = subtitle
                 if let subtitle, subtitle.usesBitmapOCR {
@@ -2473,8 +2497,7 @@ final class StreamCoordinator {
                             }
                         }
                     )
-                    try Task.checkCancellation()
-                    guard self.activeSessionID == sessionID else { throw CancellationError() }
+                    try self.requireCurrentStreamSession(sessionID)
                 }
 
                 let outputURL = directory.appendingPathComponent("movie.mp4")
@@ -2504,21 +2527,13 @@ final class StreamCoordinator {
                             subtitleDelay: chosenSubtitleDelay
                         )
                         let process = build.process
-                        sessionProcess = process
                         self.ffmpegProcess = process
                         self.ffmpegLog = build.log
-                        try process.run()
-                        build.didStart()
-                        let exitTask = Task {
-                            try await CancellableProcess(process).waitForExit()
-                        }
                         try await self.waitForVODCompletion(
                             build,
-                            exitTask: exitTask,
                             expectedDuration: info.duration,
                             sessionID: sessionID
                         )
-                        build.closePipes()
                         try self.requireCurrentStreamSession(sessionID)
                         if self.activeSessionID == sessionID {
                             self.ffmpegProcess = nil
@@ -2588,12 +2603,10 @@ final class StreamCoordinator {
                     rootDirectory: directory,
                     sessionID: sessionID
                 )
-                sessionServer = localServer
                 self.server = localServer
                 let baseURL = try await localServer.start()
                 let playbackURL = baseURL.appendingPathComponent("movie.mp4")
-                try Task.checkCancellation()
-                guard self.activeSessionID == sessionID else { throw CancellationError() }
+                try self.requireCurrentStreamSession(sessionID)
 
                 let item = try await DirectPlayerPreflight.item(
                     file: outputURL, servedAt: playbackURL, duration: prepared.duration,
@@ -2646,15 +2659,10 @@ final class StreamCoordinator {
                     "HDR/Dolby Vision · %@ · vídeo intacto · subtítulos integrados.",
                     TimeFormatting.duration(prepared.duration))
             } catch is CancellationError {
-                Self.cleanupLocalResources(process: sessionProcess, server: sessionServer, directory: sessionDirectory)
+                if self.activeSessionID == sessionID { self.stop() }
             } catch {
-                if self.activeSessionID == sessionID {
-                    self.cleanupRuntime()
-                } else {
-                    Self.cleanupLocalResources(
-                        process: sessionProcess, server: sessionServer, directory: sessionDirectory)
-                    return
-                }
+                guard self.activeSessionID == sessionID else { return }
+                self.cleanupRuntime()
                 self.handleStartFailure(error, title: "No se pudo iniciar HDR con subtítulos", retryAt: startTime)
             }
         }
@@ -2665,6 +2673,13 @@ final class StreamCoordinator {
     private func requireCurrentStreamSession(_ sessionID: UUID) throws {
         try Task.checkCancellation()
         guard activeSessionID == sessionID else { throw CancellationError() }
+    }
+
+    private func createSessionDirectory(for sessionID: UUID) throws -> AirCillerStorage.SessionDirectory {
+        try requireCurrentStreamSession(sessionID)
+        let directory = try AirCillerStorage.SessionDirectory()
+        temporaryDirectory = directory
+        return directory
     }
 
     private func beginStreaming(url: URL, info: MediaProbe, requestedTime: Double) {
@@ -2696,17 +2711,9 @@ final class StreamCoordinator {
 
         streamTask = Task { [weak self] in
             guard let self else { return }
-            var sessionDirectory: URL?
-            var sessionServer: LocalHTTPServer?
+            defer { if self.activeSessionID == sessionID { self.streamTask = nil } }
             do {
-                let directory = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("AirCiller-\(UUID().uuidString)", isDirectory: true)
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                sessionDirectory = directory
-                guard self.activeSessionID == sessionID else { throw CancellationError() }
-                self.temporaryDirectory = directory
-
-                self.preparingHLSDirectory = directory
+                let directory = try self.createSessionDirectory(for: sessionID).url
                 guard let ffmpegURL = Executables.find("ffmpeg") else { throw AirCillerError.ffmpegMissing }
                 #if AIRCILLER_PLAYBACK_CHECKS
                     let cache: PreparedMediaCache? = self.playbackCheckPreparedMediaCache
@@ -2722,9 +2729,7 @@ final class StreamCoordinator {
                         self?.handleHLSPreparation(event, sessionID: sessionID, expectedDuration: info.duration)
                     }
                 )
-                try Task.checkCancellation()
-                guard self.activeSessionID == sessionID else { throw CancellationError() }
-                self.preparingHLSDirectory = nil
+                try self.requireCurrentStreamSession(sessionID)
                 let packagedDuration = prepared.duration
                 self.packagedDemandProfile = prepared.demandProfile
 
@@ -2733,27 +2738,23 @@ final class StreamCoordinator {
                     rootDirectory: directory,
                     sessionID: sessionID
                 )
-                sessionServer = localServer
                 self.server = localServer
                 let baseURL = try await localServer.start()
                 self.endStartupStage(.localServer, sessionID: sessionID)
                 self.beginStartupStage(.localAsset, sessionID: sessionID)
-                try Task.checkCancellation()
-                guard self.activeSessionID == sessionID else { throw CancellationError() }
+                try self.requireCurrentStreamSession(sessionID)
 
                 let playbackFile = usesDirectHDRRendition ? "video.m3u8" : "master.m3u8"
                 let playbackURL = baseURL.appendingPathComponent(playbackFile)
                 let item = AVPlayerItem(url: playbackURL)
                 item.preferredForwardBufferDuration = 12
                 let isPlayable = try await item.asset.load(.isPlayable)
-                try Task.checkCancellation()
-                guard self.activeSessionID == sessionID else { throw CancellationError() }
+                try self.requireCurrentStreamSession(sessionID)
                 guard isPlayable else {
                     throw AirCillerError.invalidVODPackage("AVPlayer no reconoce el paquete como reproducible.")
                 }
                 let playerDuration = try await item.asset.load(.duration).seconds
-                try Task.checkCancellation()
-                guard self.activeSessionID == sessionID else { throw CancellationError() }
+                try self.requireCurrentStreamSession(sessionID)
                 guard playerDuration.isFinite, playerDuration > 0 else {
                     throw AirCillerError.invalidVODPackage("AVPlayer no ha recibido una duración final válida.")
                 }
@@ -2772,8 +2773,7 @@ final class StreamCoordinator {
                             "AVPlayer no encuentra la pista de subtítulos WebVTT preparada."
                         )
                     }
-                    try Task.checkCancellation()
-                    guard self.activeSessionID == sessionID else { throw CancellationError() }
+                    try self.requireCurrentStreamSession(sessionID)
                     item.select(option, in: group)
                 }
                 self.observe(item: item)
@@ -2790,8 +2790,7 @@ final class StreamCoordinator {
                 if playableStartTime > 0.05 {
                     await self.seekPlayer(to: playableStartTime)
                 }
-                try Task.checkCancellation()
-                guard self.activeSessionID == sessionID else { throw CancellationError() }
+                try self.requireCurrentStreamSession(sessionID)
                 self.player.pause()
 
                 self.endStartupStage(.localAsset, sessionID: sessionID)
@@ -2809,12 +2808,12 @@ final class StreamCoordinator {
                     title: self.selectedURL?.deletingPathExtension().lastPathComponent
                 )
                 self.endStartupStage(.airPlay, sessionID: sessionID)
-                try Task.checkCancellation()
-                guard self.activeSessionID == sessionID else { throw CancellationError() }
+                try self.requireCurrentStreamSession(sessionID)
                 self.beginStartupStage(.receiverRequest, sessionID: sessionID)
                 self.status = L10n.format("Conectando con %@…", self.airPlay.destinationName)
                 self.detail = "Comprobando el acceso al vídeo."
                 try await self.waitForMediaAccess(sessionID: sessionID)
+                try self.requireCurrentStreamSession(sessionID)
                 self.endStartupStage(.receiverRequest, sessionID: sessionID)
                 self.startupTrace?.finish(.receiverMediaRequest, sessionID: sessionID)
                 self.authorizationRetryPolicy.reset()
@@ -2844,26 +2843,11 @@ final class StreamCoordinator {
                             TimeFormatting.duration(packagedDuration))
             } catch is CancellationError {
                 self.startupTrace?.finish(.cancelled, sessionID: sessionID)
-                if self.preparingHLSDirectory == sessionDirectory { self.preparingHLSDirectory = nil }
-                Self.cleanupLocalResources(
-                    process: nil,
-                    server: sessionServer,
-                    directory: sessionDirectory
-                )
-                return
+                if self.activeSessionID == sessionID { self.stop() }
             } catch {
                 self.startupTrace?.finish(.failed, sessionID: sessionID)
-                if self.preparingHLSDirectory == sessionDirectory { self.preparingHLSDirectory = nil }
-                if self.activeSessionID == sessionID {
-                    self.cleanupRuntime()
-                } else {
-                    Self.cleanupLocalResources(
-                        process: nil,
-                        server: sessionServer,
-                        directory: sessionDirectory
-                    )
-                    return
-                }
+                guard self.activeSessionID == sessionID else { return }
+                self.cleanupRuntime()
                 self.handleStartFailure(error, title: "No se pudo iniciar la reproducción", retryAt: startTime)
             }
         }
@@ -3008,11 +2992,7 @@ final class StreamCoordinator {
         awaitingSeekPosition = false
         currentTime = duration
         removedPlayback?.finished = true
-        saveCurrentPosition(force: true)
-        if let selectedURL, let index = queueItems.firstIndex(where: { $0.path == selectedURL.path }) {
-            queueItems[index].watched = true
-            HistoryStore.saveQueue(queueItems)
-        }
+        saveCurrentPosition(force: true, finished: true)
         transitionPower.begin()
         cleanupRuntime()
         if let selectedURL,
@@ -3107,7 +3087,7 @@ final class StreamCoordinator {
         if let index = recentItems.firstIndex(where: { $0.path == url.path }) {
             recentItems[index].title = url.deletingPathExtension().lastPathComponent
             recentItems[index].lastOpened = Date()
-            recentItems[index].lastPosition = position
+            if watchedPreviewBookmark == nil { recentItems[index].lastPosition = position }
             if duration > 0 { recentItems[index].duration = duration }
         } else {
             // Browsing order stays stable on reopen. Evict by last use, with
@@ -3124,7 +3104,7 @@ final class StreamCoordinator {
                     path: url.path,
                     title: url.deletingPathExtension().lastPathComponent,
                     lastOpened: Date(),
-                    lastPosition: position,
+                    lastPosition: watchedPreviewBookmark ?? position,
                     duration: duration
                 ),
                 at: 0
@@ -3141,6 +3121,7 @@ final class StreamCoordinator {
     }
 
     private func saveStoppedPosition() {
+        guard watchedPreviewBookmark == nil || isStreaming else { return }
         if awaitingSeekPosition { currentTime = presentationPosition(forMovie: bookmarkPosition) }
         saveCurrentPosition(force: true)
     }
@@ -3155,8 +3136,9 @@ final class StreamCoordinator {
         cleanupRuntime()
     }
 
-    private func saveCurrentPosition(force: Bool) {
+    private func saveCurrentPosition(force: Bool, finished: Bool = false) {
         guard let selectedURL, duration > 0 else { return }
+        watchedPreviewBookmark = nil
         let now = ProcessInfo.processInfo.systemUptime
         if !force, awaitingSeekPosition || now - lastHistorySave < 5 { return }
         lastHistorySave = now
@@ -3164,12 +3146,23 @@ final class StreamCoordinator {
         let position = moviePosition
         let originalDuration = movieDuration
         let storedPosition = recentPosition
+        // The handoff to the next item also stops the previous one. Persist a
+        // single coherent row, even when the last playback tick reached the end.
         if let index = queueItems.firstIndex(where: { $0.path == selectedURL.path }) {
-            queueItems[index].lastPosition = position
-            queueItems[index].duration = originalDuration
-            HistoryStore.saveQueue(queueItems)
+            var updated = queueItems[index]
+            updated.lastPosition = position
+            updated.duration = originalDuration
+            if finished { updated.watched = true }
+            if updated != queueItems[index] {
+                queueItems[index] = updated
+                HistoryStore.saveQueue(queueItems)
+            }
         }
         if let index = recentItems.firstIndex(where: { $0.path == selectedURL.path }) {
+            guard
+                finished || recentItems[index].lastPosition != storedPosition
+                    || recentItems[index].duration != originalDuration
+            else { return }
             recentItems[index].lastPosition = storedPosition
             recentItems[index].duration = originalDuration
             recentItems[index].lastOpened = Date()
@@ -3295,7 +3288,8 @@ final class StreamCoordinator {
         }
         if let activeSessionID { startupTrace?.finish(.cancelled, sessionID: activeSessionID) }
         activeSessionID = nil
-        streamTask?.cancel()
+        let producer = streamTask
+        producer?.cancel()
         streamTask = nil
         // A terminal receiver event can arrive before startup returns. Detach
         // the paused player before shutting down its server and removing files.
@@ -3314,10 +3308,7 @@ final class StreamCoordinator {
         ffmpegLog = nil
         server?.stop()
         server = nil
-        if let temporaryDirectory, temporaryDirectory != preparingHLSDirectory {
-            try? FileManager.default.removeItem(at: temporaryDirectory)
-        }
-        preparingHLSDirectory = nil
+        if let temporaryDirectory { sessionCleanup.retire(temporaryDirectory, after: producer) }
         temporaryDirectory = nil
         preparationProgress = 0
         nowPlaying.clear()
@@ -3332,23 +3323,17 @@ final class StreamCoordinator {
         itemErrorObserver = nil
     }
 
-    nonisolated private static func cleanupLocalResources(
-        process: Process?,
-        server: LocalHTTPServer?,
-        directory: URL?
-    ) {
-        if let process { CancellableProcess(process).terminate() }
-        server?.stop()
-        if let directory { try? FileManager.default.removeItem(at: directory) }
-    }
-
     private func waitForVODCompletion(
         _ build: VODBuildProcess,
-        exitTask: Task<Int32, Error>,
         expectedDuration: Double,
         sessionID: UUID
     ) async throws {
-        defer { exitTask.cancel() }
+        defer { build.closePipes() }
+        try build.process.run()
+        build.didStart()
+        // A structured child joins on cancellation before we release the
+        // process pipes or the session directory.
+        async let exitStatus = CancellableProcess(build.process).waitForExit()
         while build.process.isRunning {
             try Task.checkCancellation()
             guard activeSessionID == sessionID else { throw CancellationError() }
@@ -3357,7 +3342,7 @@ final class StreamCoordinator {
             try await Task.sleep(for: .milliseconds(200))
         }
 
-        let status = try await exitTask.value
+        let status = try await exitStatus
         guard status == 0 else {
             throw AirCillerError.ffmpegStopped(build.log.snapshot)
         }
@@ -3462,10 +3447,5 @@ final class StreamCoordinator {
             "Para conservar el vídeo sin recodificar hacen falta aproximadamente %@ libres; ahora hay %@. AirCiller no borrará ni reducirá nada silenciosamente.",
             formatter.string(fromByteCount: required),
             formatter.string(fromByteCount: free))
-    }
-
-    nonisolated private static func cleanupStaleBuffers() {
-        try? AirCillerStorage.clearPreparedMedia()
-        _ = try? AirCillerStorage.pruneSubtitleCache()
     }
 }

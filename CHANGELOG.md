@@ -2,6 +2,32 @@
 
 Changes you can see or use. The [testing record](TESTING.md) keeps engineering and hardware-validation details.
 
+## 0.20.4 (30 December 2026)
+
+Playlist now shows the year, resolution and source for recognizable
+movie filenames. If you have two copies of a film, you can tell a
+WEB-DL from a Blu-ray remux before pressing Play. Open **Playback
+Information > File and Tracks** for the video profile, bitrate, size
+and original filename. Source and release group come from the name.
+Once a movie is open, its measured resolution takes precedence.
+
+- Stop a movie and start the next one while AirCiller clears temporary
+  files. **Settings > Storage** now shows the movie and subtitle caches
+  alongside temporary files.
+- Open a watched movie to check its tracks and switch away without
+  pressing Play. Your saved position now stays put.
+- If AirPlay drops the connection, the clock stops. AirCiller tells you
+  when the receiver rejected a command or accepted a code but didn’t
+  confirm access.
+- Selecting a DVD or Blu-ray subtitle track checks whether its source
+  changed. You can still use the recognized text if the Mac can’t save
+  it for next time.
+- When you add several folders at once, the file count keeps going
+  across folders. An episode sample stays out of the season when
+  AirCiller can match it to the full episode.
+
+[Preparation, storage and playback checks](Docs/MAINTENANCE_2026_12.md)
+
 ## 0.20.3 (27 December 2026)
 
 - **Settings > Storage** now offers an 8 GB movie cache. New installations

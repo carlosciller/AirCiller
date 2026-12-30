@@ -217,26 +217,18 @@ struct PlaybackInformationView: View {
             }
             .frame(minHeight: 65, alignment: .topLeading)
 
-            DisclosureGroup("Detalles técnicos", isExpanded: $showingTechnicalDetails) {
-                ScrollView {
+            Picker("Información de reproducción", selection: $showingTechnicalDetails) {
+                Text("Archivo y pistas").tag(false)
+                Text("Detalles técnicos").tag(true)
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            ScrollView {
+                if showingTechnicalDetails {
                     VStack(alignment: .leading, spacing: 9) {
                         demandRows(demand, capacity: capacity)
                         if coordinator.isStreaming || coordinator.streamTelemetry != .empty {
                             transferRows
-                        }
-                        Divider()
-                        Text("Archivo y pistas").font(.headline)
-                        if let filename = coordinator.selectedURL?.lastPathComponent {
-                            Text(verbatim: filename)
-                                .font(.callout)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .textSelection(.enabled)
-                        }
-                        ForEach(coordinator.mediaBadges) { badge in
-                            PlaybackInformationRow(
-                                title: badge.label,
-                                value: "\(L10n.text(badge.value)) · \(L10n.text(badge.detail))"
-                            )
                         }
                         Divider()
                         Text("Preparación elegida")
@@ -271,14 +263,70 @@ struct PlaybackInformationView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.trailing, 14)
-                    .padding(.vertical, 12)
+                    .padding(.bottom, 8)
+                } else if let url = coordinator.selectedURL, let probe = coordinator.probeInfo {
+                    fileDetails(url, probe: probe)
                 }
-                .frame(height: 280)
             }
-            .disclosureGroupStyle(SectionDisclosureStyle())
+            .frame(height: 318)
+            .id(showingTechnicalDetails)
         }
         .padding(18)
         .frame(width: 400)
+    }
+
+    private func fileDetails(_ url: URL, probe: MediaProbe) -> some View {
+        let release = MovieTitle(stem: url.deletingPathExtension().lastPathComponent)?.release
+        let video = [probe.videoLabel, probe.videoProfile].compactMap { $0 }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 7) {
+            if let container = probe.containerLabel(for: url) {
+                PlaybackInformationRow(title: "Contenedor", value: container)
+            }
+            PlaybackInformationRow(title: "Vídeo", value: video)
+            ForEach(coordinator.mediaBadges) { badge in
+                let summary = L10n.text(badge.value)
+                let omitDetail =
+                    (badge.id == "subtitles" && coordinator.subtitleTracks.isEmpty)
+                    || (badge.id == "dynamic-range" && !probe.isHDR)
+                    || (badge.id == "audio" && coordinator.selectedAudio == nil)
+                PlaybackInformationRow(
+                    title: badge.label, value: omitDetail ? summary : "\(summary) · \(L10n.text(badge.detail))")
+            }
+            if let bitrate = probe.bitrateLabel {
+                PlaybackInformationRow(title: "Bitrate", value: bitrate)
+            }
+            if let size = probe.sizeLabel {
+                PlaybackInformationRow(title: "Tamaño", value: size)
+            }
+            Divider().padding(.vertical, 3)
+            if let release, release.source != nil || release.group != nil {
+                Text("Según el nombre de archivo").font(.subheadline.weight(.medium))
+                if let source = release.source {
+                    PlaybackInformationRow(title: "Fuente", value: source)
+                }
+                if let group = release.group {
+                    PlaybackInformationRow(title: "Grupo de release", value: group)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text.selectableFilename(url.lastPathComponent)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    copyOriginalFilename(url.lastPathComponent)
+                } label: {
+                    Label("Copiar nombre de archivo", systemImage: "doc.on.doc")
+                }
+                .buttonStyle(.borderless)
+                .labelStyle(.iconOnly)
+                .help("Copiar nombre de archivo")
+            }
+            .padding(.top, 4)
+        }
+        .padding(.trailing, 12)
+        .padding(.bottom, 8)
     }
 
     private func connectionSummary(_ demand: StreamDemandProfile?, capacity: Double?) -> (
@@ -415,7 +463,7 @@ struct PlaybackInformationRow: View {
             Text(L10n.text(title))
                 .foregroundStyle(.secondary)
             Spacer(minLength: 18)
-            Text(L10n.text(value))
+            Text(verbatim: value)
                 .multilineTextAlignment(.trailing)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -514,14 +562,16 @@ struct LibrarySidebar: View {
     }
 
     private func recentRow(_ item: RecentMediaItem) -> some View {
+        let title = item.readableTitle
         let queued = coordinator.queueItems.first { $0.id == item.id }
         let progress = LibraryProgress(queued: queued, recent: item, analysis: coordinator.libraryAnalysis)
         let duration = progress.duration
         let start = progress.displayPosition
         return VStack(alignment: .leading, spacing: 3) {
-            Text(item.title.softWrappedFilename)
+            Text(verbatim: title.softWrappedFilename)
                 .font(.body)
                 .lineLimit(2)
+                .accessibilityLabel(title)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Group {
                 if coordinator.unavailableLibraryPaths.contains(item.path) {
@@ -748,17 +798,14 @@ struct TrackSettingsView: View {
                         Text(verbatim: "\(episode.series) · \(episode.episode)")
                             .lineLimit(3)
                             .textSelection(.enabled)
-                            .contextMenu {
-                                Button("Copiar nombre de archivo") {
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(videoURL.lastPathComponent, forType: .string)
-                                }
-                            }
                     } else {
-                        Text.selectableFilename(videoURL.lastPathComponent)
+                        let movie = MovieTitle(stem: videoURL.deletingPathExtension().lastPathComponent)
+                        Text.selectableFilename(movie?.label ?? videoURL.lastPathComponent)
                             .lineLimit(2)
+                            .truncationMode(movie == nil ? .middle : .tail)
                     }
                 }
+                .copyFilenameMenu(videoURL.lastPathComponent)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .truncationMode(.middle)
@@ -1248,6 +1295,21 @@ struct AirPlayPairingView: View {
 
 extension Color {
     static let airCillerYellow = Color(nsColor: .systemYellow)
+}
+
+@MainActor private func copyOriginalFilename(_ filename: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(filename, forType: .string)
+}
+
+extension View {
+    func copyFilenameMenu(_ filename: String) -> some View {
+        contextMenu {
+            Button("Copiar nombre de archivo") {
+                copyOriginalFilename(filename)
+            }
+        }
+    }
 }
 
 extension Text {

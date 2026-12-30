@@ -61,26 +61,17 @@ generated_resources="$build_dir/generated-resources"
 module_cache="$build_dir/module-cache"
 vendor_path="$project_dir/VendorPython"
 runtime_marker="$vendor_path/.airciller-python-executable"
-sparkle_distribution="$build_dir/dependencies/Sparkle-2.9.6"
+source "$project_dir/Scripts/development_tools.zsh"
 sparkle_framework="$sparkle_distribution/Sparkle.framework"
-engine_path="$build_dir/dependencies/AirCillerEngine-ffmpeg-9.0.1-python-3.13.15"
 
 if [[ ! -d "$vendor_path" || ! -f "$runtime_marker" ]]; then
   echo "The reproducible Python engine is missing. Run ./Scripts/bootstrap_dependencies.sh." >&2
   exit 2
 fi
 
-if [[ ! -d "$sparkle_framework" ]]; then
-  echo "Sparkle is missing. Run ./Scripts/bootstrap_sparkle.sh." >&2
-  exit 2
-fi
-
-if [[ ! -x "$engine_path/ffmpeg/bin/ffmpeg" \
-  || ! -x "$engine_path/ffmpeg/bin/ffprobe" \
-  || ! -x "$engine_path/airplay/python/bin/python3" ]]; then
-  echo "The bundled playback engine is missing. Run ./Scripts/bootstrap_engine.sh." >&2
-  exit 2
-fi
+require_sparkle
+require_engine
+"$engine_path/airplay/python/bin/python3" -I -B "$project_dir/Scripts/check_vendor.py" "$vendor_path"
 
 sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
 swiftc_path="$(xcrun --find swiftc)"

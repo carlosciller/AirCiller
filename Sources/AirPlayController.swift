@@ -63,6 +63,8 @@ struct AirPlayReceiverObservation {
             let sessionID = UUID()
             playbackSessionID = sessionID
             playbackProcess = process
+            receivedTerminalEvent = false
+            confirmedPlayback = false
             process.terminationHandler = { [weak self] process in
                 Task { @MainActor [weak self] in
                     self?.processTerminated(sessionID: sessionID, status: process.terminationStatus, stderr: Data())
@@ -100,10 +102,8 @@ enum DirectAirPlayError: LocalizedError {
             return L10n.text("Elige un destino AirPlay antes de reproducir.")
         case .destinationChanged:
             return L10n.text("Ha cambiado el destino AirPlay")
-        case .helperFailed(let message):
-            return L10n.helperText(message)
-        case .authorizationRequired(let message):
-            return L10n.helperText(message)
+        case .helperFailed(let message), .authorizationRequired(let message):
+            return L10n.text(message)
         case .connectionTimedOut:
             return L10n.text("El receptor no confirmó el inicio a tiempo. Comprueba la conexión y vuelve a intentarlo.")
         }
@@ -188,6 +188,8 @@ final class AirPlayController {
     // isn't proof of a wrong PIN, and never starts a pairing attempt here.
     func failureGuidance(for message: String, reason: String?, duringPlayback: Bool = false) -> String {
         switch reason {
+        case "commandRejected":
+            return L10n.format("%@ rechazó la orden. Pulsa Reproducir para volver a conectar.", destinationName)
         case "playbackRejected":
             return L10n.format(
                 "%@ rechazó la reproducción. Comprueba las pistas o elige otro destino.", destinationName)
@@ -197,24 +199,20 @@ final class AirPlayController {
         case "connectionFailed":
             if duringPlayback { return controlLossMessage }
             return L10n.format("No se pudo conectar con %@. Comprueba que está en la misma red.", destinationName)
+        case "pairingUnconfirmed":
+            return L10n.format(
+                "%@ aceptó el código, pero no confirmó el acceso. No se guardó la nueva autorización.",
+                destinationName)
+        case "pairingIncomplete":
+            return L10n.format(
+                "%@ no confirmó el emparejamiento. Inténtalo de nuevo o elige otro destino.", destinationName)
         default:
-            if message.hasPrefix("El Apple TV aceptó el código, pero rechazó la credencial") {
-                return L10n.format(
-                    "%@ aceptó el código, pero no confirmó el acceso. No se guardó la nueva autorización.",
-                    destinationName)
-            }
-            if message == "El Apple TV no confirmó el emparejamiento." {
-                return L10n.format(
-                    "%@ no confirmó el emparejamiento. Inténtalo de nuevo o elige otro destino.", destinationName)
-            }
-            if reason == "authorizationRequired" || message.localizedCaseInsensitiveContains("not authenticated")
-                || message.hasPrefix("El Apple TV exige autenticación")
-            {
+            if reason == "authorizationRequired" || message.localizedCaseInsensitiveContains("not authenticated") {
                 return L10n.format(
                     "No se pudo completar la autorización con %@. Comprueba que permite recibir AirPlay. Vuelve a intentarlo o cancela para elegir otro destino.",
                     destinationName)
             }
-            return L10n.helperText(message)
+            return L10n.text(message)
         }
     }
 
@@ -262,8 +260,6 @@ final class AirPlayController {
     @ObservationIgnored private var playbackDeviceID: String?
     @ObservationIgnored private var playbackDeviceName: String?
     @ObservationIgnored private var inputPipe: Pipe?
-    @ObservationIgnored private var outputPipe: Pipe?
-    @ObservationIgnored private var errorPipe: Pipe?
     @ObservationIgnored private var outputBuffer = Data()
     @ObservationIgnored private var pendingStart: CheckedContinuation<Void, Error>?
     @ObservationIgnored private var startTimeoutTask: Task<Void, Never>?
@@ -286,8 +282,6 @@ final class AirPlayController {
     @ObservationIgnored private var pairingDeviceName: String?
     @ObservationIgnored private var pairingIntent = AirPlayPairingIntent()
     @ObservationIgnored private var pairingInputPipe: Pipe?
-    @ObservationIgnored private var pairingOutputPipe: Pipe?
-    @ObservationIgnored private var pairingErrorPipe: Pipe?
     @ObservationIgnored private var pairingOutputBuffer = Data()
     @ObservationIgnored private var pairingWasCancelled = false
     @ObservationIgnored private var successfulPairingSessionID: UUID?
@@ -552,7 +546,7 @@ final class AirPlayController {
         let message = event?.message ?? Self.readableFailure(from: result)
         if event?.reason == "authorizationRequired" {
             markAuthorizationRequired(for: deviceID)
-            throw DirectAirPlayError.authorizationRequired(message)
+            throw DirectAirPlayError.authorizationRequired(failureGuidance(for: message, reason: event?.reason))
         }
         authorizationState = .authorized
         throw DirectAirPlayError.helperFailed(failureGuidance(for: message, reason: event?.reason))
@@ -606,15 +600,6 @@ final class AirPlayController {
         let locations = try Self.helperLocations()
         let process = Process()
         let input = Pipe()
-        let output = Pipe()
-        let errors = Pipe()
-        let errorCollector = ProcessDataBuffer(maximumBytes: 1_048_576)
-        let errorDrain = DispatchGroup()
-        errorDrain.enter()
-        DispatchQueue.global(qos: .utility).async {
-            errorCollector.append(errors.fileHandleForReading.readDataToEndOfFile())
-            errorDrain.leave()
-        }
         process.executableURL = locations.python
         let displayTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let arguments = [
@@ -632,16 +617,12 @@ final class AirPlayController {
             "--timeout", "5",
         ]
         process.arguments = arguments
-        process.environment = Self.helperEnvironment(vendor: locations.vendor)
+        process.environment = AirPlayRuntimeProbe.environment(vendorDirectory: locations.vendor)
         process.standardInput = input
-        process.standardOutput = output
-        process.standardError = errors
 
         playbackProcess = process
         playbackSessionID = sessionID
         inputPipe = input
-        outputPipe = output
-        errorPipe = errors
         outputBuffer.removeAll(keepingCapacity: true)
         stopping = false
         receivedTerminalEvent = false
@@ -649,37 +630,15 @@ final class AirPlayController {
         isConnected = false
         status = L10n.format("Conectando con %@…", selectedDevice.name)
 
-        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else {
-                handle.readabilityHandler = nil
-                return
-            }
-            Task { @MainActor [weak self] in
-                self?.consumeOutput(data, sessionID: sessionID)
-            }
-        }
-        process.terminationHandler = { [weak self] process in
-            errorDrain.wait()
-            let stderr = errorCollector.snapshot
-            Task { @MainActor [weak self] in
-                self?.processTerminated(
-                    sessionID: sessionID,
-                    status: process.terminationStatus,
-                    stderr: stderr
-                )
-            }
-        }
-
         do {
-            try process.run()
+            try CapturedProcess.startInteractive(process) { [weak self] data in
+                self?.consumeOutput(data, sessionID: sessionID)
+            } onExit: { [weak self] status, stderr in
+                self?.processTerminated(sessionID: sessionID, status: status, stderr: stderr)
+            }
             try? input.fileHandleForReading.close()
-            try? output.fileHandleForWriting.close()
-            try? errors.fileHandleForWriting.close()
             send(["credentials": credential ?? ""])
         } catch {
-            try? output.fileHandleForWriting.close()
-            try? errors.fileHandleForWriting.close()
             clearProcess(sessionID: sessionID)
             throw DirectAirPlayError.helperFailed(
                 L10n.format("No se pudo abrir el motor AirPlay: %@", error.localizedDescription))
@@ -753,15 +712,6 @@ final class AirPlayController {
                 let locations = try Self.helperLocations()
                 let process = Process()
                 let input = Pipe()
-                let output = Pipe()
-                let errors = Pipe()
-                let errorCollector = ProcessDataBuffer(maximumBytes: 1_048_576)
-                let errorDrain = DispatchGroup()
-                errorDrain.enter()
-                DispatchQueue.global(qos: .utility).async {
-                    errorCollector.append(errors.fileHandleForReading.readDataToEndOfFile())
-                    errorDrain.leave()
-                }
                 process.executableURL = locations.python
                 process.arguments = [
                     locations.script.path,
@@ -769,45 +719,20 @@ final class AirPlayController {
                     "--address", selectedDevice.address,
                     "--timeout", "5",
                 ]
-                process.environment = Self.helperEnvironment(vendor: locations.vendor)
+                process.environment = AirPlayRuntimeProbe.environment(vendorDirectory: locations.vendor)
                 process.standardInput = input
-                process.standardOutput = output
-                process.standardError = errors
                 pairingProcess = process
                 pairingSessionID = sessionID
                 pairingInputPipe = input
-                pairingOutputPipe = output
-                pairingErrorPipe = errors
 
-                output.fileHandleForReading.readabilityHandler = { [weak self] handle in
-                    let data = handle.availableData
-                    guard !data.isEmpty else {
-                        handle.readabilityHandler = nil
-                        return
-                    }
-                    Task { @MainActor [weak self] in
-                        self?.consumePairingOutput(data, sessionID: sessionID)
-                    }
+                try CapturedProcess.startInteractive(process) { [weak self] data in
+                    self?.consumePairingOutput(data, sessionID: sessionID)
+                } onExit: { [weak self] status, stderr in
+                    self?.pairingTerminated(sessionID: sessionID, status: status, stderr: stderr)
                 }
-                process.terminationHandler = { [weak self] process in
-                    errorDrain.wait()
-                    let stderr = errorCollector.snapshot
-                    Task { @MainActor [weak self] in
-                        self?.pairingTerminated(
-                            sessionID: sessionID,
-                            status: process.terminationStatus,
-                            stderr: stderr
-                        )
-                    }
-                }
-                try process.run()
                 try? input.fileHandleForReading.close()
-                try? output.fileHandleForWriting.close()
-                try? errors.fileHandleForWriting.close()
                 status = L10n.format("Iniciando emparejamiento con %@…", selectedDevice.name)
             } catch {
-                try? pairingOutputPipe?.fileHandleForWriting.close()
-                try? pairingErrorPipe?.fileHandleForWriting.close()
                 if let sessionID = pairingSessionID {
                     clearPairingProcess(sessionID: sessionID)
                 }
@@ -919,7 +844,6 @@ final class AirPlayController {
         guard !stopping else { return }
         let shouldSendStop = !receivedTerminalEvent && process.isRunning
         stopping = true
-        receivedTerminalEvent = receivedTerminalEvent || silently
         if shouldSendStop {
             send(["command": "stop"])
             if !silently { status = "Deteniendo AirPlay…" }
@@ -958,7 +882,7 @@ final class AirPlayController {
     private func consumeOutput(_ data: Data, sessionID: UUID) {
         guard playbackSessionID == sessionID else { return }
         outputBuffer.append(data)
-        while let newline = outputBuffer.firstIndex(of: 0x0A) {
+        while playbackSessionID == sessionID, let newline = outputBuffer.firstIndex(of: 0x0A) {
             let line = outputBuffer[..<newline]
             outputBuffer.removeSubrange(...newline)
             guard !line.isEmpty,
@@ -1047,7 +971,9 @@ final class AirPlayController {
     private func handle(_ event: AirPlayHelperEvent) {
         // Replies already in flight after Stop cannot resume the timeline or
         // advance the playlist. Only the shutdown acknowledgement is relevant.
-        guard !stopping || event.event == "stopped" || event.event == "error" else { return }
+        guard !receivedTerminalEvent,
+            !stopping || event.event == "stopped" || event.event == "error"
+        else { return }
         #if AIRCILLER_PLAYBACK_CHECKS
             onPlaybackCheckEvent?(
                 event.event, event.source, event.position, event.duration, event.playing, event.requestID
@@ -1134,6 +1060,7 @@ final class AirPlayController {
             let wasStopping = stopping
             receivedTerminalEvent = true
             isConnected = false
+            stopTimeline()
             guard !wasStopping else { return }
             let raw = event.message ?? "El receptor no indicó el motivo. Vuelve a intentarlo o elige otro destino."
             let message = failureGuidance(for: raw, reason: event.reason, duringPlayback: confirmedPlayback)
@@ -1166,11 +1093,8 @@ final class AirPlayController {
         clearProcess(sessionID: sessionID)
 
         if pendingStart != nil {
-            let raw = String(data: stderr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let message =
-                raw?.isEmpty == false
-                ? L10n.format("El motor AirPlay se cerró antes de reproducir: %@", raw!)
-                : L10n.format("AirPlay se cerró antes de que %@ confirmase la reproducción.", destinationName)
+            logger.error("AirPlay startup exit: \(terminationStatus), diagnostic bytes: \(stderr.count)")
+            let message = L10n.format("AirPlay se cerró antes de que %@ confirmase la reproducción.", destinationName)
             failPendingStart(DirectAirPlayError.helperFailed(message))
         } else if !wasStopping, !hadTerminalEvent, hadConfirmedPlayback {
             logger.error("AirPlay exited during playback: \(terminationStatus, privacy: .public)")
@@ -1193,14 +1117,10 @@ final class AirPlayController {
         case .success, .failed:
             return
         default:
-            let raw = String(data: stderr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            logger.error("AirPlay pairing exit: \(terminationStatus), diagnostic bytes: \(stderr.count)")
             pairingState = .failed(
-                raw?.isEmpty == false
-                    ? failureGuidance(for: L10n.format("El emparejamiento se cerró: %@", raw!), reason: nil)
-                    : L10n.format(
-                        "El emparejamiento se cerró antes de ser confirmado (código %lld).",
-                        Int64(terminationStatus))
-            )
+                L10n.format(
+                    "El emparejamiento se cerró antes de ser confirmado (código %lld).", Int64(terminationStatus)))
         }
     }
 
@@ -1222,15 +1142,11 @@ final class AirPlayController {
 
     private func clearProcess(sessionID: UUID) {
         guard playbackSessionID == sessionID else { return }
-        outputPipe?.fileHandleForReading.readabilityHandler = nil
-        errorPipe?.fileHandleForReading.readabilityHandler = nil
         playbackProcess = nil
         playbackSessionID = nil
         playbackDeviceID = nil
         playbackDeviceName = nil
         inputPipe = nil
-        outputPipe = nil
-        errorPipe = nil
         isConnected = false
         stopping = false
     }
@@ -1310,44 +1226,14 @@ final class AirPlayController {
 
     private func clearPairingProcess(sessionID: UUID) {
         guard pairingSessionID == sessionID else { return }
-        pairingOutputPipe?.fileHandleForReading.readabilityHandler = nil
-        pairingErrorPipe?.fileHandleForReading.readabilityHandler = nil
         pairingProcess = nil
         pairingSessionID = nil
         pairingInputPipe = nil
-        pairingOutputPipe = nil
-        pairingErrorPipe = nil
     }
 
-    private nonisolated static func helperLocations() throws -> (
-        script: URL,
-        vendor: URL,
-        artwork: URL,
-        python: URL
-    ) {
-        guard let resources = Bundle.main.resourceURL else { throw DirectAirPlayError.helperMissing }
-        let script = resources.appendingPathComponent("AirCillerAirPlay.py")
-        let vendor = resources.appendingPathComponent("VendorPython", isDirectory: true)
-        let artwork = resources.appendingPathComponent("AirCillerArtwork.png")
-        let python = BundledEngine.airPlayPython(resources: resources)
-        guard FileManager.default.fileExists(atPath: script.path),
-            FileManager.default.fileExists(atPath: vendor.path),
-            FileManager.default.fileExists(atPath: artwork.path),
-            let python,
-            FileManager.default.isExecutableFile(atPath: python.path)
-        else {
-            throw DirectAirPlayError.helperMissing
-        }
-        return (script, vendor, artwork, python)
-    }
-
-    private nonisolated static func helperEnvironment(vendor: URL) -> [String: String] {
-        var environment = ProcessInfo.processInfo.environment
-        environment["PYTHONPATH"] = vendor.path
-        environment["PYTHONPYCACHEPREFIX"] =
-            FileManager.default.temporaryDirectory
-            .appendingPathComponent("AirCiller-PythonCache", isDirectory: true).path
-        return environment
+    private nonisolated static func helperLocations() throws -> BundledEngine.AirPlayInstallation {
+        guard let installation = BundledEngine.airPlayInstallation() else { throw DirectAirPlayError.helperMissing }
+        return installation
     }
 
     private nonisolated static func runHelper(
@@ -1360,7 +1246,7 @@ final class AirPlayController {
         try await CapturedProcess.run(
             executable: python,
             arguments: [script.path] + arguments,
-            environment: helperEnvironment(vendor: vendor),
+            environment: AirPlayRuntimeProbe.environment(vendorDirectory: vendor),
             standardInput: standardInput
         )
     }
@@ -1374,13 +1260,9 @@ final class AirPlayController {
 
     private nonisolated static func readableFailure(from result: CapturedProcessResult) -> String {
         if let event = decodeLastEvent(result.output), let message = event.message {
-            return L10n.helperText(message)
+            return L10n.text(message)
         }
-        let stderr = String(data: result.errorOutput, encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return stderr?.isEmpty == false
-            ? stderr!
-            : L10n.format("El motor AirPlay terminó con el código %lld.", Int64(result.status))
+        return L10n.format("El motor AirPlay terminó con el código %lld.", Int64(result.status))
     }
 
     private func markAuthorizationRequired(for deviceID: String) {

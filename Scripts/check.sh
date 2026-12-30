@@ -2,12 +2,8 @@
 set -euo pipefail
 
 project_dir="${0:A:h:h}"
-node_path="${AIRCILLER_NODE:-$(command -v node || true)}"
-expected_node_version="$(< "$project_dir/.node-version")"
-if [[ ! -x "$node_path" || "$("$node_path" --version)" != "v$expected_node_version" ]]; then
-  echo "Node $expected_node_version is required for the private-control checks. Set AIRCILLER_NODE to that executable." >&2
-  exit 2
-fi
+source "$project_dir/Scripts/development_tools.zsh"
+node_path="$(resolve_node)"
 PYTHONDONTWRITEBYTECODE=1 python3 "$project_dir/Tests/TestStorageTest.py"
 python3 -B "$project_dir/Tests/ReleaseStorageTest.py"
 python3 "$project_dir/Scripts/test_storage.py" clean
@@ -23,18 +19,9 @@ if [[ ! -f "$project_dir/VendorPython/.airciller-python-executable" ]]; then
   exit 2
 fi
 
-if [[ ! -d "$project_dir/.build/dependencies/Sparkle-2.9.6/Sparkle.framework" ]]; then
-  echo "Sparkle is missing. Run ./Scripts/bootstrap_sparkle.sh." >&2
-  exit 2
-fi
-
-engine_path="$project_dir/.build/dependencies/AirCillerEngine-ffmpeg-9.0.1-python-3.13.15"
-if [[ ! -x "$engine_path/ffmpeg/bin/ffmpeg" \
-  || ! -x "$engine_path/ffmpeg/bin/ffprobe" \
-  || ! -x "$engine_path/airplay/python/bin/python3" ]]; then
-  echo "The bundled playback engine is missing. Run ./Scripts/bootstrap_engine.sh." >&2
-  exit 2
-fi
+require_sparkle
+require_engine
+python3 -B "$project_dir/Tests/DevelopmentToolsTest.py"
 
 mkdir -p "$test_dir" "$module_cache" "$build_dir/python-cache"
 
@@ -103,6 +90,7 @@ compile_and_run airplay-controller-stop \
   "$project_dir/Sources/AirPlaySeekReconciliation.swift" \
   "$project_dir/Sources/AirPlaySeekCoalescer.swift" \
   "$project_dir/Sources/HelperCommandWriter.swift" \
+  "$project_dir/Sources/AirPlayRuntimeProbe.swift" \
   "$project_dir/Sources/AirPlayController.swift" \
   "$project_dir/Tests/AirPlayControllerStopSmokeTest.swift"
 compile_and_run helper-command-writer \
@@ -348,6 +336,7 @@ AIRCILLER_TEST_FFMPEG="$engine_path/ffmpeg/bin/ffmpeg" compile_and_run attached-
   "$project_dir/Sources/AirCillerError.swift" \
   "$project_dir/Sources/ProcessDataBuffer.swift" \
   "$project_dir/Sources/CancellableProcess.swift" \
+  "$project_dir/Sources/CapturedProcess.swift" \
   "$project_dir/Sources/ManagedComponentModels.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
@@ -363,6 +352,7 @@ compile_and_run media-probe-validation \
   "$project_dir/Sources/AirCillerError.swift" \
   "$project_dir/Sources/ProcessDataBuffer.swift" \
   "$project_dir/Sources/CancellableProcess.swift" \
+  "$project_dir/Sources/CapturedProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
   "$project_dir/Sources/MediaFileTypes.swift" \
@@ -375,6 +365,7 @@ compile_and_run media-probe-cancellation \
   "$project_dir/Sources/AirCillerError.swift" \
   "$project_dir/Sources/ProcessDataBuffer.swift" \
   "$project_dir/Sources/CancellableProcess.swift" \
+  "$project_dir/Sources/CapturedProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
   "$project_dir/Sources/MediaAnalysisTasks.swift" \
@@ -393,6 +384,7 @@ compile_and_run stream-diagnostics \
   "$project_dir/Sources/AirCillerError.swift" \
   "$project_dir/Sources/ProcessDataBuffer.swift" \
   "$project_dir/Sources/CancellableProcess.swift" \
+  "$project_dir/Sources/CapturedProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
   "$project_dir/Sources/MediaFileTypes.swift" \
@@ -424,6 +416,7 @@ compile_and_run bitmap-timeline \
   "$project_dir/Sources/AirCillerError.swift" \
   "$project_dir/Sources/ProcessDataBuffer.swift" \
   "$project_dir/Sources/CancellableProcess.swift" \
+  "$project_dir/Sources/CapturedProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
   "$project_dir/Sources/MediaFileTypes.swift" \
@@ -462,6 +455,7 @@ compile_and_run hls-subtitle-preparation \
   "$project_dir/Sources/AirCillerError.swift" \
   "$project_dir/Sources/ProcessDataBuffer.swift" \
   "$project_dir/Sources/CancellableProcess.swift" \
+  "$project_dir/Sources/CapturedProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
   "$project_dir/Sources/MediaFileTypes.swift" \
@@ -482,32 +476,8 @@ compile_and_run direct-hdr-sample-tables \
   "$project_dir/Sources/HDRConfigurationInjector.swift" \
   "$project_dir/Tests/DirectHDRSampleTableSmokeTest.swift"
 
-compile_and_run hls-preparation-service \
-  "$project_dir/Sources/Localization.swift" \
-  "$project_dir/Sources/AirCillerError.swift" \
-  "$project_dir/Sources/ProcessDataBuffer.swift" \
-  "$project_dir/Sources/CancellableProcess.swift" \
-  "$project_dir/Sources/BundledEngine.swift" \
-  "$project_dir/Sources/MediaModels.swift" \
-  "$project_dir/Sources/MediaFileTypes.swift" \
-  "$project_dir/Sources/MediaProbeService.swift" \
-  "$project_dir/Sources/ExternalVobSub.swift" \
-  "$project_dir/Sources/VODBuildProcess.swift" \
-  "$project_dir/Sources/VODCommandBuilder.swift" \
-  "$project_dir/Sources/StreamDiagnostics.swift" \
-  "$project_dir/Sources/HLSAudioTimelineInfo.swift" \
-  "$project_dir/Sources/SubtitleService.swift" \
-  "$project_dir/Sources/ASSSubtitleConverter.swift" \
-  "$project_dir/Sources/PGSSubtitleConverter.swift" \
-  "$project_dir/Sources/SubtitleOCRService.swift" \
-  "$project_dir/Sources/SubtitleOCRTextNormalizer.swift" \
-  "$project_dir/Sources/AirCillerStorage.swift" \
-  "$project_dir/Sources/HDRConfigurationInjector.swift" \
-  "$project_dir/Sources/PreparedMediaCache.swift" \
-  "$project_dir/Sources/PlaybackStartupTrace.swift" \
-  "$project_dir/Sources/HLSPreparationService.swift" \
-  "$project_dir/Sources/HLSAudioTimeline.swift" \
-  "$project_dir/Sources/CapturedProcess.swift" \
+source "$project_dir/Scripts/preparation_sources.zsh"
+compile_and_run hls-preparation-service "${preparation_sources[@]}" \
   "$project_dir/Tests/HLSPreparationServiceSmokeTest.swift"
 
 
@@ -516,6 +486,7 @@ compile_and_run flac-manifest \
   "$project_dir/Sources/AirCillerError.swift" \
   "$project_dir/Sources/ProcessDataBuffer.swift" \
   "$project_dir/Sources/CancellableProcess.swift" \
+  "$project_dir/Sources/CapturedProcess.swift" \
   "$project_dir/Sources/BundledEngine.swift" \
   "$project_dir/Sources/MediaModels.swift" \
   "$project_dir/Sources/MediaFileTypes.swift" \
@@ -530,7 +501,9 @@ compile_and_run flac-manifest \
   "$project_dir/Sources/AirCillerStorage.swift" \
   "$project_dir/Tests/FLACManifestSmokeTest.swift"
 
-python_path="$(< "$project_dir/VendorPython/.airciller-python-executable")"
+# Test the verified playback interpreter, not a path left by another checkout.
+python_path="$engine_path/airplay/python/bin/python3"
+export PYTHONNOUSERSITE=1
 PYTHONPATH="$project_dir/VendorPython" \
   "$python_path" -B "$project_dir/Tests/DependencySecurityTest.py"
 PYTHONPATH="$project_dir/VendorPython" \
@@ -607,7 +580,7 @@ test "$(plutil -extract ACShortcutsAvailable raw "$project_dir/.build/AirCiller.
 test ! -e "$project_dir/.build/AirCiller.app/Contents/Resources/Metadata.appintents"
 test -f "$project_dir/.build/AirCiller.app/Contents/Resources/Engine/ffmpeg/LICENSES/FFmpeg-LGPL-2.1.txt"
 test -f "$project_dir/.build/AirCiller.app/Contents/Resources/Engine/airplay/python/lib/python3.13/LICENSE.txt"
-test "$(< "$project_dir/.build/AirCiller.app/Contents/Resources/VendorPython/.airciller-python-executable")" \
+test "$(cat "$project_dir/.build/AirCiller.app/Contents/Resources/VendorPython/.airciller-python-executable")" \
   = "Engine/airplay/python/bin/python3"
 test -d "$project_dir/.build/AirCiller.app/Contents/Frameworks/Sparkle.framework"
 test -f "$project_dir/.build/AirCiller.app/Contents/Resources/Legal/Sparkle-LICENSE.txt"

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct AirCillerStorageSnapshot: Equatable, Sendable {
@@ -7,6 +8,46 @@ struct AirCillerStorageSnapshot: Equatable, Sendable {
 }
 
 enum AirCillerStorage {
+    // Serialize launch cleanup and Settings operations away from the main
+    // actor. Session leases protect media even if Play starts during a sweep.
+    actor Maintenance {
+        private let temporaryRoot: URL
+        private let subtitleRoot: URL?
+        private let hasPeer: @Sendable () -> Bool
+
+        init(temporaryRoot: URL, subtitles: URL? = nil, hasPeer: @escaping @Sendable () -> Bool = { false }) {
+            self.temporaryRoot = temporaryRoot
+            subtitleRoot = subtitles
+            self.hasPeer = hasPeer
+        }
+
+        private func subtitles() throws -> URL {
+            try subtitleRoot ?? subtitleCacheDirectory()
+        }
+
+        func cleanAtLaunch() {
+            try? clearTemporaryMedia(excluding: nil)
+            try? trimSubtitles()
+        }
+
+        func measure(excluding active: URL?) -> AirCillerStorageSnapshot {
+            AirCillerStorage.snapshot(
+                subtitles: try? subtitles(), temporaryRoot: temporaryRoot, excluding: active, hasPeer: hasPeer)
+        }
+
+        func trimSubtitles() throws {
+            _ = try pruneFiles(in: subtitles(), limitBytes: subtitleCacheLimitBytes)
+        }
+
+        func clearSubtitles() throws {
+            try clearSubtitleCache(in: subtitles())
+        }
+
+        func clearTemporaryMedia(excluding active: URL?) throws {
+            try clearPreparedMedia(in: temporaryRoot, excluding: active, hasPeer: hasPeer)
+        }
+    }
+
     static let subtitleCacheLimitOptionsMB = [128, 256, 512, 1_024, 2_048]
     static let defaultSubtitleCacheLimitMB = 512
     static let preparedMediaCacheLimitOptionsGiB = [0, 4, 8, 16, 32, 64]
@@ -55,13 +96,12 @@ enum AirCillerStorage {
         Int64(subtitleCacheLimitMB) * 1_024 * 1_024
     }
 
-    static func setSubtitleCacheLimitMB(_ value: Int) throws {
+    static func saveSubtitleCacheLimitMB(_ value: Int) {
         let safeValue =
             subtitleCacheLimitOptionsMB.contains(value)
             ? value
             : defaultSubtitleCacheLimitMB
         UserDefaults.standard.set(safeValue, forKey: subtitleCacheLimitKey)
-        _ = try pruneSubtitleCache()
     }
 
     static func subtitleCacheDirectory() throws -> URL {
@@ -78,77 +118,110 @@ enum AirCillerStorage {
                 "macOS no proporcionó una carpeta de caché para el OCR."
             )
         }
-        return
+        let directory =
             base
             .appendingPathComponent("local.carlosciller.AirCiller", isDirectory: true)
             .appendingPathComponent("SubtitleOCR", isDirectory: true)
-    }
-
-    static func snapshot(excluding activeDirectory: URL? = nil) -> AirCillerStorageSnapshot {
-        return snapshot(
-            subtitles: try? subtitleCacheDirectory(),
-            temporaryRoot: FileManager.default.temporaryDirectory,
-            excluding: activeDirectory)
+        _ = try subtitleDirectoryExists(directory)
+        return directory
     }
 
     static func snapshot(
-        subtitles: URL?, temporaryRoot: URL, excluding activeDirectory: URL? = nil
+        subtitles: URL?, temporaryRoot: URL, excluding activeDirectory: URL? = nil,
+        hasPeer: () -> Bool = { false }
     ) -> AirCillerStorageSnapshot {
         AirCillerStorageSnapshot(
-            subtitleCacheBytes: subtitles.flatMap { root in measuredBytes(in: root) { [root] } },
+            subtitleCacheBytes: subtitles.flatMap { root in
+                measuredBytes(in: root) { try subtitleDirectoryExists(root) ? [root] : [] }
+            },
             preparedMediaBytes: measuredBytes(in: temporaryRoot) {
-                try readPreparedMediaDirectories(in: temporaryRoot, excluding: activeDirectory)
+                try readPreparedMediaDirectories(in: temporaryRoot, excluding: activeDirectory, hasPeer: hasPeer)
             })
     }
 
-    static func touchCachedSubtitle(_ url: URL) {
-        try? FileManager.default.setAttributes(
-            [.modificationDate: Date()],
-            ofItemAtPath: url.path
-        )
+    // Validate, read and refresh the same file. A stale link must never turn
+    // into another file's captions or change the original's modification date.
+    static func cachedSubtitle<Result>(at url: URL, sources: [URL], parse: (String) -> Result?) -> Result? {
+        guard (try? subtitleDirectoryExists(url.deletingLastPathComponent())) == true else { return nil }
+        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? file.close() }
+        var attributes = stat()
+        guard fstat(descriptor, &attributes) == 0, attributes.st_mode & S_IFMT == S_IFREG,
+            attributes.st_nlink == 1, attributes.st_size > 0,
+            attributes.st_size <= 128 * 1_024 * 1_024,
+            sources.allSatisfy({ unchanged($0, since: attributes.st_mtimespec) }),
+            let data = try? file.read(upToCount: Int(attributes.st_size) + 1),
+            data.count == attributes.st_size, let text = String(data: data, encoding: .utf8),
+            let result = parse(text)
+        else { return nil }
+        _ = futimes(descriptor, nil)
+        return result
     }
 
-    @discardableResult
-    static func pruneSubtitleCache() throws -> Int64 {
-        let directory = try subtitleCacheDirectory()
-        return try pruneFiles(in: directory, limitBytes: subtitleCacheLimitBytes)
+    // Replacing a file can preserve its name, size and modification date.
+    // Its filesystem change time still advances, even through an alias.
+    private static func unchanged(_ source: URL, since cached: timespec) -> Bool {
+        var attributes = stat()
+        guard stat(source.path, &attributes) == 0, attributes.st_mode & S_IFMT == S_IFREG else { return false }
+        let changed = attributes.st_ctimespec
+        return (changed.tv_sec, changed.tv_nsec) <= (cached.tv_sec, cached.tv_nsec)
     }
 
-    static func clearSubtitleCache() throws {
-        try clearSubtitleCache(in: subtitleCacheDirectory())
+    static func writeCachedSubtitle(_ data: Data, to url: URL) throws {
+        let directory = url.deletingLastPathComponent()
+        if try !subtitleDirectoryExists(directory) {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            guard try subtitleDirectoryExists(directory) else { throw CocoaError(.fileWriteUnknown) }
+        }
+        var attributes = stat()
+        if lstat(url.path, &attributes) == 0 {
+            guard attributes.st_mode & S_IFMT == S_IFREG, attributes.st_nlink == 1 else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+        } else if errno != ENOENT {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        try data.write(to: url, options: .atomic)
+        _ = try? pruneFiles(in: directory, limitBytes: subtitleCacheLimitBytes)
     }
 
     static func clearSubtitleCache(in directory: URL) throws {
-        guard FileManager.default.fileExists(atPath: directory.path) else { return }
+        guard try subtitleDirectoryExists(directory) else { return }
         try FileManager.default.removeItem(at: directory)
     }
 
-    static func clearPreparedMedia(
-        in root: URL = FileManager.default.temporaryDirectory,
-        excluding activeDirectory: URL? = nil
-    ) throws {
-        let directories = try readPreparedMediaDirectories(
-            in: root,
-            excluding: activeDirectory
-        )
-        var firstError: (any Error)?
-        for directory in directories {
-            do {
-                try FileManager.default.removeItem(at: directory)
-            } catch {
-                if firstError == nil { firstError = error }
+    // Both directories below the system cache location belong to AirCiller.
+    // fileExists follows links and conflates missing paths with access errors.
+    private static func subtitleDirectoryExists(_ directory: URL) throws -> Bool {
+        do {
+            for url in [directory.deletingLastPathComponent(), directory] {
+                let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+                guard attributes[.type] as? FileAttributeType == .typeDirectory else {
+                    throw CocoaError(.fileReadUnknown)
+                }
             }
+            return true
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return false
         }
-        if let firstError { throw firstError }
+    }
+
+    static func clearPreparedMedia(
+        in root: URL, excluding activeDirectory: URL? = nil, hasPeer: () -> Bool = { false }
+    ) throws {
+        try forEachInactiveDirectory(in: root, excluding: activeDirectory, hasPeer: hasPeer) { directory in
+            try FileManager.default.removeItem(at: directory)
+        }
     }
 
     @discardableResult
     static func pruneFiles(in directory: URL, limitBytes: Int64) throws -> Int64 {
-        guard limitBytes >= 0,
-            FileManager.default.fileExists(atPath: directory.path)
-        else { return 0 }
+        guard limitBytes >= 0, try subtitleDirectoryExists(directory) else { return 0 }
         let keys: Set<URLResourceKey> = [
             .isRegularFileKey,
+            .isSymbolicLinkKey,
             .fileSizeKey,
             .contentModificationDateKey,
         ]
@@ -158,7 +231,7 @@ enum AirCillerStorage {
             options: [.skipsHiddenFiles]
         ).compactMap { url -> CachedFile? in
             guard let values = try? url.resourceValues(forKeys: keys),
-                values.isRegularFile == true
+                values.isRegularFile == true, values.isSymbolicLink == false
             else { return nil }
             return CachedFile(
                 url: url,
@@ -167,6 +240,7 @@ enum AirCillerStorage {
             )
         }
         var total = files.reduce(Int64.zero) { $0 + $1.bytes }
+        guard total > limitBytes else { return total }
         files.sort {
             if $0.modifiedAt == $1.modifiedAt { return $0.url.path < $1.url.path }
             return $0.modifiedAt < $1.modifiedAt
@@ -187,26 +261,124 @@ enum AirCillerStorage {
 
     private static func readPreparedMediaDirectories(
         in root: URL,
-        excluding activeDirectory: URL?
+        excluding activeDirectory: URL?, hasPeer: () -> Bool = { false }
     ) throws -> [URL] {
+        var directories: [URL] = []
+        try forEachInactiveDirectory(in: root, excluding: activeDirectory, hasPeer: hasPeer) { directories.append($0) }
+        return directories
+    }
+
+    private static func forEachInactiveDirectory(
+        in root: URL, excluding activeDirectory: URL?, hasPeer: () -> Bool, perform: (URL) throws -> Void
+    ) throws {
+        let attributes = try FileManager.default.attributesOfItem(atPath: root.path)
+        guard attributes[.type] as? FileAttributeType == .typeDirectory else { throw CocoaError(.fileReadUnknown) }
         let excludedPath = activeDirectory?.resolvingSymlinksInPath().standardizedFileURL.path
         let values = try FileManager.default.contentsOfDirectory(
             at: root,
-            includingPropertiesForKeys: [.isDirectoryKey],
+            includingPropertiesForKeys: [],
             options: [.skipsHiddenFiles]
         )
-        return try values.filter { url in
-            guard isPreparedMediaDirectoryName(url.lastPathComponent),
-                url.resolvingSymlinksInPath().standardizedFileURL.path != excludedPath
-            else { return false }
-            return try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true
+        // Versions through 0.20.3 never took a lease. Only ask about a peer
+        // if a legacy candidate is actually in this directory listing.
+        lazy var preserveLegacy = hasPeer()
+        var firstError: (any Error)?
+        for url in values where isPreparedMediaDirectoryName(url.lastPathComponent) {
+            if !url.lastPathComponent.hasPrefix("AirCiller-Session-"), preserveLegacy { continue }
+            do {
+                let kind = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                guard kind.isDirectory == true, kind.isSymbolicLink == false,
+                    url.resolvingSymlinksInPath().standardizedFileURL.path != excludedPath,
+                    let lease = try leaseDirectory(url)
+                else { continue }
+                try withExtendedLifetime(lease) { try perform(url) }
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+        }
+        if let firstError { throw firstError }
+    }
+
+    // The test app and the regular app share macOS's per-user temporary
+    // directory. The kernel drops this lock even when a session crashes.
+    private static func leaseDirectory(_ url: URL) throws -> FileHandle? {
+        let descriptor = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            if errno == ENOENT { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        if flock(descriptor, LOCK_EX | LOCK_NB) == 0 { return handle }
+        if errno == EWOULDBLOCK { return nil }
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+
+    struct SessionDirectory: Sendable {
+        let url: URL
+        private let lease: FileHandle
+
+        init(in root: URL = FileManager.default.temporaryDirectory) throws {
+            // Older versions sweep AirCiller-<UUID> without checking ownership.
+            // Publish this directory only once it is locked.
+            let name = "AirCiller-Session-\(UUID())"
+            let staging = root.appendingPathComponent("." + name, isDirectory: true)
+            url = root.appendingPathComponent(name, isDirectory: true)
+            let manager = FileManager.default
+            try manager.createDirectory(
+                at: staging, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            do {
+                guard let handle = try leaseDirectory(staging) else { throw POSIXError(.EBUSY) }
+                lease = handle
+                try manager.moveItem(at: staging, to: url)
+            } catch {
+                try? manager.removeItem(at: staging)
+                throw error
+            }
+        }
+    }
+
+    /// Stop detaches the player immediately. A cancelled producer still owns
+    /// its files until it has joined its children, including FFmpeg.
+    @MainActor final class SessionCleanup {
+        private let queue = DispatchQueue(label: "AirCiller.session-cleanup", qos: .utility)
+        private let removals = DispatchGroup()
+        private var finishing = 0
+
+        var isIdle: Bool { finishing == 0 && removals.wait(timeout: .now()) == .success }
+
+        func retire(_ session: SessionDirectory, after producer: Task<Void, Never>?) {
+            guard let producer else {
+                enqueue(session)
+                return
+            }
+            finishing += 1
+            Task {
+                await producer.value
+                enqueue(session)
+                finishing -= 1
+            }
+        }
+
+        private func enqueue(_ session: SessionDirectory) {
+            queue.async(group: removals) {
+                withExtendedLifetime(session) {
+                    try? FileManager.default.removeItem(at: session.url)
+                }
+            }
+        }
+
+        // Only at process exit. Never block the main actor on a producer
+        // that may need it to finish. Launch cleanup recovers interruptions.
+        func finishReadyRemovals() {
+            _ = removals.wait(timeout: .now() + 2)
         }
     }
 
     static func isPreparedMediaDirectoryName(_ name: String) -> Bool {
-        let prefix = "AirCiller-"
-        guard name.hasPrefix(prefix) else { return false }
-        return UUID(uuidString: String(name.dropFirst(prefix.count))) != nil
+        for prefix in ["AirCiller-Session-", "AirCiller-"] where name.hasPrefix(prefix) {
+            return UUID(uuidString: String(name.dropFirst(prefix.count))) != nil
+        }
+        return false
     }
 
     private static func measuredBytes(in root: URL, directories: () throws -> [URL]) -> Int64? {

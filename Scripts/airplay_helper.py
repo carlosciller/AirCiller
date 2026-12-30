@@ -6,9 +6,10 @@ Only stdout is used for machine-readable events. Diagnostic logging goes to stde
 
 import argparse
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 import json
 import logging
+import math
 from pathlib import Path
 import plistlib
 import sys
@@ -59,6 +60,21 @@ MAX_CONSECUTIVE_FEEDBACK_FAILURES = 3
 class AirPlaySessionRejectedError(exceptions.PlaybackError):
     """The HAP credential worked, but tvOS rejected a later video-session step."""
 
+
+class AirPlayControlRejectedError(exceptions.PlaybackError):
+    """The receiver rejected a command for an already accepted item."""
+
+
+class PairingVerificationError(exceptions.AuthenticationError):
+    """The receiver accepted the PIN but the new credential was not verified."""
+
+
+PAIRING_UNCONFIRMED = "El Apple TV aceptó el código, pero rechazó la credencial nueva al verificarla."
+MISSING_EVENTS = "El Apple TV no devolvió el canal de eventos de AirPlay 2."
+PIN_EXPIRED = "El código de autorización ha caducado. Vuelve a intentarlo para mostrar uno nuevo."
+PIN_INVALID = "El código debe tener cuatro cifras."
+PAIRING_INCOMPLETE = "El Apple TV no confirmó el emparejamiento."
+NO_VIDEO = "Este receptor no anuncia vídeo AirPlay 2; AirCiller no utilizará un protocolo antiguo."
 
 def sender_device_id() -> str:
     value = getnode()
@@ -155,20 +171,26 @@ class AirCillerEventChannel(EventChannel):
     def handle_received(self) -> None:
         while self.buffer:
             try:
-                request, _, self.buffer = self.parse_request(self.buffer)
-                if request is None:
-                    break
-
-                if self.listener is not None:
-                    body = request.body if isinstance(request.body, bytes) else b""
-                    if body.startswith(b"bplist00"):
-                        outer = plistlib.loads(body)
-                        if isinstance(outer, dict):
-                            data = outer.get("params", {}).get("data")
-                            event = plistlib.loads(data) if isinstance(data, bytes) else outer
-                            if isinstance(event, dict):
-                                self.listener.handle_event(event)
-
+                request, _, remaining = self.parse_request(self.buffer)
+            except Exception:
+                # The frame boundary is unknown. Don't retry the same bytes,
+                # and don't log the parser exception: it can contain the URL.
+                self.buffer = b""
+                logging.warning("No se pudo leer la cabecera de un evento AirPlay 2")
+                return
+            if request is None:
+                return  # Keep a partial request for the next read.
+            if len(remaining) >= len(self.buffer):
+                self.buffer = b""
+                return
+            self.buffer = remaining
+            try:
+                self._deliver_event(request.body)
+            except Exception:
+                # The request was consumed. A malformed body must not block its
+                # acknowledgement or another complete event already buffered.
+                logging.warning("No se pudo interpretar un evento AirPlay 2")
+            try:
                 headers = {"Content-Length": "0", "Audio-Latency": "0"}
                 if "Server" in request.headers:
                     headers["Server"] = request.headers["Server"]
@@ -187,7 +209,19 @@ class AirCillerEventChannel(EventChannel):
                     )
                 )
             except Exception:
-                logging.exception("No se pudo interpretar un evento AirPlay 2")
+                logging.warning("No se pudo confirmar un evento AirPlay 2")
+
+    def _deliver_event(self, body) -> None:
+        if self.listener is None or not isinstance(body, bytes) or not body.startswith(b"bplist00"):
+            return
+        outer = plistlib.loads(body)
+        if not isinstance(outer, dict):
+            return
+        params = outer.get("params")
+        data = params.get("data") if isinstance(params, dict) else None
+        event = plistlib.loads(data) if isinstance(data, bytes) else outer
+        if isinstance(event, dict):
+            self.listener.handle_event(event)
 
 
 class AirCillerAirPlayV2(AirPlayV2):
@@ -256,9 +290,7 @@ class AirCillerAirPlayV2(AirPlayV2):
         response = decode_bplist_from_body(setup_resp)
         event_port = int(response.get("eventPort", 0))
         if event_port <= 0:
-            raise exceptions.NotSupportedError(
-                "El Apple TV no devolvió el canal de eventos de AirPlay 2."
-            )
+            raise exceptions.NotSupportedError(MISSING_EVENTS)
 
         retries = 5
         transport = None
@@ -475,19 +507,19 @@ class AirCillerAirPlayV2(AirPlayV2):
 
     @staticmethod
     def _time_number(value: Any) -> Optional[float]:
-        if isinstance(value, bool):
+        timescale = None
+        if isinstance(value, Mapping):
+            timescale = AirCillerAirPlayV2._event_value(value, "timescale")
+            value = AirCillerAirPlayV2._event_value(value, "value", "seconds")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
             return None
-        if isinstance(value, (int, float)):
-            return float(value)
-        if not isinstance(value, Mapping):
-            return None
-        raw_value = AirCillerAirPlayV2._event_value(value, "value", "seconds")
-        if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
-            return None
-        timescale = AirCillerAirPlayV2._event_value(value, "timescale")
-        if isinstance(timescale, (int, float)) and not isinstance(timescale, bool):
-            return float(raw_value) / float(timescale) if timescale else None
-        return float(raw_value)
+        if timescale is not None:
+            if (isinstance(timescale, bool) or not isinstance(timescale, (int, float))
+                    or not math.isfinite(timescale) or timescale <= 0):
+                return None
+            value /= timescale
+        # Non-finite JSON numbers make Swift drop the entire event.
+        return float(value) if math.isfinite(value) else None
 
     @classmethod
     def _event_time(cls, event: Mapping[str, Any], *keys: str) -> Optional[float]:
@@ -495,6 +527,8 @@ class AirCillerAirPlayV2(AirPlayV2):
 
     @staticmethod
     def _normalized_state(value: Any) -> str:
+        if value is None:
+            return ""
         if isinstance(value, bool):
             return "playing" if value else "paused"
         if isinstance(value, (int, float)):
@@ -504,7 +538,7 @@ class AirCillerAirPlayV2(AirPlayV2):
                 3: "stopped",
                 4: "paused",
                 5: "seeking",
-            }.get(int(value), "")
+            }.get(value, "")
         compact = "".join(character for character in str(value).casefold() if character.isalnum())
         aliases = {
             "play": "playing",
@@ -521,6 +555,8 @@ class AirCillerAirPlayV2(AirPlayV2):
         return aliases.get(compact, compact)
 
     def handle_event(self, event: Mapping[str, Any]) -> None:
+        if self._media_ended.is_set():
+            return  # A late stop must not overwrite an end, or vice versa.
         kind = str(event.get("type", event.get("eventType", ""))).casefold()
         state_value = self._event_value(event, "playbackState", "state", "name")
         name = self._normalized_state(state_value)
@@ -536,9 +572,8 @@ class AirCillerAirPlayV2(AirPlayV2):
             "playbackstatus",
             "playbackstatuschanged",
         } or name in {"playing", "paused", "loading", "stopped", "seeking", "ended"}
-        if not name and rate is not None:
+        if is_playback_event and self._did_emit_playing and state_value is None and rate is not None:
             name = "playing" if rate > 0 else "paused"
-            is_playback_event = True
 
         if is_playback_event:
             if name == "playing":
@@ -698,24 +733,32 @@ def emit(event: str, **payload: Any) -> None:
 
 
 def plain_error(error: BaseException) -> str:
-    text = str(error).strip()
-    if isinstance(error, exceptions.AuthenticationError) or (
-        isinstance(error, exceptions.HttpError) and getattr(error, "status_code", None) == 470
-    ):
-        return (
-            "El Apple TV exige autenticación o emparejamiento para este Mac. "
-            f"Detalle técnico: {text or error.__class__.__name__}."
-        )
+    # Exception arguments can include signed URLs or device details.
+    if isinstance(error, PairingVerificationError):
+        return PAIRING_UNCONFIRMED
+    if error_reason(error) == "authorizationRequired":
+        return "El receptor exige autenticación para este Mac."
     if isinstance(error, (TimeoutError, asyncio.TimeoutError)):
         return "El Apple TV no respondió a tiempo. Comprueba que siga encendido y en la misma red."
     if isinstance(error, exceptions.ConnectionFailedError):
         return "No se pudo abrir la conexión AirPlay con el Apple TV."
     if is_connection_lost_error(error):
         return "Se perdió el canal de control con el Apple TV."
-    return text or error.__class__.__name__
+    text = str(error)
+    if text in (PIN_EXPIRED, PIN_INVALID, PAIRING_INCOMPLETE, MISSING_EVENTS, NO_VIDEO):
+        return text
+    if isinstance(error, exceptions.PairingError):
+        return PAIRING_INCOMPLETE
+    return "No se pudo completar la operación de AirPlay. Vuelve a intentarlo."
 
 
 def error_reason(error: BaseException) -> str:
+    if isinstance(error, AirPlayControlRejectedError):
+        return "commandRejected"
+    if isinstance(error, PairingVerificationError):
+        return "pairingUnconfirmed"
+    if isinstance(error, exceptions.PairingError) and str(error) not in (PIN_EXPIRED, PIN_INVALID):
+        return "pairingIncomplete"
     if isinstance(error, exceptions.AuthenticationError) or (
         isinstance(error, exceptions.HttpError)
         and getattr(error, "status_code", None) == 470
@@ -793,11 +836,15 @@ async def connect_stdin() -> asyncio.StreamReader:
     return reader
 
 
-async def pair_command(args) -> int:
+async def discover_receiver(args):
     devices = await discover(args.timeout, args.address)
     if not devices:
-        raise RuntimeError(f"No se encontró ningún servicio AirPlay en {args.address}.")
-    config = devices[0]
+        raise exceptions.ConnectionFailedError("No se encontró el destino AirPlay.")
+    return devices[0]
+
+
+async def pair_command(args) -> int:
+    config = await discover_receiver(args)
     emit("pairingStarted", device=describe_device(config))
     pairing = await pyatv.pair(
         config,
@@ -813,16 +860,14 @@ async def pair_command(args) -> int:
         try:
             request = await asyncio.wait_for(read_stdin_line(reader), timeout=180)
         except asyncio.TimeoutError as error:
-            raise exceptions.PairingError(
-                "El código de autorización ha caducado. Vuelve a intentarlo para mostrar uno nuevo."
-            ) from error
+            raise exceptions.PairingError(PIN_EXPIRED) from error
         pin = str((request or {}).get("pin", ""))
         if not pin.isdigit() or len(pin) != 4:
-            raise exceptions.PairingError("El código debe tener cuatro cifras.")
+            raise exceptions.PairingError(PIN_INVALID)
         pairing.pin(int(pin))
         await pairing.finish()
         if not pairing.has_paired or not pairing.service.credentials:
-            raise exceptions.PairingError("El Apple TV no confirmó el emparejamiento.")
+            raise exceptions.PairingError(PAIRING_INCOMPLETE)
         credentials = pairing.service.credentials
     finally:
         await pairing.close()
@@ -841,15 +886,12 @@ async def pair_command(args) -> int:
             await verify_connection(extract_credentials(service), connection)
             emit("paired", credentials=credentials)
             return 0
-        except BaseException as error:
+        except Exception as error:
             verification_error = error
         finally:
             connection.close()
 
-    raise exceptions.AuthenticationError(
-        "El Apple TV aceptó el código, pero rechazó la credencial nueva al verificarla"
-        + (f": {verification_error}" if verification_error else ".")
-    )
+    raise PairingVerificationError(PAIRING_UNCONFIRMED) from verification_error
 
 
 @asynccontextmanager
@@ -876,115 +918,67 @@ async def read_stdin_line(reader: asyncio.StreamReader) -> Optional[Dict[str, An
         return None
 
 
-async def send_rate(rtsp: RtspSession, stream_protocol, is_v2: bool, value: float) -> None:
-    if is_v2 and hasattr(stream_protocol, "set_rate"):
-        response = await stream_protocol.set_rate(value)
-        if response.code >= 400:
-            raise exceptions.PlaybackError(
-                f"Apple TV rechazó el cambio de reproducción (HTTP {response.code})"
-            )
-        return
-    path = f"/rate?value={value:.6f}"
-    if is_v2:
-        await rtsp.exchange("POST", uri=path)
-    else:
-        await rtsp.connection.post(path)
-
-
-async def send_seek(rtsp: RtspSession, stream_protocol, is_v2: bool, position: float) -> None:
-    if is_v2 and hasattr(stream_protocol, "seek"):
-        response = await stream_protocol.seek(position)
-        if response.code >= 400:
-            raise exceptions.PlaybackError(
-                f"Apple TV rechazó el salto (HTTP {response.code})"
-            )
-        return
-    path = f"/scrub?position={max(0.0, position):.6f}"
-    if is_v2:
-        await rtsp.exchange("POST", uri=path)
-    else:
-        await rtsp.connection.post(path)
-
-
-async def playback_loop(
-    rtsp: RtspSession,
-    stream_protocol,
-    is_v2: bool,
-    reader: asyncio.StreamReader,
-) -> None:
+async def playback_loop(stream_protocol: AirCillerAirPlayV2, reader: asyncio.StreamReader) -> None:
     pending_line = asyncio.create_task(read_stdin_line(reader))
-    media_end = (
-        asyncio.create_task(stream_protocol.wait_for_media_end())
-        if is_v2 and hasattr(stream_protocol, "wait_for_media_end")
-        else None
-    )
-
+    media_end = asyncio.create_task(stream_protocol.wait_for_media_end())
     try:
         while True:
-            waiters = {pending_line}
-            if media_end is not None:
-                waiters.add(media_end)
-            done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
-
-            if media_end is not None and media_end in done:
+            done, _ = await asyncio.wait(
+                {pending_line, media_end}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if media_end in done:
                 terminal_reason = media_end.result()
-                if terminal_reason:
-                    if terminal_reason == "disconnected":
-                        emit(
-                            "error",
-                            message="Se perdió el canal de control con el Apple TV.",
-                            reason="connectionFailed",
-                        )
-                    else:
-                        emit(terminal_reason if isinstance(terminal_reason, str) else "ended")
-                    return
-                media_end = None
-
-            if pending_line in done:
-                command = pending_line.result()
-                pending_line = asyncio.create_task(read_stdin_line(reader))
-                if not command:
-                    continue
-                name = str(command.get("command", ""))
-                if name == "stop":
-                    if is_v2 and hasattr(stream_protocol, "stop_playback"):
-                        response = await stream_protocol.stop_playback()
-                        if response is not None and response.code >= 400:
-                            emit("warning", message="El Apple TV cerró la sesión antes de confirmar la parada.")
-                    emit("stopped")
-                    return
-                if name == "pause":
-                    await send_rate(rtsp, stream_protocol, is_v2, 0.0)
-                    emit("paused", source="command")
-                    continue
-                if name == "resume":
-                    await send_rate(rtsp, stream_protocol, is_v2, 1.0)
-                    emit("resumed", source="command")
-                    continue
-                if name == "seek":
-                    position = float(command.get("position", 0.0))
-                    await send_seek(rtsp, stream_protocol, is_v2, position)
-                    # Correlation is local to the Mac bridge, not an AirPlay field.
+                if terminal_reason == "disconnected":
                     emit(
-                        "seeked", position=position, source="command",
-                        requestID=command.get("requestID"),
+                        "error",
+                        message="Se perdió el canal de control con el Apple TV.",
+                        reason="connectionFailed",
                     )
-                    continue
+                else:
+                    emit(terminal_reason)
+                return
+
+            command = pending_line.result()
+            pending_line = asyncio.create_task(read_stdin_line(reader))
+            if not command:
+                continue
+            name = command.get("command")
+            if name == "stop":
+                response = await stream_protocol.stop_playback()
+                if response is not None and response.code >= 400:
+                    emit("warning", message="El Apple TV cerró la sesión antes de confirmar la parada.")
+                emit("stopped")
+                return
+            if name in ("pause", "resume"):
+                response = await stream_protocol.set_rate(0.0 if name == "pause" else 1.0)
+                if response.code >= 400:
+                    raise AirPlayControlRejectedError(
+                        f"Apple TV rechazó el cambio de reproducción (HTTP {response.code})"
+                    )
+                emit("paused" if name == "pause" else "resumed", source="command")
+            elif name == "seek":
+                position = float(command.get("position", 0.0))
+                response = await stream_protocol.seek(position)
+                if response.code >= 400:
+                    raise AirPlayControlRejectedError(
+                        f"Apple TV rechazó el salto (HTTP {response.code})"
+                    )
+                # Correlation is local to the Mac bridge, not an AirPlay field.
+                emit(
+                    "seeked", position=position, source="command",
+                    requestID=command.get("requestID"),
+                )
     finally:
         pending_line.cancel()
-        if media_end is not None:
-            media_end.cancel()
-        stream_protocol.teardown()
+        media_end.cancel()
+        await asyncio.gather(pending_line, media_end, return_exceptions=True)
 
 
 async def play_command(args) -> int:
-    devices = await discover(args.timeout, args.address)
-    if not devices:
-        raise RuntimeError(
-            f"No se encontró ningún servicio AirPlay en {args.address}."
-        )
-    config = devices[0]
+    config = await discover_receiver(args)
     service = config.get_service(Protocol.AirPlay)
+    if get_protocol_version(service, AirPlayVersion.Auto) != AirPlayMajorVersion.AirPlayV2:
+        raise exceptions.NotSupportedError(NO_VIDEO)
     emit("connecting", device=describe_device(config))
 
     reader = await connect_stdin()
@@ -993,53 +987,41 @@ async def play_command(args) -> int:
     if credentials:
         service.credentials = credentials
 
-    connection = await http_connect(str(config.address), service.port)
-    rtsp = RtspSession(connection)
     context = StreamContext()
     context.credentials = extract_credentials(service)
     context.password = service.password
 
-    version = get_protocol_version(service, AirPlayVersion.Auto)
-    if version != AirPlayMajorVersion.AirPlayV2:
-        raise exceptions.NotSupportedError(
-            "Este receptor no anuncia vídeo AirPlay 2; AirCiller no utilizará un protocolo antiguo."
-        )
-    is_v2 = True
-    stream_protocol = AirCillerAirPlayV2(context, rtsp)
-
-    try:
+    with closing(await http_connect(str(config.address), service.port)) as connection:
+        rtsp = RtspSession(connection)
         async with timing_server(rtsp) as server:
-            response = await stream_protocol.play_url(
-                server.port,
-                args.url,
-                args.position,
-                args.duration,
-                args.title,
-                read_artwork(args.artwork),
-            )
-            if response.code >= 400:
-                if response.code == 470:
-                    raise exceptions.AuthenticationError(
-                        f"Apple TV devolvió HTTP {response.code}"
-                    )
-                raise exceptions.PlaybackError(
-                    f"Apple TV rechazó la orden AirPlay 2 (HTTP {response.code})"
+            stream_protocol = AirCillerAirPlayV2(context, rtsp)
+            try:
+                response = await stream_protocol.play_url(
+                    server.port,
+                    args.url,
+                    args.position,
+                    args.duration,
+                    args.title,
+                    read_artwork(args.artwork),
                 )
-            emit("accepted", protocol="AirPlay 2" if is_v2 else "AirPlay 1")
-            await playback_loop(rtsp, stream_protocol, is_v2, reader)
-    finally:
-        connection.close()
+                if response.code >= 400:
+                    if response.code == 470:
+                        raise exceptions.AuthenticationError(
+                            f"Apple TV devolvió HTTP {response.code}"
+                        )
+                    raise exceptions.PlaybackError(
+                        f"Apple TV rechazó la orden AirPlay 2 (HTTP {response.code})"
+                    )
+                emit("accepted", protocol="AirPlay 2")
+                await playback_loop(stream_protocol, reader)
+            finally:
+                stream_protocol.teardown()
     return 0
 
 
 async def authorize_command(args) -> int:
     """Verify the saved AirPlay credential without preparing or loading media."""
-    devices = await discover(args.timeout, args.address)
-    if not devices:
-        raise RuntimeError(
-            f"No se encontró ningún servicio AirPlay en {args.address}."
-        )
-    config = devices[0]
+    config = await discover_receiver(args)
     service = config.get_service(Protocol.AirPlay)
     emit("connecting", device=describe_device(config))
 
@@ -1111,11 +1093,11 @@ def main() -> int:
         return asyncio.run(async_main(args))
     except KeyboardInterrupt:
         return 130
-    except BaseException as error:  # Emit one understandable terminal event.
+    except Exception as error:  # Emit one understandable terminal event.
         emit(
             "error",
             message=plain_error(error),
-            technical=repr(error),
+            technical=type(error).__name__,
             reason=error_reason(error),
         )
         return 2
