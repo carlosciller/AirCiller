@@ -7,7 +7,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping improve AirCiller. Please anonymize filenames, Apple TV names, addresses, and logs. Never paste pairing codes or credentials.
+        This report will be public. Remove filenames, device names, addresses and secrets from text and screenshots. [Report security issues privately](https://github.com/carlosciller/AirCiller/security/advisories/new).
   - type: input
     id: version
     attributes:
@@ -26,24 +26,25 @@ body:
   - type: dropdown
     id: area
     attributes:
-      label: Area
+      label: What were you doing?
       options:
         - Opening or analyzing a file
         - Connecting or authorizing AirPlay 2
-        - Direct HDR or Dolby Vision playback
-        - HLS/fMP4 playback
+        - Starting or watching a movie
+        - Pausing, skipping or resuming
         - Audio tracks or conversion
         - Text subtitles
-        - PGS or VobSub OCR subtitles
+        - Reading subtitles from Blu-ray or DVD images
         - Playlist, recents, or interface
-        - Other
+        - Installing or updating AirCiller
+        - Other or not sure
     validations:
       required: true
   - type: textarea
     id: summary
     attributes:
       label: What happened?
-      description: Describe the visible behavior and any understandable message shown by AirCiller.
+      description: What did you see on the Mac and, if relevant, on the TV? Include the exact error without private details.
     validations:
       required: true
   - type: textarea
@@ -60,8 +61,8 @@ body:
   - type: textarea
     id: media
     attributes:
-      label: Anonymized media details
-      description: Include only relevant codecs, resolution, HDR/Dolby Vision profile, and track formats. Do not attach the movie or commercial subtitles.
+      label: File format, if known
+      description: Include relevant details such as resolution, audio or subtitle format. Do not attach the movie or subtitles.
       placeholder: "2160p HEVC, Dolby Vision profile 8; E-AC-3 5.1; PGS subtitles"
   - type: textarea
     id: expected

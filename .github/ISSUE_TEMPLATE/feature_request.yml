@@ -7,19 +7,19 @@ body:
   - type: markdown
     attributes:
       value: |
-        AirCiller keeps media local, preserves originals and asks before audio conversion. Focused ideas are welcome. The separately configured private-control integration is optional; ordinary playback needs no permanent service.
+        Tell us about one task you want to make easier. This page is public. Leave out personal details, filenames and device names.
   - type: textarea
     id: problem
     attributes:
       label: What problem would this solve?
-      description: Start with the viewing situation, not the implementation.
+      description: What are you trying to do? Where do you get stuck today?
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: What would feel natural on macOS?
-      description: Describe the interaction you would expect on macOS.
+      label: What would you like to happen?
+      description: A short example is enough.
     validations:
       required: true
   - type: textarea

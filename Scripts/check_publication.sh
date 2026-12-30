@@ -3,6 +3,8 @@ set -euo pipefail
 
 cd -- "$(dirname -- "$0")/.."
 
+python3 -B Scripts/check_editorial.py
+
 scan_paths=(
   .github
   .gitattributes
