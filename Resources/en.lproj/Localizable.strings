@@ -743,6 +743,12 @@
 "Texto seleccionable en MP4" = "Selectable text in MP4";
 "WebVTT seleccionable" = "Selectable WebVTT";
 "Archivo y pistas" = "File and Tracks";
+"Contenedor" = "Container";
+"Bitrate" = "Bitrate";
+"Tamaño" = "Size";
+"Fuente" = "Source";
+"Grupo de release" = "Release group";
+"Según el nombre de archivo" = "From the filename";
 "Preparación elegida" = "Selected Preparation";
 "Preparación completada en este Mac" = "Preparation Completed on This Mac";
 "Paquete" = "Package";

@@ -246,8 +246,10 @@ struct NativeSeasonOutline: NSViewRepresentable {
             } else if let movie = node.movie {
                 let progress = LibraryProgress(
                     queued: movie, recent: lastRecent.first { $0.id == movie.id }, analysis: lastAnalysis)
-                cell.title.stringValue = movie.displayTitle
+                let title = movie.movieTitle
+                cell.title.stringValue = title?.label ?? movie.displayTitle
                 cell.title.toolTip = movie.url.lastPathComponent
+                cell.title.setAccessibilityHelp(movie.url.lastPathComponent)
                 if lastUnavailable.contains(movie.path) {
                     cell.showStatus("exclamationmark.triangle", text: L10n.text("No disponible"))
                 } else if lastCurrent == movie.path {
@@ -260,7 +262,21 @@ struct NativeSeasonOutline: NSViewRepresentable {
                         text: L10n.format("Continuar en %@", TimeFormatting.duration(progress.displayPosition)))
                 } else {
                     let length = progress.duration > 0 ? TimeFormatting.duration(progress.duration) : nil
-                    cell.showStatus(movie.seasonID == nil ? "film" : "tv", text: length)
+                    let measured = lastAnalysis?.path == movie.path ? owner.probeInfo : nil
+                    let resolution = measured.flatMap { info -> String? in
+                        guard info.height != nil else { return nil }
+                        return MediaPresentation.resolutionLabel(width: info.width, height: info.height)
+                    }
+                    if let title,
+                        let detail = title.release.playlistDetail(year: title.year, measuredResolution: resolution)
+                    {
+                        cell.title.stringValue = title.name
+                        cell.showStatus("film", text: detail)
+                        cell.subtitle.toolTip = [movie.url.lastPathComponent, length].compactMap { $0 }
+                            .joined(separator: "\n")
+                    } else {
+                        cell.showStatus(movie.seasonID == nil ? "film" : "tv", text: length)
+                    }
                     cell.symbol.setAccessibilityLabel(L10n.text("Pendiente"))
                 }
                 cell.setAccessibilityCustomActions([
@@ -404,7 +420,7 @@ struct NativeSeasonOutline: NSViewRepresentable {
         }
         @objc private func editTitle(_ sender: NSMenuItem) {
             guard let node = target(of: sender), let movie = node.movie, let window = outline?.window else { return }
-            presentTitleEditor(node, in: window, text: movie.displayTitle)
+            presentTitleEditor(node, in: window, text: movie.readableTitle)
         }
         private func presentTitleEditor(
             _ node: Node, in window: NSWindow, text: String, explanation: String? = nil

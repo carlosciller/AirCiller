@@ -15,8 +15,8 @@ struct MediaProbeValidationSmokeTest {
         try verifySidecarRoles(in: root)
         for duration in ["nan", "inf", "1e100", "-1", "12.5"] {
             let json = """
-                {"streams":[{"index":0,"codec_type":"video","codec_name":"h264"}],
-                 "format":{"duration":"\(duration)"},
+                {"streams":[{"index":0,"codec_type":"video","codec_name":"h264","profile":"High"}],
+                 "format":{"duration":"\(duration)","format_name":"matroska,webm","size":"68400000000","bit_rate":"74200000"},
                  "chapters":[{"id":0,"start_time":"0","end_time":"10"},
                              {"id":1,"start_time":"nan","end_time":"inf"}]}
                 """
@@ -27,6 +27,9 @@ struct MediaProbeValidationSmokeTest {
                 guard duration == "12.5", probe.duration == 12.5, probe.chapters.count == 1 else {
                     throw Failure.acceptedInvalidData
                 }
+                precondition(probe.containerLabel(for: movie) == "MKV" && probe.videoLabel == "H.264")
+                precondition(probe.videoProfile == "High" && probe.bitrateLabel?.hasSuffix(" Mb/s") == true)
+                precondition(probe.sizeLabel != nil)
             } catch AirCillerError.probeFailed {
                 guard duration != "12.5" else { throw Failure.rejectedValidData }
             }
@@ -41,6 +44,8 @@ struct MediaProbeValidationSmokeTest {
             do {
                 let media = try await MediaProbeService.probe(url: movie, ffprobeURL: fixture)
                 guard accepted, media.packetTimeOrigin == 3601.379 else { throw Failure.acceptedInvalidData }
+                precondition(media.containerLabel(for: movie) == "MPEG-TS" && media.videoLabel == "HEVC")
+                precondition(media.sizeLabel == nil && media.bitrateLabel == nil)
             } catch AirCillerError.probeFailed {
                 guard !accepted else { throw Failure.rejectedValidData }
             }

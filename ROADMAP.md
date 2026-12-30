@@ -7,6 +7,10 @@ works today; [release notes](CHANGELOG.md) describe shipped changes.
 
 ## Releases
 
+- **0.20.4:** [Movie details and session cleanup](Docs/MAINTENANCE_2026_12.md)
+  distinguish different copies in Playlist, separate file details from
+  connection statistics and let a new movie start while cleanup finishes.
+
 - **0.20.3:** [Storage and bitmap subtitles](Docs/RELEASE_0.20.3.md)
   adds an 8 GB prepared movie cache, checks saved bitmap captions before
   reuse and speeds up DVD subtitle recognition on eligible Macs.

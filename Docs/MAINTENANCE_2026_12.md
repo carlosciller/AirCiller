@@ -103,6 +103,23 @@ installer. The [upstream archive](https://github.com/astral-sh/python-build-stan
 has not been promoted to a release asset. Review it separately with the
 packaged interpreter and both AirPlay paths before changing the pin.
 
+## Film names and file details
+
+30 December 2026, build 85. Two synthetic files with the same film title
+and year appeared identical in Playlist. The updated rows distinguish
+WEB-DL and REMUX tags without changing the saved path or editing the file.
+Unopened rows use filename hints. The open file uses the dimensions from
+the current probe. The file panel reads the existing probe response,
+including its container field; no extra probe or online lookup runs.
+
+The isolated app showed both rows, the player summary and the original
+filename. Switching from File and Tracks to Technical Details worked in
+Spanish and English. Test fixtures cover initials, alternate cuts, custom
+names, missing sizes and a transport stream with a misleading extension.
+The strict local check passed on the updated sources. The public-policy
+build measured 147,754,350 logical bytes. These display changes do not
+alter the packagers, stream selection, helper or locked runtimes.
+
 ## What remains before release
 
 1. Use [the control cases](PLAYBACK_CHECKS.md#current-coverage) for

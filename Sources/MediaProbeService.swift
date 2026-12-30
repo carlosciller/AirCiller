@@ -140,7 +140,8 @@ enum MediaProbeService {
                 audioTracks: audioTracks,
                 subtitleTracks: subtitleTracks,
                 chapters: chapters,
-                packetTimeOrigin: isTransportStream && origin.isFinite ? origin : 0
+                packetTimeOrigin: isTransportStream && origin.isFinite ? origin : 0,
+                formatName: response.format?.formatName
             )
         }
     }

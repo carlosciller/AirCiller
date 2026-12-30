@@ -2,12 +2,18 @@
 
 Changes you can see or use. The [testing record](TESTING.md) keeps engineering and hardware-validation details.
 
-## 0.20.4 (29 December 2026)
+## 0.20.4 (30 December 2026)
 
-Stopping a movie now leaves AirCiller free to start the next one while
-the Mac finishes clearing temporary files. In **Settings > Storage**,
-you can see the movie cache, subtitle cache and temporary files together.
+Playlist now shows the year, resolution and source for recognizable
+movie filenames. If you have two copies of a film, you can tell a
+WEB-DL from a Blu-ray remux before pressing Play. Open **Playback
+Information > File and Tracks** for the video profile, bitrate, size
+and original filename. Source and release group come from the name.
+Once a movie is open, its measured resolution takes precedence.
 
+- Stop a movie and start the next one while AirCiller clears temporary
+  files. **Settings > Storage** now shows the movie and subtitle caches
+  alongside temporary files.
 - Open a watched movie to check its tracks and switch away without
   pressing Play. Your saved position now stays put.
 - If AirPlay drops the connection, the clock stops. AirCiller tells you

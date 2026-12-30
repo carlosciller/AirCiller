@@ -42,8 +42,8 @@ enum LibraryPreview: Equatable {
 
     var title: String {
         switch self {
-        case .queued(let item): return item.displayTitle
-        case .recent(let item): return item.title
+        case .queued(let item): return item.readableTitle
+        case .recent(let item): return item.readableTitle
         }
     }
 
