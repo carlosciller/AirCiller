@@ -17,6 +17,8 @@
 
 ## Sources of procedure
 
+- For app text, docs, GitHub and release notes, follow [the editorial guide](Docs/EDITORIAL.md). Check the reader's task against actual behavior and preserve published assets.
+
 - [CONTRIBUTING.md](CONTRIBUTING.md#minimum-validation) owns the local gate: documentation-only checks or the complete strict code check. Do not repeat an identical build after it passes.
 - [TESTING.md](TESTING.md) owns evidence levels and the applicable playback matrix. Compare candidate inputs when reusing earlier results; local tests do not prove receiver or physical output. Missing evidence remains unverified.
 - [Docs/PLAYBACK_CHECKS.md](Docs/PLAYBACK_CHECKS.md) owns isolated runner commands, source approval and capture limits. Improve a faulty checker with regression evidence; never weaken it to manufacture a pass.

@@ -14,6 +14,11 @@ Keep the same factual changes in CHANGELOG.md and GitHub. Do not change publishe
 
 ## Editorial check before publication
 
+Use the [editorial guide](../../Docs/EDITORIAL.md). Pick a reader and a task.
+Can they find the change, understand its limits and decide what to do?
+For example: “If you moved a movie, choose **Locate File…** to reconnect
+it to your playlist. Your saved position stays with the movie.”
+
 1. Review the commits and diff since the previous release. Account for every meaningful user-facing change; record internal work and evidence in the relevant engineering documents instead of inflating the notes.
 2. Check each claim against implemented behavior and recorded validation. Separate local preparation, sampled Apple TV output and untested behavior in the linked record. Include remaining limitations that affect the advertised feature.
 3. Read the notes as someone unfamiliar with development: what changed, how do I use it, and what will not work? Replace vague phrases such as "stability improvements" with the actual symptom. Avoid marketing superlatives, em dashes and formulaic contrast slogans. Do not pad a small release to meet a length target.

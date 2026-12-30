@@ -4,6 +4,9 @@ AirCiller is a personal project, but focused reviews and small proposals are wel
 
 ## Before proposing a change
 
+For changes to visible text, follow the [editorial guide](Docs/EDITORIAL.md).
+Tell us who the text helps, what they can do and how you checked it.
+
 - Keep opening a file and starting playback fast and lightweight.
 - Do not add telemetry, cloud-library services or unrelated background work.
   The separately provisioned [private-control integration](Docs/PRIVATE_REMOTE_CONTROL.md)

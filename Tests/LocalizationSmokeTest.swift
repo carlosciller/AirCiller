@@ -17,6 +17,17 @@ struct LocalizationSmokeTest {
             Set(englishTable.keys) == Set(spanishTable.keys),
             "English and Spanish must expose the same localization keys."
         )
+        let format = try NSRegularExpression(pattern: #"%([0-9]+\$)?[-+0-9.]*([lhz]+)?[@diuoxXfFeEgGsc%]"#)
+        func arguments(_ value: String) -> [String] {
+            format.matches(in: value, range: NSRange(value.startIndex..., in: value)).map {
+                (value as NSString).substring(with: $0.range)
+            }
+        }
+        for (key, translation) in englishTable {
+            try expect(
+                arguments(translation) == arguments(spanishTable[key] ?? ""),
+                "English and Spanish format arguments differ: \(key)")
+        }
         try expect(
             spanishTable.allSatisfy { $0.key == $0.value },
             "Spanish source keys must remain explicit Spanish translations during the transition."
